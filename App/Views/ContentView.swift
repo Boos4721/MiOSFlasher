@@ -206,6 +206,7 @@ struct HeaderCard: View {
 
 struct ConnectionCard: View {
     @EnvironmentObject private var model: AppModel
+    @State private var confirmClearKeys = false
 
     private var filtered: [DiscoveredDevice] {
         model.showAllDevices ? model.devices : model.devices.filter { $0.looksLikeNinebot }
@@ -278,15 +279,30 @@ struct ConnectionCard: View {
                 KeyValueRow(key: "车型", value: identity.modelName ?? "未知")
                 KeyValueRow(key: "车辆密钥", value: identity.savedKeyOnVehicle ? "已保存 (可自动登录)" : "未保存 (需临时配对)",
                             valueColor: identity.savedKeyOnVehicle ? Palette.green : Palette.amber)
-                HStack(spacing: 8) {
-                    ActionButton(title: "临时配对", icon: "hand.tap", color: Palette.amber, filled: true,
-                                 disabled: model.busy) { model.pair() }
-                    ActionButton(title: "断开", icon: "xmark.circle", color: Palette.muted) { model.disconnect() }
-                }
-                Text("配对需在 60 秒内按一下车把按键确认；成功后密钥写入本机钥匙串。")
-                    .font(.system(size: 10))
-                    .foregroundColor(Palette.muted)
             }
+
+            Divider().background(Palette.stroke)
+            KeyValueRow(key: "本机密钥",
+                        value: model.savedKeyCount == 0 ? "钥匙串中暂无车辆密钥" : "钥匙串已保存 \(model.savedKeyCount) 把车辆密钥",
+                        valueColor: model.savedKeyCount == 0 ? Palette.muted : Palette.green)
+
+            HStack(spacing: 8) {
+                ActionButton(title: model.busy && model.identity != nil ? "配对中..." : "临时配对",
+                             icon: "hand.tap", color: Palette.amber, filled: true,
+                             disabled: model.identity == nil || model.busy) { model.pair() }
+                ActionButton(title: "断开", icon: "xmark.circle", color: Palette.muted,
+                             disabled: model.identity == nil && !model.busy) { model.disconnect() }
+            }
+
+            ActionButton(title: "清除本机配对密钥", icon: "trash", color: Palette.red,
+                         disabled: model.savedKeyCount == 0) { confirmClearKeys = true }
+
+            Text(model.identity == nil
+                 ? "「临时配对」需先扫描并连接车辆：握手读到车辆 SN 后才可用（配对要用到车辆返回的 authParameter）。"
+                 : "配对需在 60 秒内按一下车把按键确认；成功后密钥写入本机钥匙串，下次连接自动登录。")
+                .font(.system(size: 10))
+                .foregroundColor(Palette.muted)
+                .fixedSize(horizontal: false, vertical: true)
 
             if model.authenticated {
                 Divider().background(Palette.stroke)
@@ -304,6 +320,11 @@ struct ConnectionCard: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .background(RoundedRectangle(cornerRadius: 8).fill(banner.color.opacity(0.12)))
             }
+        }
+        .confirmationDialog("清除本机保存的全部配对密钥？清除后需要重新临时配对（按车把键）。",
+                            isPresented: $confirmClearKeys, titleVisibility: .visible) {
+            Button("清除 \(model.savedKeyCount) 把密钥", role: .destructive) { model.clearSavedKeys() }
+            Button("取消", role: .cancel) {}
         }
     }
 }
