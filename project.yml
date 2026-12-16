@@ -28,7 +28,6 @@ targets:
         excludes:
           - "Resources/**"
       - path: App/Resources
-        type: folder
         buildPhase: resources
     dependencies:
       - package: MiOSFlasherCore
