@@ -50,6 +50,17 @@ struct FirmwareAsset {
     let expectedSha256: String
 }
 
+/// App 沙盒 Documents（含 Inbox）里可直接导入的文件。
+struct LocalFile: Identifiable, Equatable {
+    let path: String
+    let url: URL
+    let name: String
+    let size: Int
+
+    var id: String { path }
+    var ext: String { url.pathExtension.lowercased() }
+}
+
 final class AppModel: ObservableObject {
     // MARK: BLE
     @Published var devices: [DiscoveredDevice] = []
@@ -92,6 +103,12 @@ final class AppModel: ObservableObject {
 
     // MARK: Log
     @Published var logs: [String] = []
+
+    // MARK: Local import
+    /// App 沙盒 Documents 里的 .bin / .ntm（免选择器直接导入用）。
+    @Published var localFiles: [LocalFile] = []
+    /// 导入结果提示：非 nil 时界面上弹窗，避免「点了没反应」看不出失败原因。
+    @Published var notice: String?
 
     // MARK: internals
     private let session = VehicleSession()
@@ -152,6 +169,56 @@ final class AppModel: ObservableObject {
     }
 
     func clearLog() { logs.removeAll() }
+
+    // MARK: - Local files
+
+    /// 界面上显示的构建号，用来确认手机上装的是哪一版。
+    var buildLabel: String {
+        let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "?"
+        return "build \(version)"
+    }
+
+    /// 扫描 App 自己的 Documents（含 Inbox）目录，列出可直接导入的 .bin / .ntm。
+    /// Info.plist 里 UIFileSharingEnabled = true，所以用户可以在
+    /// 「文件 → 我的 iPhone → MIOS Flasher」里放文件，这条路不依赖系统选择器。
+    func refreshLocalFiles() {
+        let fm = FileManager.default
+        var roots: [URL] = []
+        if let docs = fm.urls(for: .documentDirectory, in: .userDomainMask).first {
+            roots.append(docs)
+            let inbox = docs.appendingPathComponent("Inbox", isDirectory: true)
+            if fm.fileExists(atPath: inbox.path) { roots.append(inbox) }
+        }
+        var found: [LocalFile] = []
+        for root in roots {
+            guard let items = try? fm.contentsOfDirectory(
+                at: root,
+                includingPropertiesForKeys: [.fileSizeKey, .isRegularFileKey],
+                options: [.skipsHiddenFiles]
+            ) else { continue }
+            for url in items {
+                let ext = url.pathExtension.lowercased()
+                guard ext == "bin" || ext == "ntm" else { continue }
+                guard let values = try? url.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey]),
+                      values.isRegularFile == true else { continue }
+                found.append(LocalFile(path: url.path,
+                                       url: url,
+                                       name: url.lastPathComponent,
+                                       size: values.fileSize ?? 0))
+            }
+        }
+        found.sort { $0.name.lowercased() < $1.name.lowercased() }
+        localFiles = found
+        log("本机文件目录已刷新: \(found.count) 个可用文件 (.bin/.ntm)")
+    }
+
+    func importLocalFile(_ file: LocalFile, asTheme: Bool) {
+        if asTheme {
+            pickThemeFile(url: file.url)
+        } else {
+            pickFirmwareFile(url: file.url)
+        }
+    }
 
     // MARK: - BLE actions
 
@@ -327,25 +394,35 @@ final class AppModel: ObservableObject {
         let accessing = url.startAccessingSecurityScopedResource()
         defer { if accessing { url.stopAccessingSecurityScopedResource() } }
         guard !url.hasDirectoryPath else {
-            log("[ERR] 选到的是文件夹，请选择 .bin 固件文件")
+            let message = "选到的是文件夹，请选择 .bin 固件文件"
+            log("[ERR] \(message)")
+            notice = message
             return
         }
         do {
             let data = [UInt8](try Data(contentsOf: url))
             guard data.count <= AppModel.maxFirmwareImportBytes else {
-                log("[ERR] 固件过大 (\(data.count) B)，上限 \(AppModel.maxFirmwareImportBytes) B")
+                let message = "固件过大 (\(data.count) B)，上限 \(AppModel.maxFirmwareImportBytes) B"
+                log("[ERR] \(message)")
+                notice = message
                 return
             }
             importedFirmwareData = data
             importedFirmwareName = url.lastPathComponent
             firmwareChoice = .custom
             if data.count >= 4, Array(data[0..<4]) == Array("D2X5".utf8) {
-                log("已载入本地固件 \(url.lastPathComponent) (\(data.count) B)")
+                let message = "已载入本地固件 \(url.lastPathComponent) (\(data.count) B)"
+                log(message)
+                notice = message
             } else {
-                log("已载入 \(url.lastPathComponent) (\(data.count) B)，但不是明文 D2X5 包，刷写前请先点「校验固件包」")
+                let message = "已载入 \(url.lastPathComponent) (\(data.count) B)，但不是明文 D2X5 包，刷写前请先点「校验固件包」"
+                log(message)
+                notice = message
             }
         } catch {
-            log("[ERR] 读取固件失败: \(error.localizedDescription)")
+            let message = "读取固件失败: \(error.localizedDescription)"
+            log("[ERR] \(message)")
+            notice = message
         }
     }
 
@@ -542,24 +619,34 @@ final class AppModel: ObservableObject {
         let accessing = url.startAccessingSecurityScopedResource()
         defer { if accessing { url.stopAccessingSecurityScopedResource() } }
         guard !url.hasDirectoryPath else {
-            log("[ERR] 选到的是文件夹，请选择 .ntm 主题文件")
+            let message = "选到的是文件夹，请选择 .ntm 主题文件"
+            log("[ERR] \(message)")
+            notice = message
             return
         }
         do {
             let data = [UInt8](try Data(contentsOf: url))
             guard data.count <= AppModel.maxThemeImportBytes else {
-                log("[ERR] 主题包过大 (\(data.count) B)，上限 \(AppModel.maxThemeImportBytes) B")
+                let message = "主题包过大 (\(data.count) B)，上限 \(AppModel.maxThemeImportBytes) B"
+                log("[ERR] \(message)")
+                notice = message
                 return
             }
             importedThemeData = data
             importedThemeName = url.lastPathComponent
             if data.count >= 4, Array(data[0..<4]) == Array("NTM1".utf8) {
-                log("已载入本地主题 \(url.lastPathComponent) (\(data.count) B)")
+                let message = "已载入本地主题 \(url.lastPathComponent) (\(data.count) B)"
+                log(message)
+                notice = message
             } else {
-                log("已载入 \(url.lastPathComponent) (\(data.count) B)，但不是 NTM1 主题包，无法上传")
+                let message = "已载入 \(url.lastPathComponent) (\(data.count) B)，但不是 NTM1 主题包，无法上传"
+                log(message)
+                notice = message
             }
         } catch {
-            log("[ERR] 读取主题失败: \(error.localizedDescription)")
+            let message = "读取主题失败: \(error.localizedDescription)"
+            log("[ERR] \(message)")
+            notice = message
         }
     }
 

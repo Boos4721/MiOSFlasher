@@ -111,6 +111,70 @@ struct ActionButton: View {
     }
 }
 
+// MARK: - App 沙盒本机文件列表（免选择器导入）
+
+struct LocalFileList: View {
+    @EnvironmentObject private var model: AppModel
+    let ext: String
+    let asTheme: Bool
+
+    private var files: [LocalFile] {
+        model.localFiles.filter { $0.ext == ext }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            HStack(spacing: 6) {
+                Text("本机文件 (.\(ext))")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundColor(Palette.amber)
+                Spacer()
+                Button {
+                    model.refreshLocalFiles()
+                } label: {
+                    HStack(spacing: 3) {
+                        Image(systemName: "arrow.clockwise").font(.system(size: 10))
+                        Text("刷新").font(.system(size: 10))
+                    }
+                    .foregroundColor(Palette.blue)
+                }
+                .buttonStyle(.plain)
+            }
+
+            if files.isEmpty {
+                Text("暂无。把 .\(ext) 存到「文件 → 我的 iPhone → MIOS Flasher」后点「刷新」，可直接点列表导入，不走系统选择器。")
+                    .font(.system(size: 10))
+                    .foregroundColor(Palette.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+            } else {
+                ForEach(files) { file in
+                    Button {
+                        model.importLocalFile(file, asTheme: asTheme)
+                    } label: {
+                        HStack(spacing: 6) {
+                            Image(systemName: "doc")
+                                .font(.system(size: 10))
+                                .foregroundColor(Palette.muted)
+                            Text(file.name)
+                                .font(.system(size: 11, design: .monospaced))
+                                .foregroundColor(Palette.text)
+                                .lineLimit(1)
+                            Spacer()
+                            Text("\(file.size) B")
+                                .font(.system(size: 10, design: .monospaced))
+                                .foregroundColor(Palette.muted)
+                        }
+                        .padding(.vertical, 5)
+                        .padding(.horizontal, 8)
+                        .background(RoundedRectangle(cornerRadius: 7).fill(Color.black.opacity(0.28)))
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        }
+    }
+}
+
 // MARK: - Root
 
 struct ContentView: View {
@@ -141,6 +205,14 @@ struct ContentView: View {
             }
         }
         .preferredColorScheme(.dark)
+        .onAppear { model.refreshLocalFiles() }
+        .alert("导入结果",
+               isPresented: Binding(get: { model.notice != nil },
+                                    set: { if !$0 { model.notice = nil } })) {
+            Button("好") { model.notice = nil }
+        } message: {
+            Text(model.notice ?? "")
+        }
         .onOpenURL { url in
             switch url.pathExtension.lowercased() {
             case "ntm": model.pickThemeFile(url: url)
@@ -178,6 +250,7 @@ struct HeaderCard: View {
             }
             HStack(spacing: 6) {
                 Pill(text: "v1.5.0 iOS", color: Palette.blue)
+                Pill(text: model.buildLabel, color: Palette.muted)
                 Pill(text: model.bluetoothReady ? "蓝牙已就绪" : "蓝牙未就绪",
                      color: model.bluetoothReady ? Palette.green : Palette.amber)
                 if model.authenticated {
@@ -444,9 +517,14 @@ struct OtaCard: View {
             }
 
             HStack(spacing: 8) {
-                ActionButton(title: "导入本地固件", icon: "folder") { showFirmwarePicker = true }
+                ActionButton(title: "导入本地固件", icon: "folder") {
+                    model.log("正在打开系统文件选择器…")
+                    showFirmwarePicker = true
+                }
                 ActionButton(title: "校验固件包", icon: "checkmark.shield") { model.inspectFirmware() }
             }
+
+            LocalFileList(ext: "bin", asTheme: false)
 
             KeyValueRow(key: "当前包", value: choiceTitle)
             Text(model.flashStage)
@@ -483,13 +561,19 @@ struct OtaCard: View {
             .font(.system(size: 10))
             .foregroundColor(Palette.muted)
         }
-        // 挂在卡片自身，避免两个 fileImporter 同时挂在根视图导致选择器不弹出。
-        // .item 覆盖未知扩展名（.bin/.ntm 在系统里是动态 UTI，不符合 public.data，会被置灰点不动）。
-        .fileImporter(isPresented: $showFirmwarePicker, allowedContentTypes: [.item, .data]) { result in
-            switch result {
-            case .success(let url): model.pickFirmwareFile(url: url)
-            case .failure(let error): model.log("[ERR] 选择固件失败: \(error.localizedDescription)")
-            }
+        // 改用 UIKit 选择器（asCopy: true）：SwiftUI 的 .fileImporter 在本工程里出现
+        // 「点文件没反应」，回调不回来；UIKit 走 delegate，且系统直接把文件拷进沙盒。
+        .sheet(isPresented: $showFirmwarePicker) {
+            DocumentPicker(
+                onPick: { url in
+                    showFirmwarePicker = false
+                    model.pickFirmwareFile(url: url)
+                },
+                onCancel: {
+                    showFirmwarePicker = false
+                    model.log("已取消选择固件")
+                }
+            )
         }
     }
 
@@ -517,8 +601,13 @@ struct ThemeCard: View {
                              icon: "arrow.clockwise", filled: true, disabled: model.themeBusy) {
                     model.refreshCatalog()
                 }
-                ActionButton(title: "导入 .ntm", icon: "square.and.arrow.down") { showThemePicker = true }
+                ActionButton(title: "导入 .ntm", icon: "square.and.arrow.down") {
+                    model.log("正在打开系统文件选择器…")
+                    showThemePicker = true
+                }
             }
+
+            LocalFileList(ext: "ntm", asTheme: true)
 
             if let catalog = model.catalog {
                 HStack(spacing: 6) {
@@ -610,11 +699,17 @@ struct ThemeCard: View {
             }
             Button("取消", role: .cancel) { pendingDelete = nil }
         }
-        .fileImporter(isPresented: $showThemePicker, allowedContentTypes: [.item, .data]) { result in
-            switch result {
-            case .success(let url): model.pickThemeFile(url: url)
-            case .failure(let error): model.log("[ERR] 选择主题失败: \(error.localizedDescription)")
-            }
+        .sheet(isPresented: $showThemePicker) {
+            DocumentPicker(
+                onPick: { url in
+                    showThemePicker = false
+                    model.pickThemeFile(url: url)
+                },
+                onCancel: {
+                    showThemePicker = false
+                    model.log("已取消选择主题")
+                }
+            )
         }
     }
 
