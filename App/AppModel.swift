@@ -104,6 +104,9 @@ final class AppModel: ObservableObject {
     static let stockAsset = FirmwareAsset(resourceName: "Stock_TFT_2.5.15_FullAB_Rollback",
                                           expectedSize: 3_995_664,
                                           expectedSha256: "5e1ad2ce64c94f03183f2679c8ab5abc6c83dca2040d34332291b1be55db0a6a")
+    /// 本地导入上限：TFT 整包 4 MB 量级，留足余量；主题受 MTH1 单包 1 MB 限制。
+    static let maxFirmwareImportBytes = 16 * 1024 * 1024
+    static let maxThemeImportBytes = 1_048_576
 
     init() {
         session.onLog = { [weak self] message in
@@ -323,12 +326,24 @@ final class AppModel: ObservableObject {
     func pickFirmwareFile(url: URL) {
         let accessing = url.startAccessingSecurityScopedResource()
         defer { if accessing { url.stopAccessingSecurityScopedResource() } }
+        guard !url.hasDirectoryPath else {
+            log("[ERR] 选到的是文件夹，请选择 .bin 固件文件")
+            return
+        }
         do {
             let data = [UInt8](try Data(contentsOf: url))
+            guard data.count <= AppModel.maxFirmwareImportBytes else {
+                log("[ERR] 固件过大 (\(data.count) B)，上限 \(AppModel.maxFirmwareImportBytes) B")
+                return
+            }
             importedFirmwareData = data
             importedFirmwareName = url.lastPathComponent
             firmwareChoice = .custom
-            log("已载入本地固件 \(url.lastPathComponent) (\(data.count) B)")
+            if data.count >= 4, Array(data[0..<4]) == Array("D2X5".utf8) {
+                log("已载入本地固件 \(url.lastPathComponent) (\(data.count) B)")
+            } else {
+                log("已载入 \(url.lastPathComponent) (\(data.count) B)，但不是明文 D2X5 包，刷写前请先点「校验固件包」")
+            }
         } catch {
             log("[ERR] 读取固件失败: \(error.localizedDescription)")
         }
@@ -526,11 +541,23 @@ final class AppModel: ObservableObject {
     func pickThemeFile(url: URL) {
         let accessing = url.startAccessingSecurityScopedResource()
         defer { if accessing { url.stopAccessingSecurityScopedResource() } }
+        guard !url.hasDirectoryPath else {
+            log("[ERR] 选到的是文件夹，请选择 .ntm 主题文件")
+            return
+        }
         do {
             let data = [UInt8](try Data(contentsOf: url))
+            guard data.count <= AppModel.maxThemeImportBytes else {
+                log("[ERR] 主题包过大 (\(data.count) B)，上限 \(AppModel.maxThemeImportBytes) B")
+                return
+            }
             importedThemeData = data
             importedThemeName = url.lastPathComponent
-            log("已载入本地主题 \(url.lastPathComponent) (\(data.count) B)")
+            if data.count >= 4, Array(data[0..<4]) == Array("NTM1".utf8) {
+                log("已载入本地主题 \(url.lastPathComponent) (\(data.count) B)")
+            } else {
+                log("已载入 \(url.lastPathComponent) (\(data.count) B)，但不是 NTM1 主题包，无法上传")
+            }
         } catch {
             log("[ERR] 读取主题失败: \(error.localizedDescription)")
         }

@@ -141,16 +141,11 @@ struct ContentView: View {
             }
         }
         .preferredColorScheme(.dark)
-        .fileImporter(isPresented: $showFirmwarePicker, allowedContentTypes: [.data]) { result in
-            switch result {
-            case .success(let url): model.pickFirmwareFile(url: url)
-            case .failure(let error): model.log("[ERR] 选择固件失败: \(error.localizedDescription)")
-            }
-        }
-        .fileImporter(isPresented: $showThemePicker, allowedContentTypes: [.data]) { result in
-            switch result {
-            case .success(let url): model.pickThemeFile(url: url)
-            case .failure(let error): model.log("[ERR] 选择主题失败: \(error.localizedDescription)")
+        .onOpenURL { url in
+            switch url.pathExtension.lowercased() {
+            case "ntm": model.pickThemeFile(url: url)
+            case "bin": model.pickFirmwareFile(url: url)
+            default: model.log("[ERR] 不支持的文件类型: \(url.lastPathComponent)")
             }
         }
         .confirmationDialog("确认开始刷机？刷写过程中请勿断开仪表电源。", isPresented: $confirmFlash, titleVisibility: .visible) {
@@ -488,6 +483,14 @@ struct OtaCard: View {
             .font(.system(size: 10))
             .foregroundColor(Palette.muted)
         }
+        // 挂在卡片自身，避免两个 fileImporter 同时挂在根视图导致选择器不弹出。
+        // .item 覆盖未知扩展名（.bin/.ntm 在系统里是动态 UTI，不符合 public.data，会被置灰点不动）。
+        .fileImporter(isPresented: $showFirmwarePicker, allowedContentTypes: [.item, .data]) { result in
+            switch result {
+            case .success(let url): model.pickFirmwareFile(url: url)
+            case .failure(let error): model.log("[ERR] 选择固件失败: \(error.localizedDescription)")
+            }
+        }
     }
 
     private func sizeHint(_ choice: FirmwareChoice) -> String {
@@ -606,6 +609,12 @@ struct ThemeCard: View {
                 pendingDelete = nil
             }
             Button("取消", role: .cancel) { pendingDelete = nil }
+        }
+        .fileImporter(isPresented: $showThemePicker, allowedContentTypes: [.item, .data]) { result in
+            switch result {
+            case .success(let url): model.pickThemeFile(url: url)
+            case .failure(let error): model.log("[ERR] 选择主题失败: \(error.localizedDescription)")
+            }
         }
     }
 
