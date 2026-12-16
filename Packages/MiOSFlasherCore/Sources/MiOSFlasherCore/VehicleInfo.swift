@@ -70,6 +70,21 @@ public struct VehicleIdentity: Equatable {
         return VehicleModelCatalog.displayName(serial: serial)
     }
 
+    /// Builds the identity from a 0x5B handshake reply, tolerating dashboards
+    /// whose SN segment is missing or shifted (see `NinebotText.resolveSerial`).
+    public static func make(savedKeyOnVehicle: Bool,
+                            authParameter: [UInt8],
+                            responseFrame: [UInt8],
+                            deviceName: String) throws -> (identity: VehicleIdentity, source: String) {
+        guard let resolved = NinebotText.resolveSerial(responseFrame: responseFrame, deviceName: deviceName) else {
+            throw NinebotError.validation("车辆未返回有效的 14 字节 SN，且蓝牙广播名也不是 SN")
+        }
+        let identity = try VehicleIdentity(savedKeyOnVehicle: savedKeyOnVehicle,
+                                           authParameter: authParameter,
+                                           serialBytes: resolved.bytes)
+        return (identity, resolved.source)
+    }
+
     public init(savedKeyOnVehicle: Bool, authParameter: [UInt8], serialBytes: [UInt8]) throws {
         self.savedKeyOnVehicle = savedKeyOnVehicle
         self.authParameter = authParameter
@@ -97,6 +112,66 @@ public struct TftWifiInfo: Equatable {
 }
 
 public enum NinebotText {
+    /// Normalises a candidate SN: drops NUL padding, trims, upper-cases and
+    /// requires exactly 14 `[A-Z0-9]` characters (Android's `[A-Z0-9]{14}` rule).
+    public static func normalizedSerial(_ raw: [UInt8]) -> String? {
+        var text = ""
+        for byte in raw where byte != 0 {
+            text.append(Character(UnicodeScalar(byte)))
+        }
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+        guard trimmed.count == 14,
+              trimmed.range(of: "^[A-Z0-9]{14}$", options: .regularExpression) != nil else {
+            return nil
+        }
+        return trimmed
+    }
+
+    /// Resolves the vehicle SN from the 0x5B handshake reply.
+    ///
+    /// The Android app reads it at `frame[23..<37]` and fails hard when it is
+    /// not a valid 14-character SN. Real dashboards do not always honour that
+    /// layout: some truncate the reply before the SN segment, and Ninebot BLE
+    /// advertisements carry the SN as the device name (e.g. `23DAB2611J4580`).
+    /// Resolution order: documented offset → scan the reply → advertised name.
+    public static func resolveSerial(responseFrame: [UInt8], deviceName: String) -> (bytes: [UInt8], source: String)? {
+        if responseFrame.count >= 37, let serial = normalizedSerial(Array(responseFrame[23..<37])) {
+            return (Array(serial.utf8), "0x5B 应答")
+        }
+        if let serial = scannedSerial(responseFrame) {
+            return (Array(serial.utf8), "0x5B 应答内扫描")
+        }
+        if let serial = normalizedSerial(Array(deviceName.utf8)) {
+            return (Array(serial.utf8), "蓝牙广播名")
+        }
+        return nil
+    }
+
+    /// Scans from just before the documented SN offset so a ±2 byte shift
+    /// caused by a trailer-length mismatch still resolves. The auth parameter
+    /// (`frame[7..<23]`) is deliberately excluded: it is random data, but a
+    /// scanner that starts inside it could mistake an ASCII-looking run for an SN.
+    private static func scannedSerial(_ frame: [UInt8]) -> String? {
+        guard frame.count >= 35 else { return nil }
+        var run = [UInt8]()
+        for index in 21..<frame.count {
+            let byte = frame[index]
+            let isAlphanumeric = (0x30...0x39).contains(byte)
+                || (0x41...0x5A).contains(byte)
+                || (0x61...0x7A).contains(byte)
+            if isAlphanumeric {
+                run.append(byte)
+                if run.count > 14 { run.removeFirst() }
+                if run.count == 14, let serial = normalizedSerial(run) {
+                    return serial
+                }
+            } else {
+                run.removeAll(keepingCapacity: true)
+            }
+        }
+        return nil
+    }
+
     public static func trimNullAscii(_ raw: [UInt8]) -> String {
         guard !raw.isEmpty else { return "" }
         var end = raw.count

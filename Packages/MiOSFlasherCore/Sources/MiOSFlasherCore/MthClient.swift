@@ -8,6 +8,12 @@ public final class MthClient {
     public static let chunkBytes = 384
     public static let builtinSlot = 255
     public static let defaultPort = 16869
+    /// Retry budgets mirrored from the Android implementation.
+    public static let maxChunkCrcRetries = 5     // 分片校验重试
+    public static let maxLinkAttempts = 6        // 链路波动断点续传
+    public static let maxReconcileAttempts = 2   // 重新对齐上传会话
+    public static let maxFullCrcAttempts = 2     // 整包 CRC 重试（整包重传）
+    public static let maxCatalogAttempts = 3     // UDP 分页目录尝试次数
 
     public enum Op: UInt8 {
         case hello = 1
@@ -47,8 +53,12 @@ public final class MthClient {
 
     public typealias ProgressHandler = (_ offset: Int, _ total: Int, _ message: String) -> Void
 
-    private let channel: RpcChannel
+    private var channel: RpcChannel
     private var reqSeq: UInt32
+
+    /// Opens a fresh transport (UDP first, TCP fallback) when the link drops
+    /// mid-upload, so `upload` can resume instead of failing the whole theme.
+    public var channelFactory: (() throws -> RpcChannel)?
 
     public init(channel: RpcChannel) {
         self.channel = channel
@@ -97,21 +107,12 @@ public final class MthClient {
                      timeout: TimeInterval? = nil) throws -> [UInt8] {
         let reqId = nextReqId()
         let packet = buildPacket(op: op, slot: slot, reqId: reqId, offset: offset, length: length, crc32: crc32, payload: payload)
-        let isFlash = op == .commit || op == .select || op == .delete
-        let effectiveTimeout = timeout ?? (isFlash ? 14.0 : 3.0)
-        var lastError: Error?
-        for attempt in 0..<2 {
-            if attempt > 0 { Thread.sleep(forTimeInterval: 0.15) }
-            do {
-                let response = try channel.exchange(packet, timeout: effectiveTimeout)
-                return try validate(response, op: op, reqId: reqId)
-            } catch let error as MthStatusError {
-                throw error
-            } catch {
-                lastError = error
-            }
-        }
-        throw lastError ?? NinebotError.transport("MTH1 \(op) 通信失败")
+        let effectiveTimeout = timeout ?? (MthHeader.isFlashOp(op.rawValue) ? 14.0 : 3.0)
+        // 通道负责丢弃不匹配包并在截止时间内重试（UDP 5 次 / TCP 排空错位帧），
+        // 与 Android 的 udpExchangeWithReqId 行为一致；这里不再整体重发，
+        // 否则会在车机已处理请求时制造重复包并加剧流错位。
+        let response = try channel.exchange(packet, timeout: effectiveTimeout, expectingOp: op.rawValue, reqId: reqId)
+        return try validate(response, op: op, reqId: reqId)
     }
 
     private func validate(_ response: [UInt8], op: Op, reqId: UInt32) throws -> [UInt8] {
@@ -142,9 +143,12 @@ public final class MthClient {
         public let abiVersion: Int
     }
 
-    public func hello() throws -> Hello {
-        let response = try rpc(.hello, slot: 0)
-        return Hello(maxThemeBytes: Int(response.i32le(at: 12)), abiVersion: Int(response.i32le(at: 16)))
+    /// `timeout` is the overall budget handed to the transport; the probe in
+    /// `openSession` passes a short value so an unreachable UDP port falls
+    /// back to TCP quickly.
+    public func hello(timeout: TimeInterval? = nil) throws -> Hello {
+        let response = try rpc(.hello, slot: 0, timeout: timeout)
+        return Hello(maxThemeBytes: Int(response.u32le(at: 12)), abiVersion: Int(response.i32le(at: 16)))
     }
 
     public func catalog() throws -> Catalog {
@@ -172,31 +176,58 @@ public final class MthClient {
     }
 
     /// UDP transports only carry 256-byte catalog pages, so mirror the Android
-    /// paging/merge behaviour.
+    /// paging/merge behaviour (3 attempts, then a TCP session fallback).
     private func listResponse() throws -> [UInt8] {
         if channel.label.hasPrefix("TCP") {
             return try rpc(.list, slot: 0)
         }
+        var lastError: Error?
+        for _ in 0..<MthClient.maxCatalogAttempts {
+            do {
+                return try pagedListResponse()
+            } catch {
+                lastError = error
+            }
+        }
+        if let factory = channelFactory {
+            let fallback = try factory()
+            defer { fallback.close() }
+            let packet = buildPacket(op: .list, slot: 0, reqId: nextReqId(), offset: 0, length: 0, crc32: 0, payload: [])
+            let reqId = packet.u32le(at: 8)
+            let response = try fallback.exchange(packet, timeout: 8.0, expectingOp: MthClient.Op.list.rawValue, reqId: reqId)
+            return try validate(response, op: .list, reqId: reqId)
+        }
+        throw lastError ?? NinebotError.transport("读取车机目录失败")
+    }
+
+    private func pagedListResponse() throws -> [UInt8] {
         let page0 = try rpc(.list, slot: 0, offset: 0, length: 4)
-        if page0.count >= 536 && Int(page0.i32le(at: 16)) >= 512 {
+        if page0.count >= 536, Int(page0.i32le(at: 16)) >= 512 {
             return page0
         }
         let page1 = try rpc(.list, slot: 0, offset: 4, length: 4)
         guard page0.count >= 280, page1.count >= 280,
-              Int(page0.i32le(at: 16)) == 256, Int(page1.i32le(at: 16)) == 256 else {
+              Int(page0.i32le(at: 16)) == 256, Int(page1.i32le(at: 16)) == 256,
+              page0.u32le(at: 20) == page1.u32le(at: 20),
+              page0[6] == page1[6],
+              page0.i32le(at: 12) == page1.i32le(at: 12) else {
             throw NinebotError.transport("UDP 分页目录返回长度异常 (\(page0.count)/\(page1.count) B)")
         }
         var merged = [UInt8](repeating: 0, count: 536)
         for index in 0..<24 { merged[index] = page1[index] }
-        for index in 0..<4 { merged[16 + index] = LE.u32(512)[index] }
+        let length512 = LE.u32(512)
+        for index in 0..<4 { merged[16 + index] = length512[index] }
         merged.replaceSubrange(24..<280, with: page0[24..<280])
         merged.replaceSubrange(280..<536, with: page1[24..<280])
         return merged
     }
 
     /// Uploads a validated `.ntm` package; returns the slot the dashboard
-    /// committed. Mirrors the Android BEGIN/DATA…/COMMIT sequence with an
-    /// ABORT on failure so the dashboard never keeps a half-written slot.
+    /// committed. Mirrors the Android BEGIN/DATA…/COMMIT sequence, including
+    /// its resilience budget: per-chunk CRC retries, link-drop resume from the
+    /// last acknowledged offset, session re-alignment, whole-package re-upload
+    /// when the dashboard rejects the final CRC, and an indeterminate-commit
+    /// error (instead of a blind ABORT) when the link dies during COMMIT.
     public func upload(_ package: NtmPackage,
                        data: [UInt8],
                        autoActivate: Bool,
@@ -210,21 +241,40 @@ public final class MthClient {
         }
 
         var slot = -1
-        do {
-            let beginResponse = try rpc(.begin,
-                                        slot: autoActivate ? 1 : 0,
-                                        offset: 0,
-                                        length: package.totalBytes,
-                                        crc32: package.fullCrc32,
-                                        payload: package.slugBytes20)
-            slot = Int(beginResponse[6])
-            guard slot >= 0 && slot < MthClient.maxSlots else {
-                throw NinebotError.transport("车机分配槽位异常: slot=\(slot)")
+        var offset = 0
+        var linkAttempts = 0
+        var reconcileAttempts = 0
+        var crcRetries = 0
+        var fullCrcAttempts = 0
+
+        func begin() throws -> Int {
+            let response = try rpc(.begin,
+                                   slot: autoActivate ? 1 : 0,
+                                   offset: 0,
+                                   length: package.totalBytes,
+                                   crc32: package.fullCrc32,
+                                   payload: package.slugBytes20)
+            let assigned = Int(response[6])
+            guard assigned >= 0 && assigned < MthClient.maxSlots else {
+                throw NinebotError.transport("车机分配槽位异常: slot=\(assigned)")
             }
+            return assigned
+        }
+
+        func reconnect(_ reason: String) throws {
+            guard let factory = channelFactory else {
+                throw NinebotError.transport(reason)
+            }
+            channel.close()
+            channel = try factory()
+            linkAttempts += 1
+            progress?(offset, package.totalBytes, "链路波动，自动断点续传 (\(linkAttempts)/\(MthClient.maxLinkAttempts))...")
+        }
+
+        do {
+            slot = try begin()
             progress?(0, package.totalBytes, "车机分配槽位 #\(slot)，开始上传...")
 
-            var offset = 0
-            var crcRetries = 0
             while offset < package.totalBytes {
                 let length = Swift.min(MthClient.chunkBytes, package.totalBytes - offset)
                 let chunk = Array(data[offset..<(offset + length)])
@@ -241,25 +291,51 @@ public final class MthClient {
                         throw NinebotError.transport("车机数据应答槽位不一致 (期望 \(slot), 实际 \(responseSlot))")
                     }
                     let nextOffset = Int(response.i32le(at: 12))
-                    guard nextOffset >= offset + length, nextOffset <= package.totalBytes else {
-                        throw NinebotError.transport("车机数据应答偏移异常 (\(nextOffset)/\(package.totalBytes))")
+                    guard nextOffset == offset + length else {
+                        throw NinebotError.transport("分片确认偏移不一致 (\(nextOffset) != \(offset + length))")
                     }
                     offset = nextOffset
                     crcRetries = 0
                     progress?(offset, package.totalBytes, "已上传 \(offset)/\(package.totalBytes) B")
                 } catch let status as MthStatusError where status.mthStatus == .crc {
                     crcRetries += 1
-                    if crcRetries > 5 { throw status }
-                    progress?(offset, package.totalBytes, "分块 CRC 重试 (\(crcRetries)/5)...")
+                    guard crcRetries <= MthClient.maxChunkCrcRetries else { throw status }
+                    progress?(offset, package.totalBytes, "分片校验重试 (\(crcRetries)/\(MthClient.maxChunkCrcRetries))...")
+                } catch let status as MthStatusError {
+                    // 车机丢了上传会话（例如重连后槽位失效）：重新 BEGIN 并整包重来
+                    guard reconcileAttempts < MthClient.maxReconcileAttempts else { throw status }
+                    reconcileAttempts += 1
+                    progress?(0, package.totalBytes, "重新对齐上传会话 (\(reconcileAttempts)/\(MthClient.maxReconcileAttempts))...")
+                    slot = try begin()
+                    offset = 0
+                    crcRetries = 0
+                } catch {
+                    // 传输层异常：重连后从已确认偏移继续
+                    guard linkAttempts < MthClient.maxLinkAttempts else { throw error }
+                    try reconnect(error.localizedDescription)
                 }
             }
 
-            progress?(package.totalBytes, package.totalBytes, "传输完成，正在提交槽位...")
-            let commitResponse = try rpc(.commit,
+            progress?(package.totalBytes, package.totalBytes, "写入 Flash 并执行整包 CRC32 校验...")
+            let commitResponse: [UInt8]
+            do {
+                commitResponse = try rpc(.commit,
                                          slot: slot,
                                          offset: 0,
                                          length: 0,
                                          crc32: package.fullCrc32)
+            } catch let status as MthStatusError where status.mthStatus == .crc {
+                guard fullCrcAttempts < MthClient.maxFullCrcAttempts else { throw status }
+                fullCrcAttempts += 1
+                progress?(0, package.totalBytes, "整包 CRC 校验重试，重新上传 (\(fullCrcAttempts)/\(MthClient.maxFullCrcAttempts))...")
+                return try upload(package, data: data, autoActivate: autoActivate, progress: progress)
+            } catch let status as MthStatusError {
+                throw status
+            } catch {
+                // 链路在 COMMIT 期间断开：槽位可能已写入 Flash，不能再发 ABORT
+                throw MthIndeterminateCommitError(slot: slot)
+            }
+
             let installed = Int(commitResponse.i32le(at: 12))
             let active = Int(commitResponse[6])
             guard installed == slot else {

@@ -460,27 +460,41 @@ final class AppModel: ObservableObject {
 
     // MARK: - Themes
 
-    private func makeThemeChannel(host: String) throws -> RpcChannel {
-        let tcp = TcpRpcChannel(host: host)
-        do {
-            try tcp.open(timeout: 3.0)
-            let client = MthClient(channel: tcp)
-            _ = try client.hello()
-            return tcp
-        } catch {
-            tcp.close()
-            log("TCP 16869 不可用（\(error.localizedDescription)），尝试 UDP 16869...")
-        }
-        let udp = UdpRpcChannel(host: host)
+    /// 打开主题通道：与 Android `ThemeUploadClient.openSession(ctx, host, false)` 一致 ——
+    /// UDP 16869 优先、TCP 16869 兜底。旧版只走 TCP 且严格单帧校验，
+    /// 目录/切换/上传中途只要车机插入一个非常规包就整体失败。
+    private func openThemeChannel(host: String, probeTimeout: TimeInterval = 0.6) throws -> RpcChannel {
+        let udp = UdpRpcChannel(host: host, attempts: 2)
         do {
             try udp.open(timeout: 2.0)
-            let client = MthClient(channel: udp)
-            _ = try client.hello()
+            _ = try MthClient(channel: udp).hello(timeout: probeTimeout)
+            log("主题通道: UDP 16869 已连通")
             return udp
         } catch {
             udp.close()
-            throw NinebotError.transport("连接车机 \(host):16869 失败（TCP/UDP 均无响应）。若刚刷完固件，请先在卡片 2 重新读取 Wi-Fi 参数并测试连通。")
+            log("UDP 16869 不可用（\(error.localizedDescription)），改用 TCP 16869...")
         }
+        let tcp = TcpRpcChannel(host: host)
+        do {
+            try tcp.open(timeout: 2.5)
+            _ = try MthClient(channel: tcp).hello(timeout: 3.0)
+            log("主题通道: TCP 16869 已连通")
+            return tcp
+        } catch {
+            tcp.close()
+            throw NinebotError.transport("连接车机 \(host):16869 失败（UDP/TCP 均无响应）。若刚刷完固件，请先在卡片 2 重新读取 Wi-Fi 参数并测试连通。")
+        }
+    }
+
+    /// 每个会话都带 `channelFactory`：上传中途断链时重开通道并从已确认偏移续传，
+    /// 而不是像旧版那样在 52.1% 处直接失败。
+    private func makeThemeClient(host: String) throws -> MthClient {
+        let client = MthClient(channel: try openThemeChannel(host: host))
+        client.channelFactory = { [weak self] in
+            guard let self else { throw NinebotError.transport("会话已结束，无法重连") }
+            return try self.openThemeChannel(host: host)
+        }
+        return client
     }
 
     func refreshCatalog() {
@@ -490,8 +504,7 @@ final class AppModel: ObservableObject {
         themeStage = "主题传输状态: 正在查询 /data/mios 目录..."
         DispatchQueue.global(qos: .userInitiated).async {
             do {
-                let channel = try self.makeThemeChannel(host: host)
-                let client = MthClient(channel: channel)
+                let client = try self.makeThemeClient(host: host)
                 let catalog = try client.catalog()
                 client.close()
                 self.ui {
@@ -549,8 +562,7 @@ final class AppModel: ObservableObject {
                 }
                 let package = try NtmPackage.validate(data)
                 self.ui { self.log("主题包校验通过: \(package.displayLabel) | \(package.totalBytes) B | CRC 0x\(String(format: "%08X", package.fullCrc32))") }
-                let channel = try self.makeThemeChannel(host: host)
-                let client = MthClient(channel: channel)
+                let client = try self.makeThemeClient(host: host)
                 let slot = try client.upload(package, data: data, autoActivate: true) { offset, total, message in
                     self.ui {
                         self.themeProgress = total > 0 ? Double(offset) / Double(total) : 0
@@ -589,8 +601,7 @@ final class AppModel: ObservableObject {
         themeStage = "正在切换主题 -> 槽位 #\(slot) ..."
         DispatchQueue.global(qos: .userInitiated).async {
             do {
-                let channel = try self.makeThemeChannel(host: host)
-                let client = MthClient(channel: channel)
+                let client = try self.makeThemeClient(host: host)
                 let result = try client.select(slot: slot,
                                                expectedSeq: catalog.seq,
                                                expectedCrc: target?.crc32 ?? 0,
@@ -622,8 +633,7 @@ final class AppModel: ObservableObject {
         themeStage = "正在删除槽位 #\(slot) ..."
         DispatchQueue.global(qos: .userInitiated).async {
             do {
-                let channel = try self.makeThemeChannel(host: host)
-                let client = MthClient(channel: channel)
+                let client = try self.makeThemeClient(host: host)
                 try client.delete(slot: slot,
                                   expectedSeq: catalog.seq,
                                   expectedCrc: target?.crc32 ?? 0,

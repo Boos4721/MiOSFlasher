@@ -18,7 +18,49 @@ public protocol OtaLink: AnyObject {
 public protocol RpcChannel: AnyObject {
     var label: String { get }
     func exchange(_ packet: [UInt8], timeout: TimeInterval) throws -> [UInt8]
+    /// Sends `packet` and returns the first response whose MTH1 header matches
+    /// `expectingOp | 0x80` **and** `reqId`. Packets that do not match are
+    /// discarded and reading continues until `timeout` elapses — the Android
+    /// UDP receive loop does exactly this, and it is what keeps a stale or
+    /// injected dashboard packet from failing an otherwise healthy exchange.
+    func exchange(_ packet: [UInt8], timeout: TimeInterval, expectingOp: UInt8, reqId: UInt32) throws -> [UInt8]
     func close()
+}
+
+public extension RpcChannel {
+    /// Transports that cannot filter (in-memory fakes) fall back to a plain exchange.
+    func exchange(_ packet: [UInt8], timeout: TimeInterval, expectingOp: UInt8, reqId: UInt32) throws -> [UInt8] {
+        try exchange(packet, timeout: timeout)
+    }
+}
+
+/// MTH1 response header helpers shared by every transport.
+public enum MthHeader {
+    public static func matches(_ response: [UInt8], op: UInt8, reqId: UInt32) -> Bool {
+        guard response.count >= 24 else { return false }
+        return response.u32le(at: 0) == MthClient.magic
+            && response[4] == 1
+            && response[5] == (op | 0x80)
+            && response.u32le(at: 8) == reqId
+    }
+
+    /// COMMIT / SELECT / DELETE touch Flash and may take seconds.
+    public static func isFlashOp(_ op: UInt8) -> Bool {
+        let base = op & 0x7F
+        return base == MthClient.Op.commit.rawValue
+            || base == MthClient.Op.select.rawValue
+            || base == MthClient.Op.delete.rawValue
+    }
+}
+
+/// Thrown when the link dies during COMMIT: the dashboard may already have
+/// written the slot, so the client must not blindly ABORT it.
+public struct MthIndeterminateCommitError: LocalizedError {
+    public let slot: Int
+    public init(slot: Int) { self.slot = slot }
+    public var errorDescription: String? {
+        "提交阶段链路断开，无法确认槽位 #\(slot) 是否已写入 Flash，请重连后刷新目录核对"
+    }
 }
 
 public enum MthStatus: Int {

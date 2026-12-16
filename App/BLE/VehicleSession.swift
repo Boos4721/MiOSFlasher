@@ -47,6 +47,8 @@ final class VehicleSession: NSObject, CBCentralManagerDelegate, CBPeripheralDele
     private var highestReceived = -1
     private var rxBuffer = [UInt8]()
     private var deviceName = ""
+    private var discoveryWatchdog: DispatchWorkItem?
+    private var discoveryAttempts = 0
     private var maxWriteLength = 180
     private var scanWanted = false
     private var scanStopWork: DispatchWorkItem?
@@ -188,16 +190,37 @@ final class VehicleSession: NSObject, CBCentralManagerDelegate, CBPeripheralDele
         }
     }
 
+    /// 0x5B 握手：最多 3 次。
+    ///
+    /// Android 只读 `frame[23..<37]` 且要求 14 位 `[A-Z0-9]`，否则直接抛
+    /// 「车辆未返回有效的 14 字节 SN」。实测仪表的应答并不总是这个布局
+    /// （SN 段可能缺失或整体错位），所以这里放宽谓词到 23 字节以上，
+    /// 交给 `VehicleIdentity.make` 依次按 文档偏移 → 帧内扫描 → 蓝牙广播名 解析。
     func precomm() async throws -> VehicleIdentity {
-        let frame = try await perform(timeout: 6, initial: true, failSafeAuth: true,
-                                      predicate: { $0.count >= 37 && $0[3] == 4 && $0[5] == 91 },
-                                      interim: nil) {
-            try self.sendInitial(Hex.decode("5AA5003E045B00"))
+        var lastError: Error = NinebotError.timeout("BLE 握手超时")
+        for attempt in 1...3 {
+            do {
+                let frame = try await perform(timeout: 6, initial: true, failSafeAuth: true,
+                                              predicate: { $0.count >= 23 && $0[3] == 4 && $0[5] == 91 },
+                                              interim: nil) {
+                    try self.sendInitial(Hex.decode("5AA5003E045B00"))
+                }
+                onLog?("[0x5B] 第 \(attempt) 次应答 \(frame.count) B: \(Hex.encode(frame))")
+                let made = try VehicleIdentity.make(savedKeyOnVehicle: frame[6] != 0,
+                                                    authParameter: Array(frame[7..<23]),
+                                                    responseFrame: frame,
+                                                    deviceName: self.deviceName)
+                onLog?("SN=\(made.identity.serial) 来源=\(made.source) savedKey=\(made.identity.savedKeyOnVehicle)")
+                return made.identity
+            } catch {
+                lastError = error
+                onLog?("[WARN] 握手第 \(attempt)/3 次失败: \(error.localizedDescription)")
+                if attempt < 3 {
+                    try? await Task.sleep(nanoseconds: 400_000_000)
+                }
+            }
         }
-        let savedKey = frame[6] != 0
-        let auth = Array(frame[7..<23])
-        let serialBytes = Array(frame[23..<37])
-        return try VehicleIdentity(savedKeyOnVehicle: savedKey, authParameter: auth, serialBytes: serialBytes)
+        throw lastError
     }
 
     func login(identity: VehicleIdentity, key: [UInt8]) async throws {
@@ -540,7 +563,11 @@ extension VehicleSession {
         onStatus?("GATT 已连接，正在发现服务...")
         maxWriteLength = Swift.max(20, peripheral.maximumWriteValueLength(for: .withoutResponse))
         onLog?("GATT connected, maxWrite=\(maxWriteLength)")
+        discoveryAttempts = 0
         peripheral.discoverServices(nil)
+        armDiscoveryWatchdog(stage: "发现服务") { [weak peripheral] in
+            peripheral?.discoverServices(nil)
+        }
         connectContinuation?.resume()
         connectContinuation = nil
     }
@@ -568,6 +595,7 @@ extension VehicleSession {
             fail("服务发现失败: \(error.localizedDescription)")
             return
         }
+        disarmDiscoveryWatchdog()
         guard let services = peripheral.services else {
             fail("未发现任何 GATT 服务")
             return
@@ -590,6 +618,9 @@ extension VehicleSession {
         rx = service.characteristics?.first { $0.uuid == rxUUID }
         if tx == nil || rx == nil {
             peripheral.discoverCharacteristics([txUUID, rxUUID], for: service)
+            armDiscoveryWatchdog(stage: "发现特征") { [weak peripheral] in
+                peripheral?.discoverCharacteristics([txUUID, rxUUID], for: service)
+            }
             return
         }
         enableNotifications(peripheral)
@@ -600,6 +631,7 @@ extension VehicleSession {
             fail("特征发现失败: \(error.localizedDescription)")
             return
         }
+        disarmDiscoveryWatchdog()
         var txUUID = VehicleSession.txNordic
         var rxUUID = VehicleSession.rxNordic
         if service.uuid == VehicleSession.serviceNinebot {
@@ -615,6 +647,30 @@ extension VehicleSession {
         enableNotifications(peripheral)
     }
 
+    /// CoreBluetooth 的服务/特征发现偶尔不回调（旧版因此报「发现服务 超时」）。
+    /// 这里加 8s 看门狗并最多重试 3 次，任何一阶段成功都会重置计数。
+    private func armDiscoveryWatchdog(stage: String, retry: @escaping () -> Void) {
+        discoveryWatchdog?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            guard self.discoveryAttempts < 3 else {
+                self.fail("\(stage)超时（已重试 3 次），请靠近仪表后重试")
+                return
+            }
+            self.discoveryAttempts += 1
+            self.onLog?("[WARN] \(stage)超时，重试 \(self.discoveryAttempts)/3")
+            retry()
+        }
+        discoveryWatchdog = work
+        queue.asyncAfter(deadline: .now() + 8, execute: work)
+    }
+
+    private func disarmDiscoveryWatchdog() {
+        discoveryWatchdog?.cancel()
+        discoveryWatchdog = nil
+        discoveryAttempts = 0
+    }
+
     private func enableNotifications(_ peripheral: CBPeripheral) {
         guard let rx = rx else {
             fail("车辆通知特征不可用")
@@ -622,6 +678,9 @@ extension VehicleSession {
         }
         onLog?("匹配 Ninebot GATT 服务，正在启用通知...")
         peripheral.setNotifyValue(true, for: rx)
+        armDiscoveryWatchdog(stage: "启用通知") { [weak peripheral] in
+            peripheral?.setNotifyValue(true, for: rx)
+        }
     }
 
     func peripheral(_ peripheral: CBPeripheral, didUpdateNotificationStateFor characteristic: CBCharacteristic, error: Error?) {
@@ -630,6 +689,7 @@ extension VehicleSession {
             return
         }
         guard characteristic.isNotifying else { return }
+        disarmDiscoveryWatchdog()
         startHandshake()
     }
 
