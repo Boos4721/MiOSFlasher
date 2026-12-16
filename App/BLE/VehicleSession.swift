@@ -20,7 +20,7 @@ struct DiscoveredDevice: Identifiable, Equatable {
 ///
 /// All state lives on a private serial queue; delegate callbacks are delivered
 /// there by CoreBluetooth and every public method hops onto it.
-final class VehicleSession: NSObject {
+final class VehicleSession: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
     static let serviceNordic = CBUUID(string: "6E400001-B5A3-F393-E0A9-E50E24DCCA9E")
     static let txNordic = CBUUID(string: "6E400002-B5A3-F393-E0A9-E50E24DCCA9E")
     static let rxNordic = CBUUID(string: "6E400003-B5A3-F393-E0A9-E50E24DCCA9E")
@@ -331,7 +331,7 @@ final class VehicleSession: NSObject {
                          failSafeAuth: Bool,
                          disconnectOnTimeout: Bool = false,
                          predicate: @escaping ([UInt8]) -> Bool,
-                         interim: @escaping (([UInt8]) -> Void)?,
+                         interim: (([UInt8]) -> Void)?,
                          send: @escaping () throws -> Void) async throws -> [UInt8] {
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<[UInt8], Error>) in
             queue.async {
@@ -509,7 +509,7 @@ final class VehicleSession: NSObject {
 
 // MARK: - CoreBluetooth
 
-extension VehicleSession: CBCentralManagerDelegate {
+extension VehicleSession {
     func centralManagerDidUpdateState(_ central: CBCentralManager) {
         onBluetoothState?(central.state)
         switch central.state {

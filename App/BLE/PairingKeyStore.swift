@@ -1,5 +1,6 @@
 import Foundation
 import Security
+import MiOSFlasherCore
 
 /// Keychain-backed store for the per-vehicle 16-byte Encryption2 pairing key.
 /// Mirrors the Android `PairingKeyStore` (SharedPreferences) but keeps the

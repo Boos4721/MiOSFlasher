@@ -575,7 +575,7 @@ struct ThemeCard: View {
                                                  set: { if !$0 { pendingDelete = nil } }),
                             titleVisibility: .visible) {
             Button("删除", role: .destructive) {
-                if let slot = pendingDelete { model.deleteSlot(slot: slot.slot) }
+                if let slot = pendingDelete { model.deleteSlot(slot.slot) }
                 pendingDelete = nil
             }
             Button("取消", role: .cancel) { pendingDelete = nil }
