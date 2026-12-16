@@ -1,0 +1,164 @@
+# MIOS Flasher · iOS（九号 TFT 2.5.15「米系」仪表固件 / 主题刷写器）
+
+把 Android 版 `miosflasher_v1.4.0.apk`（`com.mios.flasher`，来自 [ninebot-tft-miui-firmware](https://github.com/ampm801031-ux/ninebot-tft-miui-firmware)）**完整逆向后重写为 Swift/SwiftUI 的 iOS 实现**，协议层与 Android 原实现逐字节一致，由 GitHub Actions 云端编译产出**未签名 IPA**。
+
+> 只用于自己车辆仪表的固件升级与主题维护。刷机有风险，请确认 TFT 版本为 **2.5.15（0x025F）** 再操作。
+
+---
+
+## 1. 和 Android 版的差异（平台约束导致的必然改动）
+
+| 能力 | Android 原版 | iOS 版 |
+| --- | --- | --- |
+| BLE 连接 / Encryption2 认证 | ✅ | ✅ 完全一致（同一套 AES-128/SHA-1 帧格式、同一 counter/MAC 规则） |
+| 车机 Wi-Fi 参数读取（SSID/密码/IP/端口） | ✅ | ✅ 通过 TFT(35) 寄存器 227/235/239/243 读取 |
+| 加入车机热点 | 代码内 Wi-Fi Direct 自动连接 | ⚠️ **需手动**：系统设置 → 无线局域网 → 选车机 SSID（iOS 禁止第三方 App 无授权加入热点；`NEHotspotConfiguration` 需要专属 entitlement，未签名 IPA 无法使用） |
+| 固件 OTA（TCP 16868） | ✅ | ✅ 同一 BEGIN/WRITE/CRC/RESET 流程、128 B 分块、批量 ack、断点续传 |
+| 主题管理（MTH1，TCP/UDP 16869） | ✅ | ✅ 同一 `MTH1` 报文、8 槽位、分页 LIST、CRC32 逐块校验 |
+| 固件包校验（D2X5） | ✅ | ✅ 4 分区 + 4 个 .md5 + 尾部魔数 + xip/MMU/romfs 结构校验全保留 |
+| 内置资源 | APK assets | ✅ `mios-tft.bin`、原厂回滚包、`eva_system01.ntm` 已内置，启动时校验 SHA-256 |
+
+iOS 端额外做的：
+- 配对密钥保存在 **Keychain**（Android 用 SharedPreferences 明文），支持"自动登录 → 过期自动清除 → 重新配对"。
+- 版本寄存器读回后做 **2.5.15 硬校验提示**（`0x025F`）。
+- 全流程中文日志面板，可一键复制。
+
+---
+
+## 2. 目录结构
+
+```
+App/
+  MiOSFlasherApp.swift        SwiftUI 入口
+  AppModel.swift              全部业务编排（状态机 + 后台队列 + 日志）
+  BLE/VehicleSession.swift    CoreBluetooth GATT + Encryption2 会话 + 寄存器读写
+  BLE/PairingKeyStore.swift   Keychain 配对密钥
+  Net/NWChannel.swift         NWConnection 阻塞封装（串行读写队列）
+  Net/TcpOtaLink.swift        固件 OTA 的 OtaLink 实现（32 KB 聚合发送）
+  Net/RpcChannels.swift       主题服务 TCP（4 B LE 长度前缀）/ UDP（重试）通道
+  Views/ContentView.swift     卡片式 UI
+  Resources/                  内置固件与主题（构建时打进 Bundle）
+Packages/MiOSFlasherCore/     纯 Foundation 的协议核心（可在 Linux/macOS 直接跑测试）
+  Sources/MiOSFlasherCore/
+    Hash.swift                自实现 MD5 / SHA-1 / SHA-256 / CRC32
+    AES128.swift              AES-128 ECB 单块加密
+    NinebotEncryption2.swift  Encryption2（initial mask / 会话帧 / MAC / counter）
+    NinebotFrame.swift        BLE 明文帧、IAP 帧、checksum16、iapCrc
+    FirmwareValidator.swift   D2X5 固件包校验
+    NtmPackage.swift          NTM1 主题包校验
+    MthClient.swift           MTH1 客户端（hello/catalog/upload/select/delete）
+    TftOtaSession.swift       TCP 16868 刷机会话
+    Inflate.swift / ZipArchive.swift  手写 raw DEFLATE + 只读 ZIP（读固件内分区）
+    VehicleInfo.swift         车型表、版本格式化、IP 解析、Wi-Fi 信息
+  Tests/MiOSFlasherCoreTests/ 20 个用例：真实 4 MB 固件包、真实 .ntm、加密向量、模拟 OTA、模拟主题上传
+Support/Info.plist            蓝牙/本地网络权限声明
+project.yml                   XcodeGen 工程描述
+.github/workflows/build-ipa.yml  云端编译 + 打包未签名 IPA
+```
+
+协议层不依赖 UIKit / CoreBluetooth / Network.framework，所以能在 Linux 上 `swift test`，CI 里也会先跑一遍再编译 App。
+
+---
+
+## 3. 协议要点（逆向结论）
+
+### 3.1 BLE（Nordic UART 或 Ninebot 私有 UART）
+
+- 服务：`6E400001-B5A3-F393-E0A9-E50E24DCCA9E`（TX `…0002` / RX `…0003`），否则 `6E400001-0000-0000-006E-696E65626F74`。
+- 明文帧：`5A A5 len dst cmd index payload…`（无校验，完整性靠 Encryption2 的 MAC）。
+  - `cmd`：`1` READ、`2` WRITE、`3` WRITE_NR、`4` READ_RESP、`5` WRITE_RESP
+  - `board`：`35` TFT、`1` DIS、`62` APP（本机源地址）
+- 登录握手：
+  1. 发加密 initial 帧 `5AA5003E045B00` → 回 `cmd=4, index=0x5B`，`frame[6]` 表示车辆是否已存密钥，`frame[7..23]` 为 authParameter，`frame[23..37]` 为 14 位 SN。
+  2. 首次配对：`0x5C` + 32 B 随机 secret（60 s 内按车把键）→ `frame[6]==1` 成功 → 密钥 = `secret[0..16]`。
+  3. 认证：`0x5D` + SN → 回 `index=0x5D`，`frame[6]==1` 为成功。
+- 寄存器格式：`rw` 后**小端**（`u16le` / `u32le`），与 IAP 帧的**大端** checksum 相反，实现里严格区分。
+
+### 3.2 Encryption2
+
+```
+initialMask = AES128(SHA1(name[0..16] + CONST)[0..16], CONST)      CONST = 97CFB802844143DE56002B3B34780A5D
+sessionKey  = SHA1(password16 + auth16)[0..16]
+frame       = header[3] + counterXor(body) + MAC[4] + counter(hi,lo)
+nonce(13)   = [0,0,cnt_hi,cnt_lo, auth[0..8]]
+counterXor  = AES(sessionKey, [1]+nonce+[0]+[blockIndex])      逐 16 B 块
+MAC         = AES(sessionKey, [89]+nonce+[0]+[len-3])          首块
+tag         = state[0..4] XOR mask[0..4]
+```
+初次帧没有 MAC，改为 `[0,0,~sumLo,~sumHi,0,0]` 和 `initialMask[i&15]` 掩码——与 Android 输出逐字节一致（`CryptoVectorTests` 用 ecj 编译的原版 Java 生成参考向量）。
+
+### 3.3 固件 OTA（TCP 16868）
+
+```
+IAP 帧 = 5A A5 len 3E dst cmd index payload ckLo ckHi
+checksum16 = ~sum(buf[2..len+7]) & 0xFFFF
+BEGIN(7)  = u32le(size) + md5(16)
+WRITE(8)  = 128 B 块，index = packetIndex % batchAck
+CRC(9)    = u32le(iapCrc)，iapCrc = ~sum(all bytes)
+RESET(10) = [0]，随后等 0.6 s
+```
+ack 帧 `cmd∈7..11`，`index` 即 status；`payload.u16le(1)` 是批量 ack 包数，`payload[6]&0x80==0` 时 `payload.i32le(3)` 为断点索引；status `5` 表示要求重传（最多 10 次）。
+
+### 3.4 主题（MTH1，TCP/UDP 16869）
+
+包 = `MTH1` magic + ver + op + slot + status + reqId + offset + length + crc + payload，TCP 额外加 4 B 小端长度前缀。
+op：`HELLO(1)` `LIST(2)` `BEGIN(16)` `DATA(17)` `COMMIT(18)` `ABORT(19)` `SELECT(32)` `DELETE(33)`；响应 `op|0x80`。
+错误码：`2` 车速未归零、`3` 槽位已满、`6` 包非法、`7` 正在 OTA —— 均为致命错误，直接中止。
+
+---
+
+## 4. 自己编译
+
+### 4.1 云端（推荐，产物即未签名 IPA）
+
+推送到 `main` 或手动触发 `Build unsigned IPA`：
+
+```
+Actions → Build unsigned IPA → Run workflow
+```
+
+CI 会：跑 20 个协议测试 → `xcodegen generate` → `xcodebuild … CODE_SIGNING_ALLOWED=NO` → 打包 `Payload/` 为 `MiOSFlasher-unsigned.ipa` → 上传 artifact（打 tag 时同时挂到 Release）。
+
+### 4.2 本地
+
+```bash
+brew install xcodegen
+xcodegen generate
+open MiOSFlasher.xcodeproj    # 真机运行需自行配置签名 Team
+```
+
+只验证协议层：
+
+```bash
+cd Packages/MiOSFlasherCore
+swift test
+```
+
+---
+
+## 5. 使用步骤
+
+1. **连接车机**：仪表上电 → App 内「扫描车辆」→ 选择九号设备 → 等状态变「已认证」。
+   - 首次需点「临时配对」，**60 秒内按一下车把按键**；密钥会存进 Keychain，下次自动登录。
+2. **读取 Wi-Fi 参数**：点「通过蓝牙读取车机 Wi-Fi 参数」，会拿到车机热点 SSID / 密码 / IP / 端口。
+3. **加入热点**：系统设置 → 无线局域网 → 选择该 SSID（iOS 限制，无法自动加入）→ 回 App 点「测试连通」。
+4. **刷固件**：选包（米系 / 原厂回滚 / 本地导入）→「校验固件包」看分区表 →「开始刷机」。
+5. **管主题**：卡片 ④「刷新目录」→ 上传内置 EVA 或本地 `.ntm` → 切换 / 删除槽位。
+
+### 未签名 IPA 怎么装
+
+未签名 IPA 需要自行签名后才能装上真机，任选其一：
+
+- **Sideloadly / AltStore / TrollStore** 直接导入 IPA 自签；
+- `codesign -s - --force --deep MiOSFlasher.app` 伪签名后用 TrollStore 安装；
+- 有开发者证书：`codesign -f -s "Apple Development: xxx" --entitlements ent.plist MiOSFlasher.app` 后 `ios-deploy` 安装。
+
+> 未签名包不能直接双击安装，也不能上 App Store；这是 iOS 的签名机制决定的，不是构建问题。
+
+---
+
+## 6. 免责声明
+
+本项目是对公开 APK 的协议级互操作实现，不含任何厂商私有密钥或后端服务。刷机、改主题可能造成仪表无法启动、车辆功能异常，风险自负；请勿在行车状态下操作（主题服务本身也有 >0.5 km/h 的行车锁）。
+
+原 Android 项目与固件版权归其作者所有。

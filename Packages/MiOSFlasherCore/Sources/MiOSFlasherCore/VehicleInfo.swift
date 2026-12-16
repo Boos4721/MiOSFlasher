@@ -1,0 +1,119 @@
+import Foundation
+
+public enum VehicleModelCatalog {
+    private static let models: [String: [String]] = [
+        "2PDE": ["MzMIX 2025"],
+        "2PDA": ["MzMAX 2025", "MMAX2 110P"],
+        "0WDA": ["MzMIX 2024"],
+        "2PDD": ["Mz110"],
+        "2VDA": ["MMAX110 Mk2"],
+        "1RDA": ["MMAX2 110P"],
+        "1RDF": ["MMAX2 110P EVA"],
+        "N4DE": ["Dz110P"],
+        "N4DI": ["Dz110P Mk2"],
+        "1PDB": ["Kz110"],
+        "0KDK": ["F2z110 MAX"],
+        "0MDA": ["Cz90"],
+        "26DA": ["Fz1 60"],
+        "36DC": ["Fz3 30"],
+        "36DB": ["Fz3 110"],
+        "3QDB": ["Fz5 110"],
+        "4LDA": ["M5 / Mz3 30"],
+        "4LDB": ["M5 / Mz3 30 闪骑"],
+        "2HDC": ["N3 70c"],
+    ]
+
+    public static func displayName(serial: String?) -> String? {
+        guard let serial = serial else { return nil }
+        let normalized = serial.trimmingCharacters(in: .whitespaces).uppercased()
+        guard normalized.count >= 4 else { return nil }
+        let prefix = String(normalized.prefix(4))
+        guard let names = models[prefix], !names.isEmpty else { return nil }
+        var seen = [String]()
+        for name in names where !seen.contains(name) {
+            seen.append(name)
+        }
+        return seen.joined(separator: " / ")
+    }
+
+    public static func looksLikeNinebotName(_ name: String?) -> Bool {
+        guard let name = name, !name.isEmpty else { return false }
+        let upper = name.trimmingCharacters(in: .whitespaces).uppercased()
+        if upper.hasPrefix("NB") || upper.hasPrefix("NINEBOT") || upper.hasPrefix("SEGWAY") {
+            return true
+        }
+        guard upper.count >= 4 else { return false }
+        return models[String(upper.prefix(4))] != nil
+    }
+}
+
+public enum NinebotVersion {
+    /// 0x025F -> "2.5.15" (nibble packed major.minor.patch)
+    public static func format(_ raw: Int) -> String {
+        let major = (raw >> 8) & 0xF
+        let minor = (raw >> 4) & 0xF
+        let patch = raw & 0xF
+        return "\(major).\(minor).\(patch)"
+    }
+
+    public static let tft215Raw = 607 // 0x025F
+    public static let tft215Boot = "TFT 2.5.15"
+}
+
+public struct VehicleIdentity: Equatable {
+    public let savedKeyOnVehicle: Bool
+    public let authParameter: [UInt8]
+    public let serialBytes: [UInt8]
+    public let serial: String
+
+    public var modelName: String? {
+        return VehicleModelCatalog.displayName(serial: serial)
+    }
+
+    public init(savedKeyOnVehicle: Bool, authParameter: [UInt8], serialBytes: [UInt8]) throws {
+        self.savedKeyOnVehicle = savedKeyOnVehicle
+        self.authParameter = authParameter
+        self.serialBytes = serialBytes
+        let raw = String(decoding: serialBytes, as: UTF8.self).replacingOccurrences(of: "\u{0}", with: "")
+        self.serial = raw.trimmingCharacters(in: .whitespaces).uppercased()
+        guard serial.count == 14, serial.range(of: "^[A-Z0-9]{14}$", options: .regularExpression) != nil else {
+            throw NinebotError.validation("车辆未返回有效的 14 字节 SN: \(serial)")
+        }
+    }
+}
+
+public struct TftWifiInfo: Equatable {
+    public let ssid: String
+    public let password: String
+    public let ip: String
+    public let otaPort: Int
+
+    public init(ssid: String, password: String, ip: String, otaPort: Int) {
+        self.ssid = ssid
+        self.password = password
+        self.ip = ip
+        self.otaPort = otaPort
+    }
+}
+
+public enum NinebotText {
+    public static func trimNullAscii(_ raw: [UInt8]) -> String {
+        guard !raw.isEmpty else { return "" }
+        var end = raw.count
+        if let zero = raw.firstIndex(of: 0) { end = zero }
+        let text = String(decoding: raw[0..<end], as: UTF8.self)
+        return text.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    public static func parseIPv4(_ raw: [UInt8]) -> String? {
+        guard raw.count >= 4 else { return nil }
+        let b0 = Int(raw[0]), b1 = Int(raw[1]), b2 = Int(raw[2]), b3 = Int(raw[3])
+        if b0 == 0 && b1 == 0 && b2 == 0 && b3 == 0 { return "0.0.0.0" }
+        let forwardIsPrivate = (b0 == 192 && b1 == 168) || b0 == 10 || (b0 == 172 && b1 >= 16 && b1 <= 31)
+        let reverseIsPrivate = (b3 == 192 && b2 == 168) || b3 == 10 || (b3 == 172 && b2 >= 16 && b2 <= 31)
+        if forwardIsPrivate || !reverseIsPrivate {
+            return "\(b0).\(b1).\(b2).\(b3)"
+        }
+        return "\(b3).\(b2).\(b1).\(b0)"
+    }
+}
