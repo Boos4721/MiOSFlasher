@@ -63,8 +63,8 @@ jobs:
           cp -R "$APP_PATH" out/Payload/
           cd out
           # -X：不要写入 macOS 扩展属性/AppleDouble，避免签名工具把 __MACOSX 当资源
-          zip -X -qry MiOSFlasher-1.4.0-unsigned.ipa Payload
-          ls -lh MiOSFlasher-1.4.0-unsigned.ipa
+          zip -X -qry MiOSFlasher-1.5.0-unsigned.ipa Payload
+          ls -lh MiOSFlasher-1.5.0-unsigned.ipa
 
       - name: Ad-hoc sign (adds LC_CODE_SIGNATURE + _CodeSignature/CodeResources)
         run: |
@@ -78,13 +78,13 @@ jobs:
           echo "==> CodeResources"
           ls -l "$APP/_CodeSignature"
           cd adhoc
-          zip -X -qry MiOSFlasher-1.4.0-adhoc.ipa Payload
-          ls -lh MiOSFlasher-1.4.0-adhoc.ipa
+          zip -X -qry MiOSFlasher-1.5.0-adhoc.ipa Payload
+          ls -lh MiOSFlasher-1.5.0-adhoc.ipa
 
       - name: Verify both IPAs
         run: |
           set -euo pipefail
-          for IPA in out/MiOSFlasher-1.4.0-unsigned.ipa adhoc/MiOSFlasher-1.4.0-adhoc.ipa; do
+          for IPA in out/MiOSFlasher-1.5.0-unsigned.ipa adhoc/MiOSFlasher-1.5.0-adhoc.ipa; do
             echo "===== $IPA"
             unzip -l "$IPA"
             if unzip -l "$IPA" | grep -q '__MACOSX'; then
@@ -92,7 +92,7 @@ jobs:
             fi
           done
           echo "==> ad-hoc 包必须含 _CodeSignature"
-          unzip -l adhoc/MiOSFlasher-1.4.0-adhoc.ipa | grep -q '_CodeSignature/CodeResources' || { echo "::error::缺少 CodeResources"; exit 1; }
+          unzip -l adhoc/MiOSFlasher-1.5.0-adhoc.ipa | grep -q '_CodeSignature/CodeResources' || { echo "::error::缺少 CodeResources"; exit 1; }
           echo "OK"
 
       - name: Upload artifacts
@@ -100,8 +100,8 @@ jobs:
         with:
           name: MiOSFlasher-ipa
           path: |
-            out/MiOSFlasher-1.4.0-unsigned.ipa
-            adhoc/MiOSFlasher-1.4.0-adhoc.ipa
+            out/MiOSFlasher-1.5.0-unsigned.ipa
+            adhoc/MiOSFlasher-1.5.0-adhoc.ipa
           retention-days: 90
           if-no-files-found: error
 
@@ -110,5 +110,5 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           files: |
-            out/MiOSFlasher-1.4.0-unsigned.ipa
-            adhoc/MiOSFlasher-1.4.0-adhoc.ipa
+            out/MiOSFlasher-1.5.0-unsigned.ipa
+            adhoc/MiOSFlasher-1.5.0-adhoc.ipa

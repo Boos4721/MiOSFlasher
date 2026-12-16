@@ -29,7 +29,7 @@ enum FirmwareChoice: String, CaseIterable, Identifiable {
 
     var title: String {
         switch self {
-        case .mios: return "mios-tft v1.4.0（米系主题）"
+        case .mios: return "mios-tft v1.5.0（米系主题）"
         case .stock: return "原厂 2.5.15 回滚包"
         case .custom: return "本地自定义固件"
         }
@@ -37,7 +37,7 @@ enum FirmwareChoice: String, CaseIterable, Identifiable {
 
     var shortTitle: String {
         switch self {
-        case .mios: return "米系 v1.4.0"
+        case .mios: return "米系 v1.5.0"
         case .stock: return "原厂回滚"
         case .custom: return "自定义"
         }
@@ -99,8 +99,8 @@ final class AppModel: ObservableObject {
     private var flashToken: CancelToken?
 
     static let miosAsset = FirmwareAsset(resourceName: "mios-tft",
-                                         expectedSize: 4_156_756,
-                                         expectedSha256: "78c58c3a10cf286c3d49083b7c23001dd53adf9a9eb8e3cc0aa4397131fc688a")
+                                         expectedSize: 4_159_275,
+                                         expectedSha256: "a29eb79d56d0de860e9eb9a8d7d64fa762d1ccbc492ba877bde567b9669aa9f4")
     static let stockAsset = FirmwareAsset(resourceName: "Stock_TFT_2.5.15_FullAB_Rollback",
                                           expectedSize: 3_995_664,
                                           expectedSha256: "5e1ad2ce64c94f03183f2679c8ab5abc6c83dca2040d34332291b1be55db0a6a")
@@ -132,10 +132,10 @@ final class AppModel: ObservableObject {
         }
         session.start()
         savedKeyCount = keyStore.count()
-        log("miosflasher iOS v1.4.0 初始化完成")
+        log("miosflasher iOS v1.5.0 初始化完成")
         log("内置固件 #1: mios-tft.bin (\(AppModel.miosAsset.expectedSize) B)")
         log("内置固件 #2: Stock_TFT_2.5.15_FullAB_Rollback.bin (\(AppModel.stockAsset.expectedSize) B)")
-        log("内置主题: eva_system01.ntm")
+        log("内置主题: eva_system01.ntm (376704 B, EVA 10 程序原生自绘)")
     }
 
     // MARK: - Logging
@@ -338,7 +338,7 @@ final class AppModel: ObservableObject {
         switch choice {
         case .mios:
             let data = try loadBundled(AppModel.miosAsset)
-            return (data, "米系 mios-tft v1.4.0")
+            return (data, "米系 mios-tft v1.5.0")
         case .stock:
             let data = try loadBundled(AppModel.stockAsset)
             return (data, "原厂 2.5.15 回滚包")
