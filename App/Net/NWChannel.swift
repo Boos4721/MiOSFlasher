@@ -16,7 +16,8 @@ final class NWChannel {
 
         var errorDescription: String? {
             switch self {
-            case .notReady(let host): return "无法连接 \(host)。请确认手机已加入车机 Wi-Fi，并暂时关闭蜂窝数据后重试。"
+            case .notReady(let detail):
+                return "无法连接 \(detail)。请确认「设置 → 无线局域网」里已连接车机热点，并且「设置 → 本 App → 本地网络」已允许。"
             case .closed: return "连接已被车机关闭"
             case .timeout(let reason): return "等待车机应答超时 (\(reason))"
             case .underlying(let message): return "网络错误: \(message)"
@@ -34,6 +35,7 @@ final class NWChannel {
     private var ready = false
     private var closed = false
     private var failure: String?
+    private var waitingReason: String?
 
     init(host: String, port: UInt16, useUDP: Bool = false) {
         self.host = host
@@ -58,7 +60,13 @@ final class NWChannel {
                 self.condition.broadcast()
                 self.condition.unlock()
             case .failed(let error):
-                self.fail(error.localizedDescription)
+                self.fail(NWChannel.describe(error))
+            case .waiting(let error):
+                // 之前这里被丢掉，导致超时后看不出是「没连上 Wi-Fi」还是「车机没应答」。
+                self.condition.lock()
+                if self.waitingReason == nil { self.waitingReason = NWChannel.describe(error) }
+                self.condition.broadcast()
+                self.condition.unlock()
             case .cancelled:
                 self.fail("connection cancelled")
             default:
@@ -74,12 +82,33 @@ final class NWChannel {
         }
         let failed = failure
         let isReady = ready
+        let waiting = waitingReason
         condition.unlock()
         if let failed = failed {
             throw Failure.notReady("\(host):\(port) — \(failed)")
         }
         if !isReady {
-            throw Failure.notReady("\(host):\(port)")
+            let reason = waiting.map { "，链路状态：\($0)" } ?? ""
+            throw Failure.notReady("\(host):\(port) — \(String(format: "%.1f", timeout)) 秒内没有建立连接\(reason)")
+        }
+    }
+
+    static func describe(_ error: NWError) -> String {
+        switch error {
+        case .posix(let code):
+            switch code {
+            case .EHOSTUNREACH: return "无路由到主机（手机可能没连上车机 Wi-Fi，或「本地网络」权限被关）"
+            case .ENETUNREACH, .ENETDOWN: return "没有可用的 Wi-Fi 链路"
+            case .ECONNREFUSED: return "连接被拒绝（车机该端口没有在监听）"
+            case .ETIMEDOUT: return "连接超时"
+            default: return "POSIX \(code.rawValue)"
+            }
+        case .dns(let code):
+            return "DNS \(code)"
+        case .tls(let status):
+            return "TLS \(status)"
+        @unknown default:
+            return error.localizedDescription
         }
     }
 

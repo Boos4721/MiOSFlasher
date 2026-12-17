@@ -456,6 +456,8 @@ struct WifiCard: View {
                              disabled: model.wifiInfo == nil) {
                     if let info = model.wifiInfo { UIPasteboard.general.string = info.ssid }
                 }
+                ActionButton(title: "权限设置", icon: "gearshape", color: Palette.muted,
+                             disabled: false) { model.openAppSettings() }
             }
 
             Text(model.wifiStatus)
@@ -467,8 +469,9 @@ struct WifiCard: View {
                 Text("操作步骤").font(.system(size: 11, weight: .semibold)).foregroundColor(Palette.amber)
                 Text("1. 上电仪表，等待热点出现（约 20 秒）")
                 Text("2. 点「通过蓝牙读取车机 Wi-Fi 参数」拿到 SSID / 密码")
-                Text("3. 点「加入热点」，系统弹窗选「加入」；若提示无法自动加入，密码已复制，到「设置 → 无线局域网」选中 SSID 粘贴即可")
-                Text("4. 点「测试连通」确认可达，之后即可刷固件或管理主题")
+                Text("3. 点「加入热点」，系统弹窗选「加入」；App 会实测端口是否可达")
+                Text("4. 若提示不可达：到「设置 → 无线局域网」确认该 SSID 已连接，并检查「设置 → 本 App → 本地网络」已允许（可点「权限设置」直达）")
+                Text("5. 点「测试连通」确认可达，之后即可刷固件或管理主题")
             }
             .font(.system(size: 10))
             .foregroundColor(Palette.muted)

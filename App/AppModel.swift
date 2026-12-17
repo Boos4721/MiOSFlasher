@@ -359,8 +359,8 @@ final class AppModel: ObservableObject {
         }
     }
 
-    /// 一键加入车机热点：先走系统 API（需要签名带 HotspotConfiguration entitlement），
-    /// 失败时自动降级为「复制密码 + 打开无线局域网设置」。
+    /// 一键加入车机热点并实测是否真的连上（系统 API 需要签名带 HotspotConfiguration entitlement，
+    /// 失败时自动降级为「复制密码 + 打开无线局域网设置」）。
     func joinHotspot() {
         guard !wifiBusy else { return }
         guard let info = wifiInfo, !info.ssid.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
@@ -368,15 +368,22 @@ final class AppModel: ObservableObject {
             log("[ERR] 未读到车机 SSID，无法加入热点")
             return
         }
+        let host = tftIP.trimmingCharacters(in: .whitespaces)
+        let port = Int(tftPort.trimmingCharacters(in: .whitespaces)) ?? 16868
         wifiBusy = true
         wifiStatus = "Wi-Fi 通道状态: 正在请求加入车机热点 \(info.ssid) ..."
-        log("[热点] 请求加入 SSID=\(info.ssid)")
-        HotspotJoiner.join(ssid: info.ssid, password: info.password) { [weak self] outcome in
+        log("[热点] 请求加入 SSID=\(info.ssid)，随后实测 \(host):\(port)")
+        HotspotJoiner.join(ssid: info.ssid, password: info.password, host: host, port: port) { [weak self] outcome in
             guard let self = self else { return }
             self.wifiBusy = false
             self.wifiStatus = "Wi-Fi 通道状态: \(outcome.message)"
             self.log(outcome.joined ? "[热点] \(outcome.message)" : "[WARN] [热点] \(outcome.message)")
         }
+    }
+
+    /// 打开本 App 的系统设置页，「本地网络」权限开关在那里。
+    func openAppSettings() {
+        HotspotJoiner.openAppSettings()
     }
 
     func testWifiChannel() {
