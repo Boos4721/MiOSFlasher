@@ -390,6 +390,11 @@ final class AppModel: ObservableObject {
         HotspotJoiner.openAppSettings()
     }
 
+    /// 直接跳到系统「无线局域网」设置页。
+    func openWifiSettings() {
+        HotspotJoiner.openWifiSettings()
+    }
+
     func testWifiChannel() {
         let host = tftIP.trimmingCharacters(in: .whitespaces)
         let port = UInt16(tftPort.trimmingCharacters(in: .whitespaces)) ?? 16868

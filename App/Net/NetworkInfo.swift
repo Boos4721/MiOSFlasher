@@ -41,18 +41,18 @@ enum NetworkInfo {
         // 调用方在检测到冲突后应引导用户忽略该网络再重连。
     }
 
-    /// 在 Wi-Fi 接口上做 ARP 级的存在性检查：尝试 TCP 连接，把底层 errno 翻译成人话。
+    /// 在 Wi-Fi 接口上尝试 TCP 连接，把底层 errno 翻译成人话。
     static func probe(host: String, port: Int, timeout: TimeInterval,
-                      completion: @escaping (Result<Void, String>) -> Void) {
+                      completion: @escaping (Result<Void, ProbeError>) -> Void) {
         let parameters = NWParameters.tcp
         parameters.requiredInterfaceType = .wifi
         guard let p = NWEndpoint.Port(rawValue: UInt16(truncatingIfNeeded: port)) else {
-            completion(.failure("端口无效")); return
+            completion(.failure(.invalidPort)); return
         }
         let connection = NWConnection(to: .hostPort(host: .init(host), port: p), using: parameters)
         var finished = false
-        var waitingReason: String?
-        let finish: (Result<Void, String>) -> Void = { r in
+        var waitingReason: ProbeError?
+        let finish: (Result<Void, ProbeError>) -> Void = { r in
             if finished { return }
             finished = true
             connection.cancel()
@@ -61,14 +61,27 @@ enum NetworkInfo {
         connection.stateUpdateHandler = { state in
             switch state {
             case .ready: finish(.success(()))
-            case .failed(let e): finish(.failure(describe(e)))
-            case .waiting(let e): waitingReason = describe(e)
+            case .failed(let e): finish(.failure(.network(describe(e))))
+            case .waiting(let e): waitingReason = .network(describe(e))
             default: break
             }
         }
         connection.start(queue: DispatchQueue(label: "mios.netinfo.probe"))
         DispatchQueue.global().asyncAfter(deadline: .now() + timeout) {
-            finish(.failure(waitingReason.map { "等待 Wi-Fi 接口：\($0)" } ?? "超时无应答"))
+            finish(.failure(waitingReason ?? .timeout))
+        }
+    }
+
+    enum ProbeError: Error {
+        case invalidPort
+        case timeout
+        case network(String)
+        var localizedDescription: String {
+            switch self {
+            case .invalidPort: return "端口无效"
+            case .timeout: return "超时无应答"
+            case .network(let msg): return msg
+            }
         }
     }
 
