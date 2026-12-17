@@ -28,6 +28,16 @@ final class VehicleSession: NSObject, CBCentralManagerDelegate, CBPeripheralDele
     static let txNinebot = CBUUID(string: "6E400002-0000-0000-006E-696E65626F74")
     static let rxNinebot = CBUUID(string: "6E400003-0000-0000-006E-696E65626F74")
 
+    /// 认证/配对帧的目标板地址。
+    ///
+    /// 安卓原版把这三帧写死成 `5A A5 <len> 3E 04 <cmd> 00 <payload>`：
+    /// 源 = 0x3E（手机），目标 = 0x04（车机认证端点），cmd 字段放 0x5B/0x5C/0x5D，
+    /// index 字段恒为 0。应答里 `frame[3] == 4 && frame[5] == 0x5B/0x5C/0x5D` 与之对应。
+    /// 之前这里误把参数传成 `dst: srcApp, cmd: 0x04, index: 0x5D`，发出去的帧是
+    /// `5A A5 <len> 3E 3E 04 5D ...`（目标指向手机自己），车机直接忽略，
+    /// 表现为配对和认证一律超时。
+    static let authBoard: UInt8 = 0x04
+
     var onLog: ((String) -> Void)?
     var onDevices: (([DiscoveredDevice]) -> Void)?
     var onStatus: ((String) -> Void)?
@@ -243,26 +253,28 @@ final class VehicleSession: NSObject, CBCentralManagerDelegate, CBPeripheralDele
         highestReceived = -1
         onStatus?("正在准备临时配对...")
         for _ in 0..<3 {
-            try sendEncryptedNoWait(try NinebotFrame.buildPlain(dst: NinebotFrame.srcApp,
-                                                                cmd: 0x04,
-                                                                index: 0x5D,
+            try sendEncryptedNoWait(try NinebotFrame.buildPlain(dst: VehicleSession.authBoard,
+                                                                cmd: 0x5D,
+                                                                index: 0x00,
                                                                 payload: identity.serialBytes))
             try await sleep(milliseconds: 510)
         }
 
         try encryption.establishPairing(auth16: identity.authParameter)
         highestReceived = -1
-        let reply = try await perform(timeout: 60, initial: false, failSafeAuth: true,
+        let reply = try await perform(timeout: 60, initial: false, failSafeAuth: false, disconnectOnTimeout: true,
                                       predicate: { $0.count >= 7 && $0[3] == 4 && $0[5] == 92 && $0[6] != 0 },
                                       interim: { frame in
+            self.onLog?("[PAIR] 收到中间帧 len=\(frame.count) status=\(frame[6])，仍在等车把按键确认")
             if frame[6] == 0 {
                 self.onStatus?("请在实车车把按键上确认配对（60 秒内）...")
             }
         }) {
-            let plain = try NinebotFrame.buildPlain(dst: NinebotFrame.srcApp, cmd: 0x04, index: 0x5C, payload: secret)
+            let plain = try NinebotFrame.buildPlain(dst: VehicleSession.authBoard, cmd: 0x5C, index: 0x00, payload: secret)
             try self.sendEncryptedRequest(plain)
             self.onStatus?("已发送配对请求，请按一下车把按键确认...")
         }
+        onLog?("[PAIR] 0x5C 应答 \(reply.count) B status=\(reply[6])")
         guard reply[6] == 1 else {
             throw NinebotError.rejected("车辆拒绝临时配对")
         }
@@ -275,14 +287,17 @@ final class VehicleSession: NSObject, CBCentralManagerDelegate, CBPeripheralDele
     }
 
     private func authenticate(identity: VehicleIdentity, isAutoLogin: Bool) async throws {
-        let frame = try await perform(timeout: isAutoLogin ? 3.5 : 6, initial: false, failSafeAuth: isAutoLogin,
+        let frame = try await perform(timeout: isAutoLogin ? 3.5 : 6, initial: false,
+                                      failSafeAuth: isAutoLogin,
+                                      disconnectOnTimeout: !isAutoLogin,
                                       predicate: { $0.count >= 7 && $0[3] == 4 && $0[5] == 93 },
                                       interim: nil) {
-            try self.sendEncryptedRequest(try NinebotFrame.buildPlain(dst: NinebotFrame.srcApp,
-                                                                      cmd: 0x04,
-                                                                      index: 0x5D,
+            try self.sendEncryptedRequest(try NinebotFrame.buildPlain(dst: VehicleSession.authBoard,
+                                                                      cmd: 0x5D,
+                                                                      index: 0x00,
                                                                       payload: identity.serialBytes))
         }
+        onLog?("[AUTH] 0x5D 应答 \(frame.count) B status=\(frame[6])")
         guard frame[6] == 1 else {
             let message = isAutoLogin ? "本机已存密钥已过期（MAC 不匹配）" : "车辆拒绝密钥认证"
             throw NinebotError.rejected(message)
@@ -415,12 +430,15 @@ final class VehicleSession: NSObject, CBCentralManagerDelegate, CBPeripheralDele
 
     private func sendInitial(_ plain: [UInt8]) throws {
         guard let encryption = encryption else { throw NinebotError.transport("加密通道未初始化") }
+        onLog?("[TX] 初始帧 plain=\(Hex.encode(plain))")
         try sendWire(try encryption.encryptInitial(plain))
     }
 
     private func sendEncryptedRequest(_ plain: [UInt8]) throws {
         guard let encryption = encryption else { throw NinebotError.transport("加密通道未初始化") }
-        try sendWire(try encryption.encryptFrame(counter: try nextCounter(), plainFrame: plain))
+        let counterValue = try nextCounter()
+        onLog?("[TX] counter=\(counterValue) plain=\(Hex.encode(plain))")
+        try sendWire(try encryption.encryptFrame(counter: counterValue, plainFrame: plain))
     }
 
     private func sendEncryptedNoWait(_ plain: [UInt8]) throws {
@@ -480,22 +498,31 @@ final class VehicleSession: NSObject, CBCentralManagerDelegate, CBPeripheralDele
     }
 
     private func dispatch(_ wire: [UInt8]) {
-        guard let request = pending, let encryption = encryption else { return }
+        guard let request = pending, let encryption = encryption else {
+            onLog?("[WARN] 收到 BLE 通知但当前没有等待中的请求，已丢弃 (len=\(wire.count))")
+            return
+        }
         var plain: [UInt8]
+        var frameCounter = -1
         do {
             if request.initial {
                 plain = try encryption.decryptInitial(wire)
             } else {
                 let decoded = try encryption.decryptFrame(wire)
+                frameCounter = decoded.counter
                 if !decoded.valid {
                     if request.failSafeAuth {
+                        onLog?("[ERR] 帧 MAC 校验失败，按密钥过期处理 (len=\(wire.count))")
                         failPending(NinebotError.crypto("本机已存密钥已过期（MAC 不匹配）"))
                         return
                     }
                     onLog?("[WARN] 忽略一帧 MAC 不匹配的 BLE 通知 (len=\(wire.count))")
                     return
                 }
-                if decoded.counter <= highestReceived { return }
+                if decoded.counter <= highestReceived {
+                    onLog?("[WARN] 丢弃计数未递增的帧 (counter=\(decoded.counter) <= 已收最大 \(highestReceived), len=\(wire.count))")
+                    return
+                }
                 highestReceived = decoded.counter
                 counter = Swift.max(counter, decoded.counter + 1)
                 plain = decoded.plain
@@ -509,8 +536,10 @@ final class VehicleSession: NSObject, CBCentralManagerDelegate, CBPeripheralDele
             return
         }
         if request.predicate(plain) {
+            onLog?("[DBG] 命中应答 len=\(plain.count) src=\(plain[3]) cmd=\(plain[5]) status=\(plain[6]) counter=\(frameCounter)")
             completePending(plain)
         } else {
+            onLog?("[DBG] 非目标帧 len=\(plain.count) src=\(plain[3]) cmd=\(plain[5]) status=\(plain[6])，继续等待")
             request.interim?(plain)
         }
     }
