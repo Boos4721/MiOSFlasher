@@ -372,7 +372,11 @@ final class AppModel: ObservableObject {
         let port = Int(tftPort.trimmingCharacters(in: .whitespaces)) ?? 16868
         wifiBusy = true
         wifiStatus = "Wi-Fi 通道状态: 正在请求加入车机热点 \(info.ssid) ..."
-        log("[热点] 请求加入 SSID=\(info.ssid)，随后实测 \(host):\(port)")
+        log("[热点] 请求加入 SSID=\(info.ssid)，随后等待 Wi-Fi 关联并实测 \(host):\(port)")
+        HotspotJoiner.onProgress = { [weak self] msg in
+            self?.log("[热点] \(msg)")
+            self?.wifiStatus = "Wi-Fi 通道状态: \(msg)"
+        }
         HotspotJoiner.join(ssid: info.ssid, password: info.password, host: host, port: port) { [weak self] outcome in
             guard let self = self else { return }
             self.wifiBusy = false

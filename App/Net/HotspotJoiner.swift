@@ -9,9 +9,12 @@ import UIKit
 /// 它要求**最终安装包的签名**里带 `com.apple.developer.networking.HotspotConfiguration`
 /// entitlement。本 App 的包由使用者自行重签，entitlement 未必存在，所以做了兜底。
 ///
-/// 重要坑：`apply` 返回「已在这个网络上」(错误码 13) **不等于手机真的连上了**——
-/// iOS 只要在已知网络列表里见过这个 SSID 就会直接返回 13，什么都不做。
-/// 所以这里 13 之后必须用 TCP 实测，不通就删掉旧配置重新申请，强制真正加入。
+/// 两个坑：
+/// 1. `apply` 返回「已在这个网络上」(错误码 13) **不等于手机真的连上了**——iOS 只要在
+///    已知网络列表里见过这个 SSID 就会直接返回 13，什么都不做。13 之后必须实测，
+///    不通就删掉旧配置重新申请，强制真正加入。
+/// 2. `apply` 成功返回时 iOS 往往**还没完成关联 + DHCP**，立刻探测必报 ENETUNREACH。
+///    所以先轮询 en0 是否真的拿到车机网段的地址（真连上才有 IP），再测 TCP 端口。
 enum HotspotJoiner {
 
     struct Outcome {
@@ -24,6 +27,9 @@ enum HotspotJoiner {
         case unreachable(String)
     }
 
+    /// 每轮 join 附带一条进度回调（主线程），方便用户看到“正在等待 DHCP”之类的状态。
+    static var onProgress: ((String) -> Void)?
+
     /// joined == true 表示手机确实在车机热点上（TCP 实测可达）。
     /// 回调保证在主线程。
     static func join(ssid: String, password: String, host: String, port: Int,
@@ -33,32 +39,28 @@ enum HotspotJoiner {
             completion(Outcome(joined: false, message: "还没有车机 SSID，请先点「通过蓝牙读取车机 Wi-Fi 参数」"))
             return
         }
+        onProgress?("已向系统申请加入 \(name)（若弹窗请点「加入」）")
 
         apply(ssid: name, password: password) { error in
             DispatchQueue.main.async {
                 guard let error = error else {
-                    // 系统接受了加入请求，但真正连上要等几秒，实测一下。
-                    probe(host: host, port: port, timeout: 3.0) { result in
-                        switch result {
-                        case .reachable:
-                            completion(Outcome(joined: true, message: "已加入车机热点 \(name)，\(host):\(port) 可达"))
-                        case .unreachable(let reason):
-                            completion(Outcome(joined: false,
-                                               message: "系统已接受加入 \(name)，但 \(host):\(port) 暂不可达（\(reason)）。稍等几秒再点「测试连通」；若一直不通，请到「设置 → 无线局域网」确认已连接该 SSID。"))
-                        }
-                    }
+                    onProgress?("系统已接受加入请求，正在等待 Wi-Fi 关联与地址分配...")
+                    // 系统接受了加入请求，但关联 + DHCP 要几秒，先等 Wi-Fi 真正起来。
+                    waitForWifiLink(ssid: name, host: host, port: port, deadline: Date().addingTimeInterval(25),
+                                    completion: completion)
                     return
                 }
 
                 if isAlreadyAssociated(error) {
-                    // 13：可能真连着，也可能只是“记得这个 SSID”。先实测。
-                    probe(host: host, port: port, timeout: 2.0) { result in
-                        switch result {
-                        case .reachable:
+                    // 13：可能真连着，也可能只是“记得这个 SSID”。等 Wi-Fi 起来再实测。
+                    onProgress?("系统提示已记录该热点，正在确认是否真的已连接...")
+                    waitForWifiLink(ssid: name, host: host, port: port, deadline: Date().addingTimeInterval(6)) { result in
+                        if result.joined {
                             completion(Outcome(joined: true, message: "手机已在车机热点上（\(host):\(port) 可达）"))
-                        case .unreachable(let reason):
+                        } else {
+                            onProgress?("实际未连接，删除旧记录后重新申请...")
                             reapply(ssid: name, password: password, host: host, port: port,
-                                    reason: reason, completion: completion)
+                                    completion: completion)
                         }
                     }
                     return
@@ -71,28 +73,63 @@ enum HotspotJoiner {
 
     /// 删掉系统里记住的旧配置后重新申请，强制 iOS 真正去连接这个热点。
     private static func reapply(ssid: String, password: String, host: String, port: Int,
-                                reason: String, completion: @escaping (Outcome) -> Void) {
+                                completion: @escaping (Outcome) -> Void) {
         NEHotspotConfigurationManager.shared.removeConfiguration(forSSID: ssid)
         apply(ssid: ssid, password: password) { error in
             DispatchQueue.main.async {
                 guard let error = error else {
-                    probe(host: host, port: port, timeout: 3.0) { result in
-                        switch result {
-                        case .reachable:
-                            completion(Outcome(joined: true, message: "已重新加入车机热点 \(ssid)，\(host):\(port) 可达"))
-                        case .unreachable(let why):
-                            completion(Outcome(joined: false,
-                                               message: "已重新申请加入 \(ssid)，但 \(host):\(port) 仍不可达（\(why)）。请到「设置 → 无线局域网」手动连接该 SSID。"))
-                        }
-                    }
+                    onProgress?("已重新申请加入，正在等待 Wi-Fi 关联与地址分配...")
+                    waitForWifiLink(ssid: ssid, host: host, port: port,
+                                    deadline: Date().addingTimeInterval(25), completion: completion)
                     return
                 }
                 if isAlreadyAssociated(error) {
                     completion(Outcome(joined: false,
-                                       message: "系统仍认为已在 \(ssid) 上，但 \(host):\(port) 不可达（\(reason)）。请到「设置 → 无线局域网」手动连接该 SSID。"))
+                                       message: "系统仍认为已在 \(ssid) 上，但 Wi-Fi 没起来。请到「设置 → 无线局域网」手动连接该 SSID。"))
                     return
                 }
                 fallback(ssid: ssid, password: password, reason: describe(error), completion: completion)
+            }
+        }
+    }
+
+    /// 轮询：Wi-Fi 接口是否真的拿到地址（关联 + DHCP 完成的标志），再实测 TCP。
+    private static func waitForWifiLink(ssid: String, host: String, port: Int, deadline: Date,
+                                        completion: @escaping (Outcome) -> Void) {
+        DispatchQueue.global(qos: .userInitiated).async {
+            var attempt = 0
+            while Date() < deadline {
+                attempt += 1
+                let wifiAddr = NetworkInfo.wifiIPv4Address()
+                let sameSubnet = wifiAddr.map { NetworkInfo.sameSubnet($0, host) } ?? false
+                if let addr = wifiAddr, sameSubnet {
+                    DispatchQueue.main.async {
+                        onProgress?("Wi-Fi 已关联，手机地址 \(addr)，正在实测 \(host):\(port)...")
+                    }
+                    probe(host: host, port: port, timeout: 4.0) { result in
+                        switch result {
+                        case .reachable:
+                            completion(Outcome(joined: true, message: "已加入车机热点 \(ssid)，手机地址 \(addr)，\(host):\(port) 可达"))
+                        case .unreachable(let reason):
+                            completion(Outcome(joined: false,
+                                               message: "Wi-Fi 已连接（\(addr)），但 \(host):\(port) 不可达（\(reason)）。车机可能没开 OTA 服务，请重新上电仪表后再试。"))
+                        }
+                    }
+                    return
+                }
+                if attempt % 3 == 0 {
+                    let detail = wifiAddr.map { "Wi-Fi 地址 \($0)，与车机 \(host) 不同网段" } ?? "Wi-Fi 还没有地址（未关联或 DHCP 未完成）"
+                    DispatchQueue.main.async {
+                        onProgress?("等待中（\(attempt) 秒）：\(detail)")
+                    }
+                }
+                Thread.sleep(forTimeInterval: 1.0)
+            }
+            let wifiAddr = NetworkInfo.wifiIPv4Address()
+            let detail = wifiAddr.map { "当前 Wi-Fi 地址是 \($0)，与车机 \(host) 不在同一网段" } ?? "Wi-Fi 始终没有地址"
+            DispatchQueue.main.async {
+                completion(Outcome(joined: false,
+                                   message: "等待 \(Int(25)) 秒后仍未连上 \(ssid)：\(detail)。请到「设置 → 无线局域网」手动选择该 SSID（密码已可复制），并确认「设置 → 本 App → 本地网络」已允许。"))
             }
         }
     }
@@ -147,22 +184,7 @@ enum HotspotJoiner {
     }
 
     private static func describeNW(_ error: NWError) -> String {
-        switch error {
-        case .posix(let code):
-            switch code {
-            case .EHOSTUNREACH: return "无路由到主机：手机多半没真正连上这个 Wi-Fi，或「设置 → 本 App → 本地网络」被关"
-            case .ENETUNREACH, .ENETDOWN: return "网络不可达：手机没有可用的 Wi-Fi 链路"
-            case .ECONNREFUSED: return "连接被拒绝：车机该端口没有在监听"
-            case .ETIMEDOUT: return "连接超时：车机没有应答"
-            default: return "POSIX \(code.rawValue)"
-            }
-        case .dns(let code):
-            return "DNS \(code)"
-        case .tls(let status):
-            return "TLS \(status)"
-        @unknown default:
-            return error.localizedDescription
-        }
+        NetworkInfo.describe(error)
     }
 
     // NEHotspotConfigurationErrorDomain 的错误码（避免直接引用枚举 case，兼容各 SDK 版本）。

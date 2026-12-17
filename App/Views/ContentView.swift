@@ -460,6 +460,15 @@ struct WifiCard: View {
                              disabled: false) { model.openAppSettings() }
             }
 
+            HStack(spacing: 8) {
+                ActionButton(title: "打开 Wi-Fi 设置", icon: "wifi", color: Palette.blue,
+                             disabled: false) { model.openWifiSettings() }
+                ActionButton(title: "复制密码", icon: "key.fill", color: Palette.muted,
+                             disabled: model.wifiInfo == nil) {
+                    if let info = model.wifiInfo { UIPasteboard.general.string = info.password }
+                }
+            }
+
             Text(model.wifiStatus)
                 .font(.system(size: 11))
                 .foregroundColor(Palette.text)
@@ -469,9 +478,10 @@ struct WifiCard: View {
                 Text("操作步骤").font(.system(size: 11, weight: .semibold)).foregroundColor(Palette.amber)
                 Text("1. 上电仪表，等待热点出现（约 20 秒）")
                 Text("2. 点「通过蓝牙读取车机 Wi-Fi 参数」拿到 SSID / 密码")
-                Text("3. 点「加入热点」，系统弹窗选「加入」；App 会实测端口是否可达")
-                Text("4. 若提示不可达：到「设置 → 无线局域网」确认该 SSID 已连接，并检查「设置 → 本 App → 本地网络」已允许（可点「权限设置」直达）")
-                Text("5. 点「测试连通」确认可达，之后即可刷固件或管理主题")
+                Text("3. 点「加入热点」，系统弹窗选「加入」；App 会等待 Wi-Fi 关联并实测端口")
+                Text("4. 若一直提示「没有 Wi-Fi 地址」：车机热点可能没在广播，到「设置 → 无线局域网」里看有没有该 SSID，没有就重新上电仪表")
+                Text("5. 若已连接但端口不通：车机可能没开 OTA 服务，或「设置 → 本 App → 本地网络」被关（点「权限设置」检查）")
+                Text("6. 点「测试连通」确认可达，之后即可刷固件或管理主题")
             }
             .font(.system(size: 10))
             .foregroundColor(Palette.muted)
