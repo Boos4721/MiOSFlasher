@@ -508,7 +508,7 @@ struct OtaCard: View {
         CardContainer(title: "③ 刷写 TFT 固件 (Wi-Fi OTA)",
                       subtitle: "D2X5 包校验 + IAP BEGIN/WRITE/CRC/RESET，128 B 分块，支持断点续传") {
             VStack(spacing: 6) {
-                ForEach(FirmwareChoice.allCases) { choice in
+                ForEach(model.availableFirmwareChoices) { choice in
                     Button {
                         model.firmwareChoice = choice
                     } label: {
@@ -574,7 +574,7 @@ struct OtaCard: View {
                 Text("· 刷写中保持仪表供电，切勿断电或远离热点")
                 Text("· 完成后仪表自动重启并校验 A/B 分区（30–60 秒）")
                 Text("· 回滚请选择「原厂 2.5.15 回滚包」，流程完全一致")
-                Text("· 本版内置 mios-tft v1.5.0：NTM1 新增消息/导航/设置全自绘扩展寄存器 (EXT 100..279、DYN 0..29)，向后兼容旧主题")
+                Text("· 本版支持 mios-tft v1.5.0：NTM1 新增消息/导航/设置全自绘扩展寄存器 (EXT 100..279、DYN 0..29)，向后兼容旧主题")
             }
             .font(.system(size: 10))
             .foregroundColor(Palette.muted)
@@ -597,8 +597,14 @@ struct OtaCard: View {
 
     private func sizeHint(_ choice: FirmwareChoice) -> String {
         switch choice {
-        case .mios: return "\(AppModel.miosAsset.expectedSize) B · 内置资源，启动时校验 SHA-256"
-        case .stock: return "\(AppModel.stockAsset.expectedSize) B · FullAB 回滚包"
+        case .mios:
+            return AppModel.hasBundledMios
+                ? "\(AppModel.miosAsset.expectedSize) B · 内置资源，启动时校验 SHA-256"
+                : "未内置 · 请选择本地 mios-tft.bin"
+        case .stock:
+            return AppModel.hasBundledStock
+                ? "\(AppModel.stockAsset.expectedSize) B · FullAB 回滚包"
+                : "未内置 · 请选择本地原厂回滚包"
         case .custom: return "从「文件」App 选择 mios-tft.bin 类 D2X5 包"
         }
     }
@@ -682,8 +688,9 @@ struct ThemeCard: View {
             }
 
             VStack(spacing: 8) {
-                ActionButton(title: "上传内置 EVA 战术蜂窝", icon: "paintpalette",
-                             color: Palette.amber, filled: true, disabled: model.themeBusy) {
+                ActionButton(title: AppModel.hasBundledTheme ? "上传内置 EVA 战术蜂窝" : "内置 EVA 主题未提供",
+                             icon: "paintpalette", color: Palette.amber, filled: true,
+                             disabled: model.themeBusy || !AppModel.hasBundledTheme) {
                     model.uploadTheme(useBuiltIn: true)
                 }
                 ActionButton(title: model.importedThemeName == nil ? "上传本地主题 (未选择)" : "上传本地主题: \(model.importedThemeName!)",

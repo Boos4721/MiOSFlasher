@@ -1,4 +1,5 @@
 import XCTest
+import Foundation
 @testable import MiOSFlasherCore
 
 /// In-memory stand-in for the dashboard theme service (MTH1, port 16869).
@@ -99,7 +100,11 @@ final class FakeRpcChannel: RpcChannel {
 final class MthClientTests: XCTestCase {
     private func themeFixture() throws -> [UInt8] {
         let base = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("Fixtures")
-        return [UInt8](try Data(contentsOf: base.appendingPathComponent("eva_system01.ntm")))
+        let url = base.appendingPathComponent("eva_system01.ntm")
+        guard FileManager.default.fileExists(atPath: url.path) else {
+            throw XCTSkip("第三方主题夹具未随仓库分发：eva_system01.ntm")
+        }
+        return [UInt8](try Data(contentsOf: url))
     }
 
     func testUploadRoundTrip() throws {

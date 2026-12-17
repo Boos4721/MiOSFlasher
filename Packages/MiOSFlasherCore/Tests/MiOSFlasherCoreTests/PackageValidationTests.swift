@@ -1,10 +1,14 @@
 import XCTest
+import Foundation
 @testable import MiOSFlasherCore
 
 final class PackageValidationTests: XCTestCase {
     private func fixture(_ name: String, _ ext: String) throws -> [UInt8] {
         let base = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("Fixtures")
         let url = base.appendingPathComponent("\(name).\(ext)")
+        guard FileManager.default.fileExists(atPath: url.path) else {
+            throw XCTSkip("第三方固件/主题夹具未随仓库分发：\(name).\(ext)")
+        }
         return [UInt8](try Data(contentsOf: url))
     }
 

@@ -3,6 +3,8 @@
 把 Android 版 `miosflasher_v1.5.0.apk`（`com.mios.flasher`，来自 [ninebot-tft-miui-firmware](https://github.com/ampm801031-ux/ninebot-tft-miui-firmware)）**完整逆向后重写为 Swift/SwiftUI 的 iOS 实现**，协议层与 Android 原实现逐字节一致，由 GitHub Actions 云端编译产出**未签名 IPA**。
 
 > 只用于自己车辆仪表的固件升级与主题维护。刷机有风险，请确认 TFT 版本为 **2.5.15（0x025F）** 再操作。
+>
+> **本仓库不包含第三方固件包与主题包**（`mios-tft.bin`、原厂回滚包、`eva_system01.ntm` 均已移除且不进入 Git 历史），请自行从官方 APK / Release 提取后通过 App 的「导入本地固件 / 本地主题」加载，或自行放入 `App/Resources/` 本地构建。
 
 ---
 
@@ -16,7 +18,7 @@
 | 固件 OTA（TCP 16868） | ✅ | ✅ 同一 BEGIN/WRITE/CRC/RESET 流程、128 B 分块、批量 ack、断点续传 |
 | 主题管理（MTH1，TCP/UDP 16869） | ✅ | ✅ 同一 `MTH1` 报文、8 槽位、分页 LIST、CRC32 逐块校验 |
 | 固件包校验（D2X5） | ✅ | ✅ 4 分区 + 4 个 .md5 + 尾部魔数 + xip/MMU/romfs 结构校验全保留 |
-| 内置资源 | APK assets | ✅ `mios-tft.bin`、原厂回滚包、`eva_system01.ntm` 已内置，启动时校验 SHA-256 |
+| 内置资源 | APK assets | ⚠️ 仓库不分发第三方固件/主题二进制；本地仅有文件时 App 会启用内置选项并校验 SHA-256，否则使用本地导入 |
 
 iOS 端额外做的：
 - 配对密钥保存在 **Keychain**（Android 用 SharedPreferences 明文），支持"自动登录 → 过期自动清除 → 重新配对"。
@@ -37,7 +39,7 @@ App/
   Net/TcpOtaLink.swift        固件 OTA 的 OtaLink 实现（32 KB 聚合发送）
   Net/RpcChannels.swift       主题服务 TCP（4 B LE 长度前缀）/ UDP（重试）通道
   Views/ContentView.swift     卡片式 UI
-  Resources/                  内置固件与主题（构建时打进 Bundle）
+  Resources/                  可选的本地固件/主题（已被 .gitignore 忽略，不随仓库分发）
 Packages/MiOSFlasherCore/     纯 Foundation 的协议核心（可在 Linux/macOS 直接跑测试）
   Sources/MiOSFlasherCore/
     Hash.swift                自实现 MD5 / SHA-1 / SHA-256 / CRC32
@@ -50,7 +52,7 @@ Packages/MiOSFlasherCore/     纯 Foundation 的协议核心（可在 Linux/macO
     TftOtaSession.swift       TCP 16868 刷机会话
     Inflate.swift / ZipArchive.swift  手写 raw DEFLATE + 只读 ZIP（读固件内分区）
     VehicleInfo.swift         车型表、版本格式化、IP 解析、Wi-Fi 信息
-  Tests/MiOSFlasherCoreTests/ 20 个用例：真实 4 MB 固件包、真实 .ntm、加密向量、模拟 OTA、模拟主题上传
+  Tests/MiOSFlasherCoreTests/ 协议与校验用例（未放夹具时固件/主题夹具用例自动 XCTSkip）
 Support/Info.plist            蓝牙/本地网络权限声明
 project.yml                   XcodeGen 工程描述
 .github/workflows/build-ipa.yml  云端编译 + 打包未签名 IPA
@@ -143,7 +145,7 @@ swift test
 2. **读取 Wi-Fi 参数**：点「通过蓝牙读取车机 Wi-Fi 参数」，会拿到车机热点 SSID / 密码 / IP / 端口。
 3. **加入热点**：系统设置 → 无线局域网 → 选择该 SSID（iOS 限制，无法自动加入）→ 回 App 点「测试连通」。
 4. **刷固件**：选包（米系 / 原厂回滚 / 本地导入）→「校验固件包」看分区表 →「开始刷机」。
-5. **管主题**：卡片 ④「刷新目录」→ 上传内置 EVA 或本地 `.ntm` → 切换 / 删除槽位。
+5. **管主题**：卡片 ④「刷新目录」→ 上传本地 `.ntm`（本地有内置资源时也可上传内置 EVA）→ 切换 / 删除槽位。
 
 ### 未签名 IPA 怎么装
 
@@ -180,7 +182,7 @@ swift test
    —— `static final` 常量、方法集合、字符串字面量、类字段四项全一致即协议未变，只需换资源；
    任一项有差异就要把对应逻辑移植进 `MiOSFlasherCore` 并补测试。
    （jadx 偶尔会把某些方法判为"Method not decompiled"，那是反编译失败不是改动，用 `--fallback` 或比对字面量/常量确认。）
-3. **换内置资源**：`unzip -p <apk> assets/xxx > App/Resources/xxx`，并更新 `AppModel.miosAsset` 的 `expectedSize` / `expectedSha256` 与界面版本文案。
+3. **换本地内置资源（可选）**：`unzip -p <apk> assets/xxx > App/Resources/xxx`，并更新 `AppModel.miosAsset` 的 `expectedSize` / `expectedSha256` 与界面版本文案。`App/Resources/*.bin|*.ntm` 已被 `.gitignore` 忽略，只留在本地，不要提交。
 4. **验证 + 云编译**：`swift test`（核心层）→ 推送 → 等 macos-15 Actions → `gh release upload` 更新资产。
 
 ### v1.5.0 同步记录（2026-12-17）

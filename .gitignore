@@ -7,3 +7,9 @@ xcuserdata/
 *.ipa
 .build/
 .swiftpm/
+
+# 第三方固件 / 主题资源不随仓库分发
+App/Resources/*.bin
+App/Resources/*.ntm
+Packages/MiOSFlasherCore/Tests/MiOSFlasherCoreTests/Fixtures/*.bin
+Packages/MiOSFlasherCore/Tests/MiOSFlasherCoreTests/Fixtures/*.ntm

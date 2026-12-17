@@ -85,7 +85,7 @@ final class AppModel: ObservableObject {
     @Published var wifiBusy = false
 
     // MARK: Firmware
-    @Published var firmwareChoice: FirmwareChoice = .mios
+    @Published var firmwareChoice: FirmwareChoice = AppModel.hasBundledMios ? .mios : .custom
     @Published var importedFirmwareName: String?
     @Published var importedFirmwareData: [UInt8]?
     @Published var flashStage = "状态: 待命"
@@ -121,6 +121,22 @@ final class AppModel: ObservableObject {
     static let stockAsset = FirmwareAsset(resourceName: "Stock_TFT_2.5.15_FullAB_Rollback",
                                           expectedSize: 3_995_664,
                                           expectedSha256: "5e1ad2ce64c94f03183f2679c8ab5abc6c83dca2040d34332291b1be55db0a6a")
+    static func bundledURL(_ name: String, _ ext: String) -> URL? {
+        Bundle.main.url(forResource: name, withExtension: ext)
+            ?? Bundle.main.url(forResource: name, withExtension: ext, subdirectory: "Resources")
+    }
+    static var hasBundledMios: Bool { AppModel.bundledURL(miosAsset.resourceName, "bin") != nil }
+    static var hasBundledStock: Bool { AppModel.bundledURL(stockAsset.resourceName, "bin") != nil }
+    static var hasBundledTheme: Bool { AppModel.bundledURL("eva_system01", "ntm") != nil }
+    var availableFirmwareChoices: [FirmwareChoice] {
+        FirmwareChoice.allCases.filter { choice in
+            switch choice {
+            case .mios: return AppModel.hasBundledMios
+            case .stock: return AppModel.hasBundledStock
+            case .custom: return true
+            }
+        }
+    }
     /// 本地导入上限：TFT 整包 4 MB 量级，留足余量；主题受 MTH1 单包 1 MB 限制。
     static let maxFirmwareImportBytes = 16 * 1024 * 1024
     static let maxThemeImportBytes = 1_048_576
@@ -153,9 +169,15 @@ final class AppModel: ObservableObject {
         session.start()
         savedKeyCount = keyStore.count()
         log("miosflasher iOS v1.5.0 初始化完成")
-        log("内置固件 #1: mios-tft.bin (\(AppModel.miosAsset.expectedSize) B)")
-        log("内置固件 #2: Stock_TFT_2.5.15_FullAB_Rollback.bin (\(AppModel.stockAsset.expectedSize) B)")
-        log("内置主题: eva_system01.ntm (376704 B, EVA 10 程序原生自绘)")
+        log(AppModel.hasBundledMios
+            ? "内置固件 #1: mios-tft.bin (\(AppModel.miosAsset.expectedSize) B)"
+            : "未内置 mios-tft.bin，请从本地导入固件")
+        log(AppModel.hasBundledStock
+            ? "内置固件 #2: Stock_TFT_2.5.15_FullAB_Rollback.bin (\(AppModel.stockAsset.expectedSize) B)"
+            : "未内置原厂回滚包，请从本地导入固件")
+        log(AppModel.hasBundledTheme
+            ? "内置主题: eva_system01.ntm (376704 B, EVA 10 程序原生自绘)"
+            : "未内置 eva_system01.ntm，请从本地导入主题")
     }
 
     // MARK: - Logging
@@ -479,10 +501,8 @@ final class AppModel: ObservableObject {
     }
 
     private func loadBundled(_ asset: FirmwareAsset) throws -> [UInt8] {
-        let url = Bundle.main.url(forResource: asset.resourceName, withExtension: "bin")
-            ?? Bundle.main.url(forResource: asset.resourceName, withExtension: "bin", subdirectory: "Resources")
-        guard let url = url else {
-            throw NinebotError.validation("内置固件 \(asset.resourceName).bin 缺失")
+        guard let url = AppModel.bundledURL(asset.resourceName, "bin") else {
+            throw NinebotError.validation("内置固件 \(asset.resourceName).bin 缺失，请改用本地导入")
         }
         let data = [UInt8](try Data(contentsOf: url))
         guard data.count == asset.expectedSize else {
@@ -697,9 +717,8 @@ final class AppModel: ObservableObject {
                 let data: [UInt8]
                 let label: String
                 if useBuiltIn {
-                    guard let url = Bundle.main.url(forResource: "eva_system01", withExtension: "ntm")
-                        ?? Bundle.main.url(forResource: "eva_system01", withExtension: "ntm", subdirectory: "Resources") else {
-                        throw NinebotError.validation("内置 EVA 主题缺失")
+                    guard let url = AppModel.bundledURL("eva_system01", "ntm") else {
+                        throw NinebotError.validation("内置 EVA 主题缺失，请改用本地主题导入")
                     }
                     data = [UInt8](try Data(contentsOf: url))
                     label = "EVA 战术蜂窝 (eva_system01.ntm)"
