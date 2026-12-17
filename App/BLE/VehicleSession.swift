@@ -248,16 +248,25 @@ final class VehicleSession: NSObject, CBCentralManagerDelegate, CBPeripheralDele
     func pair(identity: VehicleIdentity) async throws -> [UInt8] {
         guard let encryption = encryption else { throw NinebotError.transport("加密通道未初始化") }
         var secret = NinebotEncryption2.randomBytes(32)
-        try encryption.establish(password16: Array(secret[0..<16]), auth16: identity.authParameter)
         counter = 2
         highestReceived = -1
-        onStatus?("正在准备临时配对...")
-        for _ in 0..<3 {
-            try sendEncryptedNoWait(try NinebotFrame.buildPlain(dst: VehicleSession.authBoard,
-                                                                cmd: 0x5D,
-                                                                index: 0x00,
-                                                                payload: identity.serialBytes))
-            try await sleep(milliseconds: 510)
+
+        if identity.savedKeyOnVehicle {
+            // 保留安卓原流程，用于重新配对已经存过密钥的车辆。
+            try encryption.establish(password16: Array(secret[0..<16]), auth16: identity.authParameter)
+            onStatus?("正在准备临时配对...")
+            onLog?("[PAIR] 车辆已有密钥记录，按原流程发送 3 次 0x5D 预认证")
+            for _ in 0..<3 {
+                try sendEncryptedNoWait(try NinebotFrame.buildPlain(dst: VehicleSession.authBoard,
+                                                                    cmd: 0x5D,
+                                                                    index: 0x00,
+                                                                    payload: identity.serialBytes))
+                try await sleep(milliseconds: 510)
+            }
+        } else {
+            // 新车还没有这个随机密钥，先用它做 0x5D 会产生无效 MAC；部分新固件
+            // 会立刻断开 BLE。此时直接用蓝牙名派生的配对密钥发送 0x5C。
+            onLog?("[PAIR] 车辆未保存密钥，跳过 0x5D 预认证，直接发送 0x5C 配对请求")
         }
 
         try encryption.establishPairing(auth16: identity.authParameter)
