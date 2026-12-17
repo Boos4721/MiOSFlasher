@@ -1,6 +1,5 @@
 import Foundation
 import NetworkExtension
-import Network
 import UIKit
 
 /// 一键加入车机 Wi-Fi 热点，并**实测**是否真的连上。
@@ -27,6 +26,20 @@ enum HotspotJoiner {
         case unreachable(String)
     }
 
+    private enum LinkResult {
+        case connected(String)
+        case noWifi(String)
+        case portUnreachable(String)
+
+        var outcome: Outcome {
+            switch self {
+            case .connected(let message): return Outcome(joined: true, message: message)
+            case .noWifi(let message), .portUnreachable(let message):
+                return Outcome(joined: false, message: message)
+            }
+        }
+    }
+
     /// 每轮 join 附带一条进度回调（主线程），方便用户看到“正在等待 DHCP”之类的状态。
     static var onProgress: ((String) -> Void)?
 
@@ -46,19 +59,22 @@ enum HotspotJoiner {
                 guard let error = error else {
                     onProgress?("系统已接受加入请求，正在等待 Wi-Fi 关联与地址分配...")
                     // 系统接受了加入请求，但关联 + DHCP 要几秒，先等 Wi-Fi 真正起来。
-                    waitForWifiLink(ssid: name, host: host, port: port, deadline: Date().addingTimeInterval(25),
-                                    completion: completion)
+                    waitForWifiLink(ssid: name, host: host, port: port, deadline: Date().addingTimeInterval(25)) { result in
+                        completion(result.outcome)
+                    }
                     return
                 }
 
                 if isAlreadyAssociated(error) {
                     // 13：可能真连着，也可能只是“记得这个 SSID”。等 Wi-Fi 起来再实测。
-                    onProgress?("系统提示已记录该热点，正在确认是否真的已连接...")
+                    onProgress?("系统提示已记录该热点，正在确认 Wi-Fi 地址和 OTA 端口...")
                     waitForWifiLink(ssid: name, host: host, port: port, deadline: Date().addingTimeInterval(6)) { result in
-                        if result.joined {
-                            completion(Outcome(joined: true, message: "手机已在车机热点上（\(host):\(port) 可达）"))
-                        } else {
-                            onProgress?("实际未连接，删除旧记录后重新申请...")
+                        switch result {
+                        case .connected, .portUnreachable:
+                            // 已有关联地址时，端口不通是车机服务问题，不能误删 Wi-Fi 重连。
+                            completion(result.outcome)
+                        case .noWifi:
+                            onProgress?("Wi-Fi 尚无车机网段地址，删除旧记录后重新申请...")
                             reapply(ssid: name, password: password, host: host, port: port,
                                     completion: completion)
                         }
@@ -80,7 +96,9 @@ enum HotspotJoiner {
                 guard let error = error else {
                     onProgress?("已重新申请加入，正在等待 Wi-Fi 关联与地址分配...")
                     waitForWifiLink(ssid: ssid, host: host, port: port,
-                                    deadline: Date().addingTimeInterval(25), completion: completion)
+                                    deadline: Date().addingTimeInterval(25)) { result in
+                        completion(result.outcome)
+                    }
                     return
                 }
                 if isAlreadyAssociated(error) {
@@ -93,9 +111,10 @@ enum HotspotJoiner {
         }
     }
 
-    /// 轮询：Wi-Fi 接口是否真的拿到地址（关联 + DHCP 完成的标志），再实测 TCP。
+    /// 轮询：Wi-Fi 接口是否真的拿到地址（关联 + DHCP 完成的标志），再用 BSD Socket 实测 TCP。
     private static func waitForWifiLink(ssid: String, host: String, port: Int, deadline: Date,
-                                        completion: @escaping (Outcome) -> Void) {
+                                        completion: @escaping (LinkResult) -> Void) {
+        let waitSeconds = Int(deadline.timeIntervalSinceNow.rounded(.up))
         DispatchQueue.global(qos: .userInitiated).async {
             var attempt = 0
             while Date() < deadline {
@@ -104,15 +123,15 @@ enum HotspotJoiner {
                 let sameSubnet = wifiAddr.map { NetworkInfo.sameSubnet($0, host) } ?? false
                 if let addr = wifiAddr, sameSubnet {
                     DispatchQueue.main.async {
-                        onProgress?("Wi-Fi 已关联，手机地址 \(addr)，正在实测 \(host):\(port)...")
+                        onProgress?("Wi-Fi 已关联，手机地址 \(addr)，正在用 BSD Socket 实测 \(host):\(port)...")
                     }
                     probe(host: host, port: port, timeout: 4.0) { result in
                         switch result {
                         case .reachable:
-                            completion(Outcome(joined: true, message: "已加入车机热点 \(ssid)，手机地址 \(addr)，\(host):\(port) 可达"))
+                            completion(.connected("已加入车机热点 \(ssid)，手机地址 \(addr)，BSD TCP \(host):\(port) 可达"))
                         case .unreachable(let reason):
-                            completion(Outcome(joined: false,
-                                               message: "Wi-Fi 已连接（\(addr)），但 \(host):\(port) 不可达（\(reason)）。车机可能没开 OTA 服务，请重新上电仪表后再试。"))
+                            completion(.portUnreachable(
+                                "Wi-Fi 已连接（\(addr)），但 BSD TCP \(host):\(port) 不可达：\(reason)。无需重新加入热点；若显示端口拒绝，说明车机 OTA 服务未监听，请重新上电仪表。"))
                         }
                     }
                     return
@@ -128,8 +147,8 @@ enum HotspotJoiner {
             let wifiAddr = NetworkInfo.wifiIPv4Address()
             let detail = wifiAddr.map { "当前 Wi-Fi 地址是 \($0)，与车机 \(host) 不在同一网段" } ?? "Wi-Fi 始终没有地址"
             DispatchQueue.main.async {
-                completion(Outcome(joined: false,
-                                   message: "等待 \(Int(25)) 秒后仍未连上 \(ssid)：\(detail)。请到「设置 → 无线局域网」手动选择该 SSID（密码已可复制），并确认「设置 → 本 App → 本地网络」已允许。"))
+                completion(.noWifi(
+                    "等待 \(waitSeconds) 秒后仍未连上 \(ssid)：\(detail)。请到「设置 → 无线局域网」手动选择该 SSID（密码已可复制），并确认「设置 → 本 App → 本地网络」已允许。"))
             }
         }
     }
@@ -141,50 +160,30 @@ enum HotspotJoiner {
         NEHotspotConfigurationManager.shared.apply(config, completionHandler: completion)
     }
 
-    /// 用 TCP 实测车机 OTA 端口是否可达（强制走 Wi-Fi 接口）。
+    /// 与可用参考 IPA 相同：普通 BSD Socket 建立一次 TCP 连接，不绑定 Wi-Fi 接口。
     private static func probe(host: String, port: Int, timeout: TimeInterval,
                               completion: @escaping (ProbeResult) -> Void) {
         let trimmedHost = host.trimmingCharacters(in: .whitespaces)
-        guard !trimmedHost.isEmpty, let p = NWEndpoint.Port(rawValue: UInt16(truncatingIfNeeded: port)) else {
+        guard !trimmedHost.isEmpty, port > 0, port <= 65535 else {
             completion(.unreachable("车机地址无效"))
             return
         }
-        let parameters = NWParameters.tcp
-        parameters.requiredInterfaceType = .wifi
-        let connection = NWConnection(to: .hostPort(host: NWEndpoint.Host(trimmedHost), port: p),
-                                      using: parameters)
-        var finished = false
-        var waitingReason: String?
-        let finish: (ProbeResult) -> Void = { result in
-            if finished { return }
-            finished = true
-            connection.cancel()
-            DispatchQueue.main.async { completion(result) }
-        }
-        connection.stateUpdateHandler = { state in
-            switch state {
-            case .ready:
-                finish(.reachable)
-            case .failed(let error):
-                finish(.unreachable(describeNW(error)))
-            case .waiting(let error):
-                waitingReason = describeNW(error)
-            default:
-                break
+        DispatchQueue.global(qos: .userInitiated).async {
+            let started = Date()
+            let channel = NWChannel(host: trimmedHost, port: UInt16(port))
+            do {
+                try channel.open(timeout: timeout)
+                channel.close()
+                let rtt = Int(Date().timeIntervalSince(started) * 1000)
+                DispatchQueue.main.async {
+                    onProgress?("BSD TCP 连接成功，耗时 \(rtt) ms")
+                    completion(.reachable)
+                }
+            } catch {
+                channel.close()
+                DispatchQueue.main.async { completion(.unreachable(error.localizedDescription)) }
             }
         }
-        connection.start(queue: DispatchQueue(label: "mios.hotspot.probe"))
-        DispatchQueue.global().asyncAfter(deadline: .now() + timeout) {
-            if let waitingReason = waitingReason {
-                finish(.unreachable("等待 Wi-Fi 接口：\(waitingReason)"))
-            } else {
-                finish(.unreachable("超时无应答"))
-            }
-        }
-    }
-
-    private static func describeNW(_ error: NWError) -> String {
-        NetworkInfo.describe(error)
     }
 
     // NEHotspotConfigurationErrorDomain 的错误码（避免直接引用枚举 case，兼容各 SDK 版本）。
