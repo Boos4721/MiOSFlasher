@@ -449,7 +449,16 @@ final class VehicleSession: NSObject, CBCentralManagerDelegate, CBPeripheralDele
         guard let peripheral = peripheral, let tx = tx else {
             throw NinebotError.transport("蓝牙通道未就绪")
         }
-        let chunkSize = Swift.max(20, maxWriteLength)
+        // iOS 的 MTU 协商发生在 didConnect 之后，didConnect 里读到的往往还是默认 23。
+        // 这里在真正写帧时实时读取，否则本可单包发完的帧会被切成多片，而车机不重组多片帧
+        // （实测：maxWrite=20 时 27 字节的认证帧被切 2 片，车机一帧都不回）。
+        let usesResponse = tx.properties.contains(.write)
+        let live = peripheral.maximumWriteValueLength(for: usesResponse ? .withResponse : .withoutResponse)
+        let chunkSize = Swift.max(20, live)
+        if chunkSize != maxWriteLength {
+            maxWriteLength = chunkSize
+            onLog?("GATT 写长度更新为 \(chunkSize)（MTU 协商完成）")
+        }
         var chunks = [[UInt8]]()
         var offset = 0
         while offset < wire.count {
@@ -457,15 +466,19 @@ final class VehicleSession: NSObject, CBCentralManagerDelegate, CBPeripheralDele
             chunks.append(Array(wire[offset..<end]))
             offset = end
         }
+        if chunks.count > 1 {
+            onLog?("[WARN] 帧 \(wire.count) B 被切成 \(chunks.count) 片（每片 \(chunkSize) B），车机可能不重组")
+        }
         writeChunks(chunks, index: 0, peripheral: peripheral, tx: tx)
     }
 
-    private func writeChunks(_ chunks: [[UInt8]], index: Int, peripheral: CBPeripheral, tx: CBCharacteristic) {
+    private func writeChunks(_ chunks: [[UInt8]], index: Int, peripheral: CBPeripheral, tx: CBCharacteristic,
+                             attempt: Int = 0) {
         guard index < chunks.count else { return }
         let usesResponse = tx.properties.contains(.write)
         if !usesResponse && !peripheral.canSendWriteWithoutResponse {
             readyContinuation = { [weak self] in
-                self?.writeChunks(chunks, index: index, peripheral: peripheral, tx: tx)
+                self?.writeChunks(chunks, index: index, peripheral: peripheral, tx: tx, attempt: attempt)
             }
             return
         }
@@ -474,7 +487,15 @@ final class VehicleSession: NSObject, CBCentralManagerDelegate, CBPeripheralDele
             writeCompletion = { [weak self] error in
                 guard let self = self else { return }
                 if let error = error {
-                    self.onLog?("GATT write 失败: \(error.localizedDescription)")
+                    // 与安卓一致：写入失败重试几次再放弃。
+                    if attempt < 3 {
+                        self.onLog?("[WARN] GATT 写入失败（\(error.localizedDescription)），重试第 \(attempt + 1) 次")
+                        self.queue.asyncAfter(deadline: .now() + 0.012) {
+                            self.writeChunks(chunks, index: index, peripheral: peripheral, tx: tx, attempt: attempt + 1)
+                        }
+                    } else {
+                        self.onLog?("[ERR] GATT 写入失败，已放弃: \(error.localizedDescription)")
+                    }
                     return
                 }
                 self.writeChunks(chunks, index: index + 1, peripheral: peripheral, tx: tx)

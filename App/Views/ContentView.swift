@@ -404,7 +404,7 @@ struct WifiCard: View {
 
     var body: some View {
         CardContainer(title: "② 车机 Wi-Fi 通道 (TCP 16868 / 16869)",
-                      subtitle: "iOS 不支持 Wi-Fi Direct，请在系统「设置 → 无线局域网」手动加入车机热点") {
+                      subtitle: "点「加入热点」尝试一键连上车机 Wi-Fi；系统不允许时自动复制密码并跳转设置") {
             ActionButton(title: model.wifiBusy ? "读取中..." : "通过蓝牙读取车机 Wi-Fi 参数",
                          icon: "wifi", filled: true, disabled: !model.authenticated || model.wifiBusy) {
                 model.readWifiInfo()
@@ -414,6 +414,11 @@ struct WifiCard: View {
                 KeyValueRow(key: "车机 SSID", value: info.ssid.isEmpty ? "(空)" : info.ssid, copyable: true)
                 KeyValueRow(key: "Wi-Fi 密码", value: info.password.isEmpty ? "(空)" : info.password, copyable: true)
                 KeyValueRow(key: "IP / 端口", value: "\(info.ip):\(info.otaPort)", copyable: true)
+
+                ActionButton(title: "加入热点", icon: "wifi.router.fill", color: Palette.green, filled: true,
+                             disabled: model.wifiBusy) {
+                    model.joinHotspot()
+                }
             }
 
             HStack(spacing: 8) {
@@ -461,9 +466,9 @@ struct WifiCard: View {
             VStack(alignment: .leading, spacing: 4) {
                 Text("操作步骤").font(.system(size: 11, weight: .semibold)).foregroundColor(Palette.amber)
                 Text("1. 上电仪表，等待热点出现（约 20 秒）")
-                Text("2. 打开系统设置 → 无线局域网，加入上方 SSID")
-                Text("3. 返回本 App，点击「测试连通」确认可达")
-                Text("4. 之后即可刷固件或管理主题")
+                Text("2. 点「通过蓝牙读取车机 Wi-Fi 参数」拿到 SSID / 密码")
+                Text("3. 点「加入热点」，系统弹窗选「加入」；若提示无法自动加入，密码已复制，到「设置 → 无线局域网」选中 SSID 粘贴即可")
+                Text("4. 点「测试连通」确认可达，之后即可刷固件或管理主题")
             }
             .font(.system(size: 10))
             .foregroundColor(Palette.muted)

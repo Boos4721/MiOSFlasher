@@ -349,13 +349,33 @@ final class AppModel: ObservableObject {
                 self.wifiInfo = info
                 self.tftIP = info.ip
                 self.tftPort = String(info.otaPort)
-                self.wifiStatus = "Wi-Fi 通道状态: 参数已读取，请在系统设置中加入车机 Wi-Fi 后测试连通"
+                self.wifiStatus = "Wi-Fi 通道状态: 参数已读取，点「加入热点」连上车机 Wi-Fi，再点「测试连通」"
                 self.log("[Wi-Fi 信息] SSID: \(info.ssid.isEmpty ? "(空)" : info.ssid) | 密码: \(info.password.isEmpty ? "(空)" : info.password) | IP: \(info.ip) | 端口: \(info.otaPort)")
             } catch {
                 self.wifiStatus = "读取车机 Wi-Fi 信息失败: \(error.localizedDescription)"
                 self.log("[ERR] \(error.localizedDescription)")
             }
             self.wifiBusy = false
+        }
+    }
+
+    /// 一键加入车机热点：先走系统 API（需要签名带 HotspotConfiguration entitlement），
+    /// 失败时自动降级为「复制密码 + 打开无线局域网设置」。
+    func joinHotspot() {
+        guard !wifiBusy else { return }
+        guard let info = wifiInfo, !info.ssid.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            wifiStatus = "Wi-Fi 通道状态: 还没有车机 SSID，请先点「通过蓝牙读取车机 Wi-Fi 参数」"
+            log("[ERR] 未读到车机 SSID，无法加入热点")
+            return
+        }
+        wifiBusy = true
+        wifiStatus = "Wi-Fi 通道状态: 正在请求加入车机热点 \(info.ssid) ..."
+        log("[热点] 请求加入 SSID=\(info.ssid)")
+        HotspotJoiner.join(ssid: info.ssid, password: info.password) { [weak self] outcome in
+            guard let self = self else { return }
+            self.wifiBusy = false
+            self.wifiStatus = "Wi-Fi 通道状态: \(outcome.message)"
+            self.log(outcome.joined ? "[热点] \(outcome.message)" : "[WARN] [热点] \(outcome.message)")
         }
     }
 

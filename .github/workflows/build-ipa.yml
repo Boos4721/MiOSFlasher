@@ -81,6 +81,22 @@ jobs:
           zip -X -qry MiOSFlasher-1.5.0-adhoc.ipa Payload
           ls -lh MiOSFlasher-1.5.0-adhoc.ipa
 
+      - name: Ad-hoc sign with HotspotConfiguration entitlement (可选变体)
+        run: |
+          set -euo pipefail
+          rm -rf adhoc-hotspot && mkdir -p adhoc-hotspot/Payload
+          cp -R "out/Payload/MiOSFlasher.app" adhoc-hotspot/Payload/
+          APP="adhoc-hotspot/Payload/MiOSFlasher.app"
+          codesign --force --sign - --deep --timestamp=none \
+            --entitlements Support/MiOSFlasher.entitlements "$APP"
+          echo "==> 签名信息"
+          codesign -dv --verbose=4 "$APP" 2>&1 | sed -n '1,20p'
+          echo "==> entitlements"
+          codesign -d --entitlements :- "$APP" 2>/dev/null
+          cd adhoc-hotspot
+          zip -X -qry MiOSFlasher-1.5.0-adhoc-hotspot.ipa Payload
+          ls -lh MiOSFlasher-1.5.0-adhoc-hotspot.ipa
+
       - name: Verify both IPAs
         run: |
           set -euo pipefail
@@ -105,6 +121,14 @@ jobs:
           retention-days: 90
           if-no-files-found: error
 
+      - name: Upload hotspot variant
+        uses: actions/upload-artifact@v4
+        with:
+          name: MiOSFlasher-ipa-hotspot
+          path: adhoc-hotspot/MiOSFlasher-1.5.0-adhoc-hotspot.ipa
+          retention-days: 90
+          if-no-files-found: error
+
       - name: Attach to GitHub Release
         if: startsWith(github.ref, 'refs/tags/')
         uses: softprops/action-gh-release@v2
@@ -112,3 +136,4 @@ jobs:
           files: |
             out/MiOSFlasher-1.5.0-unsigned.ipa
             adhoc/MiOSFlasher-1.5.0-adhoc.ipa
+            adhoc-hotspot/MiOSFlasher-1.5.0-adhoc-hotspot.ipa
