@@ -146,6 +146,7 @@ final class VehicleSession: NSObject, CBCentralManagerDelegate, CBPeripheralDele
     }
 
     private func resetLink() {
+        disarmDiscoveryWatchdog()
         peripheral = nil
         tx = nil
         rx = nil
@@ -155,6 +156,8 @@ final class VehicleSession: NSObject, CBCentralManagerDelegate, CBPeripheralDele
         encryption = nil
         counter = 2
         highestReceived = -1
+        writeCompletion = nil
+        readyContinuation = nil
     }
 
     // MARK: - Connect
@@ -178,6 +181,10 @@ final class VehicleSession: NSObject, CBCentralManagerDelegate, CBPeripheralDele
                 }
                 self.scanWanted = false
                 central.stopScan()
+                if let previous = self.connectContinuation {
+                    self.connectContinuation = nil
+                    previous.resume(throwing: NinebotError.transport("连接请求已被新的连接替代"))
+                }
                 self.connectContinuation = continuation
                 self.deviceName = device.name
                 self.rxBuffer.removeAll()
@@ -780,6 +787,8 @@ extension VehicleSession {
             }
             self.discoveryAttempts += 1
             self.onLog?("[WARN] \(stage)超时，重试 \(self.discoveryAttempts)/3")
+            // 先重挂看门狗再重试：重试同样可能不回调，否则 8 秒后无人再兜底，连接流程永久挂起。
+            self.armDiscoveryWatchdog(stage: stage, retry: retry)
             retry()
         }
         discoveryWatchdog = work
