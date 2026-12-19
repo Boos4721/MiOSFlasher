@@ -82,6 +82,12 @@ enum HotspotJoiner {
                     return
                 }
 
+                if isTimeout(error) {
+                    completion(Outcome(joined: false,
+                                       message: "系统 \(Int(applyTimeout)) 秒内未返回加入结果（若系统弹窗出现请点「加入」）。可重试「加入热点」，或到「设置 → 无线局域网」手动连接 \(name)。"))
+                    return
+                }
+
                 fallback(ssid: name, password: password, reason: describe(error), completion: completion)
             }
         }
@@ -104,6 +110,11 @@ enum HotspotJoiner {
                 if isAlreadyAssociated(error) {
                     completion(Outcome(joined: false,
                                        message: "系统仍认为已在 \(ssid) 上，但 Wi-Fi 没起来。请到「设置 → 无线局域网」手动连接该 SSID。"))
+                    return
+                }
+                if isTimeout(error) {
+                    completion(Outcome(joined: false,
+                                       message: "系统 \(Int(applyTimeout)) 秒内未返回重新加入结果。请到「设置 → 无线局域网」手动连接 \(ssid)。"))
                     return
                 }
                 fallback(ssid: ssid, password: password, reason: describe(error), completion: completion)
@@ -153,11 +164,41 @@ enum HotspotJoiner {
         }
     }
 
+    private static let applyTimeoutDomain = "MiOSFlasher.HotspotTimeout"
+    private static let applyTimeout: TimeInterval = 30
+
     private static func apply(ssid: String, password: String, completion: @escaping (Error?) -> Void) {
         let config = NEHotspotConfiguration(ssid: ssid, passphrase: password, isWEP: false)
         // joinOnce = false：把热点记进系统已知网络，切到后台也不掉线，刷机期间更稳。
         config.joinOnce = false
-        NEHotspotConfigurationManager.shared.apply(config, completionHandler: completion)
+        let once = ApplyOnce()
+        let finish: (Error?) -> Void = { error in
+            guard once.claim() else { return }
+            DispatchQueue.main.async { completion(error) }
+        }
+        NEHotspotConfigurationManager.shared.apply(config, completionHandler: finish)
+        // 系统回调丢失时兜底，避免 AppModel.wifiBusy 永久卡在 true。
+        DispatchQueue.main.asyncAfter(deadline: .now() + applyTimeout) {
+            finish(NSError(domain: applyTimeoutDomain,
+                           code: 1,
+                           userInfo: [NSLocalizedDescriptionKey: "系统 \(Int(applyTimeout)) 秒内未返回加入结果"]))
+        }
+    }
+
+    private final class ApplyOnce: @unchecked Sendable {
+        private let lock = NSLock()
+        private var finished = false
+
+        func claim() -> Bool {
+            lock.lock(); defer { lock.unlock() }
+            if finished { return false }
+            finished = true
+            return true
+        }
+    }
+
+    private static func isTimeout(_ error: Error) -> Bool {
+        (error as NSError).domain == applyTimeoutDomain
     }
 
     /// 与可用参考 IPA 相同：普通 BSD Socket 建立一次 TCP 连接，不绑定 Wi-Fi 接口。
