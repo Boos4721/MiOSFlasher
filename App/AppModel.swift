@@ -20,6 +20,24 @@ final class CancelToken: @unchecked Sendable {
     }
 }
 
+/// 主题上传逐分片回调节流：1 MB / 384 B 约 2700 个分片，若每片都推一次主线程会刷爆界面。
+final class ProgressThrottle: @unchecked Sendable {
+    private let lock = NSLock()
+    private var lastPercent = -1
+    private var lastAt = Date.distantPast
+
+    func shouldEmit(percent: Int, force: Bool) -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        let now = Date()
+        if force || percent != lastPercent || now.timeIntervalSince(lastAt) >= 0.2 {
+            lastPercent = percent
+            lastAt = now
+            return true
+        }
+        return false
+    }
+}
+
 enum FirmwareChoice: String, CaseIterable, Identifiable, Sendable {
     case mios
     case stock
@@ -936,7 +954,11 @@ final class AppModel: ObservableObject {
                         self?.log("主题包校验通过: \(package.displayLabel) | \(package.totalBytes) B | CRC 0x\(String(format: "%08X", package.fullCrc32))")
                     }
                     let client = try self.makeThemeClient(host: host)
+                    let throttle = ProgressThrottle()
                     let slot = try client.upload(package, data: data, autoActivate: true) { offset, total, message in
+                        let percent = total > 0 ? offset * 100 / total : 0
+                        let isStageMessage = !message.hasPrefix("已上传")
+                        guard throttle.shouldEmit(percent: percent, force: isStageMessage) else { return }
                         Task { @MainActor [weak self] in
                             guard let self else { return }
                             self.themeProgress = total > 0 ? Double(offset) / Double(total) : 0

@@ -773,15 +773,7 @@ struct LogCard: View {
             }
             ScrollViewReader { proxy in
                 ScrollView {
-                    VStack(alignment: .leading, spacing: 2) {
-                        ForEach(Array(model.logs.enumerated()), id: \.offset) { item in
-                            Text(item.element)
-                                .font(.system(size: 10, design: .monospaced))
-                                .foregroundColor(item.element.contains("[ERR]") ? Palette.red : Palette.muted)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .id(item.offset)
-                        }
-                    }
+                    LogRowsView(logs: model.logs).equatable()
                 }
                 .frame(height: 180)
                 .padding(8)
@@ -801,6 +793,27 @@ struct LogCard: View {
         guard let last = model.logs.indices.last else { return }
         withAnimation(.easeOut(duration: 0.15)) {
             proxy.scrollTo(last, anchor: .bottom)
+        }
+    }
+}
+
+/// 日志行只在 `logs` 真正变化时重建；其它 @Published 高频刷新（进度/状态）不再触发 600 行全量重绘。
+private struct LogRowsView: View, Equatable {
+    let logs: [String]
+
+    static func == (lhs: LogRowsView, rhs: LogRowsView) -> Bool {
+        lhs.logs == rhs.logs
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            ForEach(Array(logs.enumerated()), id: \.offset) { item in
+                Text(item.element)
+                    .font(.system(size: 10, design: .monospaced))
+                    .foregroundColor(item.element.contains("[ERR]") ? Palette.red : Palette.muted)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .id(item.offset)
+            }
         }
     }
 }
