@@ -685,6 +685,8 @@ final class AppModel: ObservableObject {
                 for line in info.partitionLines { self.log("  · \(line)") }
             case .failure(let failure):
                 self.flashFailed = true
+                self.flashProgress = 0
+                self.flashStats = "进度: 失败 | 速率: - | 剩余: -"
                 self.flashStage = "固件包校验失败: \(failure.message)"
                 self.log("[ERR] 固件包校验失败: \(failure.message)")
             }
@@ -700,6 +702,8 @@ final class AppModel: ObservableObject {
             let message = "未读取到 TFT 版本寄存器，无法确认是否为 2.5.15，已拒绝刷机"
             flashStage = "状态: \(message)"
             flashFailed = true
+            flashProgress = 0
+            flashStats = "进度: 失败 | 速率: - | 剩余: -"
             log("[ERR] \(message)")
             return
         }
@@ -707,6 +711,8 @@ final class AppModel: ObservableObject {
             let message = "检测到 TFT 版本 \(NinebotVersion.format(version))，仅 2.5.15 (0x025F) 可刷机，已拒绝"
             flashStage = "状态: \(message)"
             flashFailed = true
+            flashProgress = 0
+            flashStats = "进度: 失败 | 速率: - | 剩余: -"
             log("[ERR] \(message)")
             return
         }
@@ -714,6 +720,8 @@ final class AppModel: ObservableObject {
         guard !host.isEmpty else {
             flashStage = "状态: 请先读取车机 Wi-Fi 参数并填入 IP"
             flashFailed = true
+            flashProgress = 0
+            flashStats = "进度: 失败 | 速率: - | 剩余: -"
             return
         }
         let port = UInt16(tftPort.trimmingCharacters(in: .whitespaces)) ?? 16868
