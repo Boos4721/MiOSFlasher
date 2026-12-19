@@ -1,5 +1,6 @@
 import SwiftUI
 import UIKit
+import Combine
 import MiOSFlasherCore
 
 // MARK: - Shared chrome
@@ -546,16 +547,19 @@ struct OtaCard: View {
 
             KeyValueRow(key: "当前包", value: choiceTitle)
             Text(model.flashStage)
-                .font(.system(size: 11))
-                .foregroundColor(Palette.text)
+                .font(.system(size: 11, weight: model.flashFailed ? .semibold : .regular))
+                .foregroundColor(model.flashFailed ? Palette.red : Palette.text)
+                .padding(model.flashFailed ? 8 : 0)
                 .frame(maxWidth: .infinity, alignment: .leading)
+                .background(RoundedRectangle(cornerRadius: 8)
+                    .fill(model.flashFailed ? Palette.red.opacity(0.12) : Color.clear))
 
-            if model.flashing || model.flashProgress > 0 {
+            if model.flashing || model.flashProgress > 0 || model.flashFailed {
                 ProgressView(value: model.flashProgress)
-                    .progressViewStyle(LinearProgressViewStyle(tint: Palette.green))
+                    .progressViewStyle(LinearProgressViewStyle(tint: model.flashFailed ? Palette.red : Palette.green))
                 Text(model.flashStats)
                     .font(.system(size: 10, design: .monospaced))
-                    .foregroundColor(Palette.muted)
+                    .foregroundColor(model.flashFailed ? Palette.red : Palette.muted)
             }
 
             HStack(spacing: 8) {
@@ -599,7 +603,7 @@ struct OtaCard: View {
         switch choice {
         case .mios:
             return AppModel.hasBundledMios
-                ? "\(AppModel.miosAsset.expectedSize) B · 内置资源，启动时校验 SHA-256"
+                ? "\(AppModel.miosAsset.expectedSize) B · 内置资源，校验/刷机时校验 SHA-256"
                 : "未内置 · 请选择本地 mios-tft.bin"
         case .stock:
             return AppModel.hasBundledStock
@@ -639,6 +643,11 @@ struct ThemeCard: View {
                          color: Palette.green)
                     Pill(text: "seq \(catalog.seq)", color: Palette.blue)
                     Pill(text: "上限 \(catalog.maxThemeBytes / 1024) KB", color: Palette.muted)
+                }
+                ActionButton(title: catalog.activeSlot == MthClient.builtinSlot ? "当前已是内置主题" : "切回内置主题",
+                             icon: "arrow.uturn.backward", color: Palette.amber,
+                             disabled: model.themeBusy || catalog.activeSlot == MthClient.builtinSlot) {
+                    model.selectBuiltinTheme()
                 }
                 VStack(spacing: 6) {
                     ForEach(catalog.slots) { slot in
@@ -711,13 +720,16 @@ struct ThemeCard: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
 
             Text(model.themeStage)
-                .font(.system(size: 11))
-                .foregroundColor(Palette.text)
+                .font(.system(size: 11, weight: model.themeFailed ? .semibold : .regular))
+                .foregroundColor(model.themeFailed ? Palette.red : Palette.text)
+                .padding(model.themeFailed ? 8 : 0)
                 .frame(maxWidth: .infinity, alignment: .leading)
+                .background(RoundedRectangle(cornerRadius: 8)
+                    .fill(model.themeFailed ? Palette.red.opacity(0.12) : Color.clear))
 
-            if model.themeProgress > 0 {
+            if model.themeProgress > 0 || model.themeFailed {
                 ProgressView(value: model.themeProgress)
-                    .progressViewStyle(LinearProgressViewStyle(tint: Palette.amber))
+                    .progressViewStyle(LinearProgressViewStyle(tint: model.themeFailed ? Palette.red : Palette.amber))
             }
         }
         .confirmationDialog("删除槽位 #\(pendingDelete?.slot ?? 0) 的主题？",
@@ -759,19 +771,36 @@ struct LogCard: View {
                 }
                 ActionButton(title: "清空", icon: "trash", color: Palette.muted) { model.clearLog() }
             }
-            ScrollView {
-                VStack(alignment: .leading, spacing: 2) {
-                    ForEach(Array(model.logs.enumerated()), id: \.offset) { item in
-                        Text(item.element)
-                            .font(.system(size: 10, design: .monospaced))
-                            .foregroundColor(item.element.contains("[ERR]") ? Palette.red : Palette.muted)
-                            .frame(maxWidth: .infinity, alignment: .leading)
+            ScrollViewReader { proxy in
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 2) {
+                        ForEach(Array(model.logs.enumerated()), id: \.offset) { item in
+                            Text(item.element)
+                                .font(.system(size: 10, design: .monospaced))
+                                .foregroundColor(item.element.contains("[ERR]") ? Palette.red : Palette.muted)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .id(item.offset)
+                        }
+                    }
+                }
+                .frame(height: 180)
+                .padding(8)
+                .background(RoundedRectangle(cornerRadius: 9).fill(Color.black.opacity(0.35)))
+                .onAppear { scrollToLatest(proxy) }
+                .onReceive(model.$logs) { logs in
+                    guard let last = logs.indices.last else { return }
+                    withAnimation(.easeOut(duration: 0.15)) {
+                        proxy.scrollTo(last, anchor: .bottom)
                     }
                 }
             }
-            .frame(height: 180)
-            .padding(8)
-            .background(RoundedRectangle(cornerRadius: 9).fill(Color.black.opacity(0.35)))
+        }
+    }
+
+    private func scrollToLatest(_ proxy: ScrollViewProxy) {
+        guard let last = model.logs.indices.last else { return }
+        withAnimation(.easeOut(duration: 0.15)) {
+            proxy.scrollTo(last, anchor: .bottom)
         }
     }
 }
