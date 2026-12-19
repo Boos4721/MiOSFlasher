@@ -1,6 +1,6 @@
 # MIOS Flasher · iOS（九号 TFT 2.5.15「米系」仪表固件 / 主题刷写器）
 
-把 Android 版 `miosflasher_v1.5.0.apk`（`com.mios.flasher`，来自 [ninebot-tft-miui-firmware](https://github.com/ampm801031-ux/ninebot-tft-miui-firmware)）**完整逆向后重写为 Swift/SwiftUI 的 iOS 实现**，协议层与 Android 原实现逐字节一致，由 GitHub Actions 云端编译产出**未签名 IPA**。
+把 Android 版 `miosflasher_v1.6.0.apk`（`com.mios.flasher`，来自 [ninebot-tft-miui-firmware](https://github.com/ampm801031-ux/ninebot-tft-miui-firmware)）**完整逆向后重写为 Swift/SwiftUI 的 iOS 实现**，协议层与 Android 原实现逐字节一致，由 GitHub Actions 云端编译产出**未签名 IPA**。
 
 > 只用于自己车辆仪表的固件升级与主题维护。刷机有风险，请确认 TFT 版本为 **2.5.15（0x025F）** 再操作。
 >
@@ -145,7 +145,7 @@ swift test
 2. **读取 Wi-Fi 参数**：点「通过蓝牙读取车机 Wi-Fi 参数」，会拿到车机热点 SSID / 密码 / IP / 端口。
 3. **加入热点**：系统设置 → 无线局域网 → 选择该 SSID（iOS 限制，无法自动加入）→ 回 App 点「测试连通」。
 4. **刷固件**：选包（米系 / 原厂回滚 / 本地导入）→「校验固件包」看分区表 →「开始刷机」。
-5. **管主题**：卡片 ④「刷新目录」→ 上传本地 `.ntm`（本地有内置资源时也可上传内置 EVA）→ 切换 / 删除槽位。
+5. **管主题**：卡片 ④「刷新目录」→ 上传本地 `.ntm`（`eva_system01.ntm` / `bmw_id8.ntm` / `ktm_track_big.ntm` 可按需本地导入）→ 切换 / 删除槽位。
 
 ### 未签名 IPA 怎么装
 
@@ -173,9 +173,9 @@ swift test
 
 ---
 
-## 7. 同步上游更新（上游仓库已到 v1.5.0）
+## 7. 同步上游更新（上游仓库已到 v1.6.0）
 
-上游每发一版，按下面四步同步即可，本仓库已按此流程对齐到 **v1.5.0**：
+上游每发一版，按下面四步同步即可，本仓库已按此流程对齐到 **v1.6.0**：
 
 1. **拉新包**：`gh release download <tag> --repo ampm801031-ux/ninebot-tft-miui-firmware`，拿到新 APK 与新资产。
 2. **判协议是否变了**：`jadx -d src --no-res <apk>`，与上一版反编译结果比对
@@ -184,6 +184,19 @@ swift test
    （jadx 偶尔会把某些方法判为"Method not decompiled"，那是反编译失败不是改动，用 `--fallback` 或比对字面量/常量确认。）
 3. **换本地内置资源（可选）**：`unzip -p <apk> assets/xxx > App/Resources/xxx`，并更新 `AppModel.miosAsset` 的 `expectedSize` / `expectedSha256` 与界面版本文案。`App/Resources/*.bin|*.ntm` 已被 `.gitignore` 忽略，只留在本地，不要提交。
 4. **验证 + 云编译**：`swift test`（核心层）→ 推送 → 等 macos-15 Actions → `gh release upload` 更新资产。
+
+### v1.6.0 同步记录（2026-12-19）
+
+| 项目 | v1.5.0 | v1.6.0 |
+| --- | --- | --- |
+| `mios-tft.bin` | 4,159,275 B / `a29eb79d…` | **4,158,692 B / `b8b2cee6…`** |
+| `eva_system01.ntm` | 376,704 B | **414,576 B / `fb5975c7…`** |
+| `bmw_id8.ntm` | — | **950,664 B / `d0bfc31a…`（BMW iDrive 8，APK 内置）** |
+| `ktm_track_big.ntm` | 482,000 B（Release 附带） | 482,000 B（APK 内置） |
+| 协议层（BLE / Encryption2 / OTA / MTH1 / NTM1 校验） | — | **零改动**：`NinebotEncryption2` / `VehicleBleClient` / `PairingKeyStore` / `WifiP2pHelper` / `VehicleModelCatalog` / `ThemeUploadClient` / `WifiTftOtaClient` 反编译源码逐文件一致 |
+| 上游新增 | — | 顶栏全自定义、弹窗自定义、电压扩展寄存器；三套主题一键上传；iOS 侧沿用原有本地导入，保留全部既有修复 |
+
+> 升级提醒：新版 `.ntm` 不会自动覆盖正在启用中的旧主题槽位，上传前先切回内置或删除旧槽位。
 
 ### v1.5.0 同步记录（2026-12-17）
 

@@ -14,11 +14,11 @@ final class PackageValidationTests: XCTestCase {
 
     func testInflateAndFirmwareValidation() throws {
         let firmware = try fixture("mios-tft", "bin")
-        XCTAssertEqual(firmware.count, 4_156_756)
+        XCTAssertEqual(firmware.count, 4_158_692)
         let info = try FirmwareValidator.validate(firmware)
         XCTAssertEqual(info.partitions.count, 4)
         XCTAssertEqual(info.versionLabel, "2.5.15")
-        XCTAssertEqual(Hex.encode(info.md5), "8f8ae9a730871f62b636634134548af5")
+        XCTAssertEqual(Hex.encode(info.md5), "36d046fd962671c70915ef2845ae118e")
         let apPart = info.partitions.first { $0.name == "nuttx_ap.bin" }
         XCTAssertEqual(apPart?.size, 2_424_700)
         let xipPart = info.partitions.first { $0.name == "nuttx_a7_psram_xip.bin" }
@@ -42,10 +42,28 @@ final class PackageValidationTests: XCTestCase {
         let package = try NtmPackage.validate(theme)
         XCTAssertEqual(package.slug, "eva_system01")
         XCTAssertEqual(package.title, "EVA 战术蜂窝")
-        XCTAssertEqual(package.totalBytes, 348_004)
-        XCTAssertEqual(package.fullCrc32, 0xF221_43B3)
+        XCTAssertEqual(package.totalBytes, 414_576)
+        XCTAssertEqual(package.fullCrc32, 0x214E_4A33)
         XCTAssertEqual(package.slugBytes20.prefix(12), Array("eva_system01".utf8).prefix(12)[...])
         XCTAssertEqual(package.slugBytes20.count, 20)
+    }
+
+
+    func testBMWId8ThemePackageValidation() throws {
+        let theme = try fixture("bmw_id8", "ntm")
+        let package = try NtmPackage.validate(theme)
+        XCTAssertEqual(package.slug, "bmw_id8")
+        XCTAssertEqual(package.title, "BMW iDrive 8")
+        XCTAssertEqual(package.totalBytes, 950_664)
+        XCTAssertEqual(package.fullCrc32, 0xD1DD_E60E)
+    }
+
+    func testKTMThemePackageValidation() throws {
+        let theme = try fixture("ktm_track_big", "ntm")
+        let package = try NtmPackage.validate(theme)
+        XCTAssertEqual(package.slug, "ktm_track_big")
+        XCTAssertEqual(package.totalBytes, 482_000)
+        XCTAssertEqual(package.fullCrc32, 0x1227_00B0)
     }
 
     func testThemeRejectsTruncatedPayload() throws {

@@ -194,7 +194,7 @@ struct ContentView: View {
                     OtaCard(showFirmwarePicker: $showFirmwarePicker, confirmFlash: $confirmFlash)
                     ThemeCard(showThemePicker: $showThemePicker)
                     LogCard()
-                    Text("协议移植自 miosflasher_v1.5.0.apk (com.mios.flasher) · 仅用于自车仪表固件/主题维护")
+                    Text("协议移植自 miosflasher_v1.6.0.apk (com.mios.flasher) · 仅用于自车仪表固件/主题维护")
                         .font(.system(size: 10))
                         .foregroundColor(Palette.muted)
                         .multilineTextAlignment(.center)
@@ -249,7 +249,7 @@ struct HeaderCard: View {
                 Spacer()
             }
             HStack(spacing: 6) {
-                Pill(text: "v1.5.0 iOS", color: Palette.blue)
+                Pill(text: "v1.6.0 iOS", color: Palette.blue)
                 Pill(text: model.buildLabel, color: Palette.muted)
                 Pill(text: model.bluetoothReady ? "蓝牙已就绪" : "蓝牙未就绪",
                      color: model.bluetoothReady ? Palette.green : Palette.amber)
@@ -574,7 +574,7 @@ struct OtaCard: View {
                 Text("· 刷写中保持仪表供电，切勿断电或远离热点")
                 Text("· 完成后仪表自动重启并校验 A/B 分区（30–60 秒）")
                 Text("· 回滚请选择「原厂 2.5.15 回滚包」，流程完全一致")
-                Text("· 本版支持 mios-tft v1.5.0：NTM1 新增消息/导航/设置全自绘扩展寄存器 (EXT 100..279、DYN 0..29)，向后兼容旧主题")
+                Text("· 本版支持 mios-tft v1.6.0：NTM1 顶栏 / 弹窗自定义、EXT 190..193 电压寄存器，向后兼容旧主题")
             }
             .font(.system(size: 10))
             .foregroundColor(Palette.muted)
@@ -699,7 +699,7 @@ struct ThemeCard: View {
                 }
             }
 
-            Text("· 上传新版主题不会自动覆盖旧槽位：更新 eva_system01.ntm 前请先切回内置或删除旧槽位；ktm_track_big.ntm 等 v1.5.0 新寄存器主题需先刷入 mios-tft v1.5.0")
+            Text("· v1.6.0 自带 eva_system01.ntm / bmw_id8.ntm / ktm_track_big.ntm，可用「导入 .ntm」上传；上传新版主题不会自动覆盖旧槽位，请先切回内置或删除旧槽位")
                 .font(.system(size: 10))
                 .foregroundColor(Palette.muted)
                 .frame(maxWidth: .infinity, alignment: .leading)
