@@ -62,6 +62,7 @@ final class VehicleSession: NSObject, CBCentralManagerDelegate, CBPeripheralDele
     private var maxWriteLength = 180
     private var scanWanted = false
     private var scanStopWork: DispatchWorkItem?
+    private var deviceFlushWork: DispatchWorkItem?
     private var devices: [UUID: DiscoveredDevice] = [:]
 
     private struct PendingRequest {
@@ -78,6 +79,7 @@ final class VehicleSession: NSObject, CBCentralManagerDelegate, CBPeripheralDele
     private var writeCompletion: ((Error?) -> Void)?
     private var readyContinuation: (() -> Void)?
     private var connectContinuation: CheckedContinuation<Void, Error>?
+    private var connectWatchdog: DispatchWorkItem?
 
     var isAuthenticated = false
     private(set) var identity: VehicleIdentity?
@@ -94,6 +96,8 @@ final class VehicleSession: NSObject, CBCentralManagerDelegate, CBPeripheralDele
     func startScan() {
         queue.async {
             self.scanWanted = true
+            self.deviceFlushWork?.cancel()
+            self.deviceFlushWork = nil
             self.devices.removeAll()
             self.onDevices?([])
             self.beginScanIfPossible()
@@ -108,6 +112,10 @@ final class VehicleSession: NSObject, CBCentralManagerDelegate, CBPeripheralDele
         queue.async {
             self.scanWanted = false
             self.central?.stopScan()
+            self.deviceFlushWork?.cancel()
+            self.deviceFlushWork = nil
+            let sorted = self.devices.values.sorted { $0.rssi > $1.rssi }
+            self.onDevices?(sorted)
             self.onLog?("BLE 扫描已停止，共发现 \(self.devices.count) 台设备")
         }
     }
@@ -122,6 +130,12 @@ final class VehicleSession: NSObject, CBCentralManagerDelegate, CBPeripheralDele
 
     func disconnect() {
         queue.async {
+            self.connectWatchdog?.cancel()
+            self.connectWatchdog = nil
+            if let continuation = self.connectContinuation {
+                self.connectContinuation = nil
+                continuation.resume(throwing: NinebotError.transport("已取消连接"))
+            }
             self.failPending(NinebotError.transport("蓝牙连接已断开"))
             if let peripheral = self.peripheral {
                 self.central?.cancelPeripheralConnection(peripheral)
@@ -174,6 +188,23 @@ final class VehicleSession: NSObject, CBCentralManagerDelegate, CBPeripheralDele
                 peripheral.delegate = self
                 self.onStatus?("正在建立 BLE 连接...")
                 self.onLog?("selected=\(device.name) id=\(device.id.uuidString.prefix(8))")
+                // CoreBluetooth 的 connect 没有超时回调：设备休眠/离开范围时会一直挂着。
+                self.connectWatchdog?.cancel()
+                let watchdog = DispatchWorkItem { [weak self] in
+                    guard let self = self,
+                          self.connectContinuation != nil,
+                          self.peripheral?.identifier == device.id else { return }
+                    self.connectContinuation = nil
+                    self.connectWatchdog = nil
+                    if let peripheral = self.peripheral {
+                        self.central?.cancelPeripheralConnection(peripheral)
+                    }
+                    self.resetLink()
+                    self.onLog?("[ERR] GATT 连接超时（12 秒），已取消等待")
+                    self.onDisconnected?("GATT 连接超时，请靠近仪表后重试")
+                }
+                self.connectWatchdog = watchdog
+                self.queue.asyncAfter(deadline: .now() + 12, execute: watchdog)
                 central.connect(peripheral, options: nil)
             }
         }
@@ -188,14 +219,19 @@ final class VehicleSession: NSObject, CBCentralManagerDelegate, CBPeripheralDele
         }
         encryption = NinebotEncryption2(bluetoothName: deviceName)
         onStatus?("通道就绪，正在读取车辆 SN 与身份...")
-        Task {
+        Task { [weak self] in
+            guard let self = self else { return }
             do {
-                let identity = try await precomm()
-                self.identity = identity
-                self.onIdentity?(identity)
-                self.onLog?("识别车辆 SN=\(identity.serial) savedKey=\(identity.savedKeyOnVehicle)")
+                let identity = try await self.precomm()
+                self.queue.async {
+                    self.identity = identity
+                    self.onIdentity?(identity)
+                    self.onLog?("识别车辆 SN=\(identity.serial) savedKey=\(identity.savedKeyOnVehicle)")
+                }
             } catch {
-                self.fail(error.localizedDescription)
+                self.queue.async {
+                    self.fail(error.localizedDescription)
+                }
             }
         }
     }
@@ -614,11 +650,26 @@ extension VehicleSession {
         let name = (localName?.isEmpty == false ? localName! : (peripheral.name ?? ""))
         let device = DiscoveredDevice(id: peripheral.identifier, name: name, rssi: RSSI.intValue)
         devices[peripheral.identifier] = device
-        let sorted = devices.values.sorted { $0.rssi > $1.rssi }
-        onDevices?(sorted)
+        scheduleDeviceFlush()
+    }
+
+    /// 扫描时同一个设备每秒会有大量广播；每次广播都推一次 @Published 列表会把
+    /// 主线程刷爆，表现就是刚连上/扫描时界面卡住。这里合并为最多 4 次/秒。
+    private func scheduleDeviceFlush() {
+        guard deviceFlushWork == nil else { return }
+        let work = DispatchWorkItem { [weak self] in
+            guard let self = self else { return }
+            self.deviceFlushWork = nil
+            let sorted = self.devices.values.sorted { $0.rssi > $1.rssi }
+            self.onDevices?(sorted)
+        }
+        deviceFlushWork = work
+        queue.asyncAfter(deadline: .now() + 0.25, execute: work)
     }
 
     func centralManager(_ central: CBCentralManager, didConnect peripheral: CBPeripheral) {
+        connectWatchdog?.cancel()
+        connectWatchdog = nil
         onStatus?("GATT 已连接，正在发现服务...")
         maxWriteLength = Swift.max(20, peripheral.maximumWriteValueLength(for: .withoutResponse))
         onLog?("GATT connected, maxWrite=\(maxWriteLength)")
@@ -633,13 +684,23 @@ extension VehicleSession {
 
     func centralManager(_ central: CBCentralManager, didFailToConnect peripheral: CBPeripheral, error: Error?) {
         let message = error?.localizedDescription ?? "未知错误"
-        connectContinuation?.resume(throwing: NinebotError.transport("GATT 连接失败: \(message)"))
-        connectContinuation = nil
+        connectWatchdog?.cancel()
+        connectWatchdog = nil
+        if let continuation = connectContinuation {
+            connectContinuation = nil
+            continuation.resume(throwing: NinebotError.transport("GATT 连接失败: \(message)"))
+        }
         fail("GATT 连接失败: \(message)")
     }
 
     func centralManager(_ central: CBCentralManager, didDisconnectPeripheral peripheral: CBPeripheral, error: Error?) {
         let message = error?.localizedDescription ?? "正常断开"
+        connectWatchdog?.cancel()
+        connectWatchdog = nil
+        if let continuation = connectContinuation {
+            connectContinuation = nil
+            continuation.resume(throwing: NinebotError.transport("连接中断: \(message)"))
+        }
         onLog?("[BLE] 连接断开: \(message)")
         isAuthenticated = false
         identity = nil
