@@ -9,6 +9,10 @@ on:
 permissions:
   contents: write
 
+env:
+  APP_VERSION: "1.6.1"
+  BUILD_NUMBER: "19"
+
 jobs:
   build:
     runs-on: macos-15
@@ -21,7 +25,7 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p App/Resources
-          curl -fsSL -o /tmp/miosflasher_v1.6.1.apk \
+          curl -fsSL --retry 3 --max-time 300 -o /tmp/miosflasher_v1.6.1.apk \
             https://github.com/ampm801031-ux/ninebot-tft-miui-firmware/releases/download/v1.6.1/miosflasher_v1.6.1.apk
           unzip -j -o /tmp/miosflasher_v1.6.1.apk 'assets/*' -d App/Resources
           cat > /tmp/asset.sha256 <<'SUMS'
@@ -72,7 +76,24 @@ jobs:
       - name: Generate Xcode project
         run: xcodegen generate
 
-      - name: Build app (unsigned)
+      - name: Verify build configuration entitlements
+        run: |
+          set -euo pipefail
+          default_ent="$(xcodebuild -project MiOSFlasher.xcodeproj -scheme MiOSFlasher \
+            -configuration Release -sdk iphoneos -showBuildSettings 2>/dev/null \
+            | awk -F ' = ' '/^[[:space:]]*CODE_SIGN_ENTITLEMENTS = /{print $2; exit}')"
+          hotspot_ent="$(xcodebuild -project MiOSFlasher.xcodeproj -scheme MiOSFlasher-Hotspot \
+            -configuration Hotspot -sdk iphoneos -showBuildSettings 2>/dev/null \
+            | awk -F ' = ' '/^[[:space:]]*CODE_SIGN_ENTITLEMENTS = /{print $2; exit}')"
+          echo "default CODE_SIGN_ENTITLEMENTS='${default_ent}'"
+          echo "hotspot CODE_SIGN_ENTITLEMENTS='${hotspot_ent}'"
+          test -z "${default_ent}" || { echo "::error::默认 Release 配置不应包含 CODE_SIGN_ENTITLEMENTS"; exit 1; }
+          test "${hotspot_ent}" = "Support/MiOSFlasher.entitlements" || {
+            echo "::error::Hotspot 配置未引用 Support/MiOSFlasher.entitlements"
+            exit 1
+          }
+
+      - name: Build app (unsigned default Release)
         run: |
           set -o pipefail
           xcodebuild \
@@ -90,9 +111,27 @@ jobs:
             ONLY_ACTIVE_ARCH=NO \
             build
 
+      - name: Build app (unsigned Hotspot config)
+        run: |
+          set -o pipefail
+          xcodebuild \
+            -project MiOSFlasher.xcodeproj \
+            -scheme MiOSFlasher-Hotspot \
+            -configuration Hotspot \
+            -sdk iphoneos \
+            -derivedDataPath build-hotspot \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            DEVELOPMENT_TEAM="" \
+            ARCHS=arm64 \
+            ONLY_ACTIVE_ARCH=NO \
+            build
+
       - name: Package unsigned IPA
         run: |
           set -euo pipefail
+          IPA_NAME="MiOSFlasher-${APP_VERSION}-build${BUILD_NUMBER}-unsigned.ipa"
           APP_PATH="$(find build/Build/Products/Release-iphoneos -maxdepth 1 -name '*.app' -type d | head -n1)"
           echo "APP_PATH=$APP_PATH"
           echo "==> 包内布局（应全部位于 .app 根目录）"
@@ -101,52 +140,99 @@ jobs:
           cp -R "$APP_PATH" out/Payload/
           cd out
           # -X：不要写入 macOS 扩展属性/AppleDouble，避免签名工具把 __MACOSX 当资源
-          zip -X -qry MiOSFlasher-1.6.1-unsigned.ipa Payload
-          ls -lh MiOSFlasher-1.6.1-unsigned.ipa
+          zip -X -qry "$IPA_NAME" Payload
+          ls -lh "$IPA_NAME"
 
       - name: Ad-hoc sign (adds LC_CODE_SIGNATURE + _CodeSignature/CodeResources)
         run: |
           set -euo pipefail
+          IPA_NAME="MiOSFlasher-${APP_VERSION}-build${BUILD_NUMBER}-adhoc.ipa"
           rm -rf adhoc && mkdir -p adhoc/Payload
           cp -R "out/Payload/MiOSFlasher.app" adhoc/Payload/
           APP="adhoc/Payload/MiOSFlasher.app"
-          codesign --force --sign - --deep --timestamp=none "$APP"
+          codesign --force --sign - --timestamp=none "$APP"
           echo "==> 签名信息"
           codesign -dv --verbose=4 "$APP" 2>&1 | sed -n '1,20p'
           echo "==> CodeResources"
           ls -l "$APP/_CodeSignature"
           cd adhoc
-          zip -X -qry MiOSFlasher-1.6.1-adhoc.ipa Payload
-          ls -lh MiOSFlasher-1.6.1-adhoc.ipa
+          zip -X -qry "$IPA_NAME" Payload
+          ls -lh "$IPA_NAME"
 
       - name: Ad-hoc sign with HotspotConfiguration entitlement (可选变体)
         run: |
           set -euo pipefail
+          IPA_NAME="MiOSFlasher-${APP_VERSION}-build${BUILD_NUMBER}-adhoc-hotspot.ipa"
+          APP_PATH="$(find build-hotspot/Build/Products/Hotspot-iphoneos -maxdepth 1 -name '*.app' -type d | head -n1)"
+          echo "HOTSPOT_APP_PATH=$APP_PATH"
+          test -n "$APP_PATH"
+          ENTITLEMENTS="$(xcodebuild -project MiOSFlasher.xcodeproj -scheme MiOSFlasher-Hotspot \
+            -configuration Hotspot -sdk iphoneos -showBuildSettings 2>/dev/null \
+            | awk -F ' = ' '/^[[:space:]]*CODE_SIGN_ENTITLEMENTS = /{print $2; exit}')"
+          test "${ENTITLEMENTS}" = "Support/MiOSFlasher.entitlements" || {
+            echo "::error::Hotspot 配置未引用 entitlement 文件 (${ENTITLEMENTS})"
+            exit 1
+          }
           rm -rf adhoc-hotspot && mkdir -p adhoc-hotspot/Payload
-          cp -R "out/Payload/MiOSFlasher.app" adhoc-hotspot/Payload/
+          cp -R "$APP_PATH" adhoc-hotspot/Payload/
           APP="adhoc-hotspot/Payload/MiOSFlasher.app"
-          codesign --force --sign - --deep --timestamp=none \
-            --entitlements Support/MiOSFlasher.entitlements "$APP"
+          codesign --force --sign - --timestamp=none \
+            --entitlements "$ENTITLEMENTS" "$APP"
           echo "==> 签名信息"
           codesign -dv --verbose=4 "$APP" 2>&1 | sed -n '1,20p'
           echo "==> entitlements"
           codesign -d --entitlements :- "$APP" 2>/dev/null
+          codesign -d --entitlements :- "$APP" 2>/dev/null | grep -q 'com.apple.developer.networking.HotspotConfiguration' || {
+            echo "::error::hotspot 包缺少 HotspotConfiguration entitlement"
+            exit 1
+          }
           cd adhoc-hotspot
-          zip -X -qry MiOSFlasher-1.6.1-adhoc-hotspot.ipa Payload
-          ls -lh MiOSFlasher-1.6.1-adhoc-hotspot.ipa
+          zip -X -qry "$IPA_NAME" Payload
+          ls -lh "$IPA_NAME"
 
-      - name: Verify both IPAs
+      - name: Verify IPAs (version, icons, signatures, entitlements)
         run: |
           set -euo pipefail
-          for IPA in out/MiOSFlasher-1.6.1-unsigned.ipa adhoc/MiOSFlasher-1.6.1-adhoc.ipa; do
+          UNSIGNED="out/MiOSFlasher-${APP_VERSION}-build${BUILD_NUMBER}-unsigned.ipa"
+          ADHOC="adhoc/MiOSFlasher-${APP_VERSION}-build${BUILD_NUMBER}-adhoc.ipa"
+          HOTSPOT="adhoc-hotspot/MiOSFlasher-${APP_VERSION}-build${BUILD_NUMBER}-adhoc-hotspot.ipa"
+          for IPA in "$UNSIGNED" "$ADHOC" "$HOTSPOT"; do
             echo "===== $IPA"
             unzip -l "$IPA"
             if unzip -l "$IPA" | grep -q '__MACOSX'; then
               echo "::error::$IPA 含 __MACOSX 条目"; exit 1
             fi
+            unzip -l "$IPA" | grep -qE 'Payload/MiOSFlasher\.app/(Assets\.car|AppIcon[^/]*\.png)' || {
+              echo "::error::$IPA 缺少 App 图标资源"
+              exit 1
+            }
+            TMP="$(mktemp -d)"
+            unzip -q "$IPA" -d "$TMP"
+            PLIST="$TMP/Payload/MiOSFlasher.app/Info.plist"
+            SHORT_VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$PLIST")"
+            BUILD_VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$PLIST")"
+            test "$SHORT_VERSION" = "$APP_VERSION" || {
+              echo "::error::$IPA 版本号 $SHORT_VERSION != $APP_VERSION"; exit 1
+            }
+            test "$BUILD_VERSION" = "$BUILD_NUMBER" || {
+              echo "::error::$IPA build $BUILD_VERSION != $BUILD_NUMBER"; exit 1
+            }
+            if [ "$IPA" = "$HOTSPOT" ]; then
+              codesign -d --entitlements :- "$TMP/Payload/MiOSFlasher.app" 2>/dev/null \
+                | grep -q 'com.apple.developer.networking.HotspotConfiguration' || {
+                echo "::error::hotspot 包缺少 HotspotConfiguration entitlement"
+                exit 1
+              }
+            fi
+            rm -rf "$TMP"
           done
           echo "==> ad-hoc 包必须含 _CodeSignature"
-          unzip -l adhoc/MiOSFlasher-1.6.1-adhoc.ipa | grep -q '_CodeSignature/CodeResources' || { echo "::error::缺少 CodeResources"; exit 1; }
+          for IPA in "$ADHOC" "$HOTSPOT"; do
+            unzip -l "$IPA" | grep -q '_CodeSignature/CodeResources' || {
+              echo "::error::$IPA 缺少 CodeResources"
+              exit 1
+            }
+          done
           echo "OK"
 
       - name: Upload artifacts
@@ -154,8 +240,8 @@ jobs:
         with:
           name: MiOSFlasher-ipa
           path: |
-            out/MiOSFlasher-1.6.1-unsigned.ipa
-            adhoc/MiOSFlasher-1.6.1-adhoc.ipa
+            out/MiOSFlasher-${{ env.APP_VERSION }}-build${{ env.BUILD_NUMBER }}-unsigned.ipa
+            adhoc/MiOSFlasher-${{ env.APP_VERSION }}-build${{ env.BUILD_NUMBER }}-adhoc.ipa
           retention-days: 90
           if-no-files-found: error
 
@@ -163,7 +249,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: MiOSFlasher-ipa-hotspot
-          path: adhoc-hotspot/MiOSFlasher-1.6.1-adhoc-hotspot.ipa
+          path: adhoc-hotspot/MiOSFlasher-${{ env.APP_VERSION }}-build${{ env.BUILD_NUMBER }}-adhoc-hotspot.ipa
           retention-days: 90
           if-no-files-found: error
 
@@ -172,6 +258,6 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           files: |
-            out/MiOSFlasher-1.6.1-unsigned.ipa
-            adhoc/MiOSFlasher-1.6.1-adhoc.ipa
-            adhoc-hotspot/MiOSFlasher-1.6.1-adhoc-hotspot.ipa
+            out/MiOSFlasher-${{ env.APP_VERSION }}-build${{ env.BUILD_NUMBER }}-unsigned.ipa
+            adhoc/MiOSFlasher-${{ env.APP_VERSION }}-build${{ env.BUILD_NUMBER }}-adhoc.ipa
+            adhoc-hotspot/MiOSFlasher-${{ env.APP_VERSION }}-build${{ env.BUILD_NUMBER }}-adhoc-hotspot.ipa
