@@ -240,115 +240,122 @@ public final class MthClient {
             throw NinebotError.validation("主题大小 (\(package.totalBytes) B) 超过车机上限 (\(helloInfo.maxThemeBytes) B)")
         }
 
-        var slot = -1
-        var offset = 0
-        var linkAttempts = 0
-        var reconcileAttempts = 0
-        var crcRetries = 0
         var fullCrcAttempts = 0
+        while true {
+            var slot = -1
+            var offset = 0
+            var linkAttempts = 0
+            var reconcileAttempts = 0
+            var crcRetries = 0
 
-        func begin() throws -> Int {
-            let response = try rpc(.begin,
-                                   slot: autoActivate ? 1 : 0,
-                                   offset: 0,
-                                   length: package.totalBytes,
-                                   crc32: package.fullCrc32,
-                                   payload: package.slugBytes20)
-            let assigned = Int(response[6])
-            guard assigned >= 0 && assigned < MthClient.maxSlots else {
-                throw NinebotError.transport("车机分配槽位异常: slot=\(assigned)")
-            }
-            return assigned
-        }
-
-        func reconnect(_ reason: String) throws {
-            guard let factory = channelFactory else {
-                throw NinebotError.transport(reason)
-            }
-            channel.close()
-            channel = try factory()
-            linkAttempts += 1
-            progress?(offset, package.totalBytes, "链路波动，自动断点续传 (\(linkAttempts)/\(MthClient.maxLinkAttempts))...")
-        }
-
-        do {
-            slot = try begin()
-            progress?(0, package.totalBytes, "车机分配槽位 #\(slot)，开始上传...")
-
-            while offset < package.totalBytes {
-                let length = Swift.min(MthClient.chunkBytes, package.totalBytes - offset)
-                let chunk = Array(data[offset..<(offset + length)])
-                let chunkCrc = CRC32.checksum(chunk)
-                do {
-                    let response = try rpc(.data,
-                                           slot: slot,
-                                           offset: offset,
-                                           length: length,
-                                           crc32: chunkCrc,
-                                           payload: chunk)
-                    let responseSlot = Int(response[6])
-                    guard responseSlot == slot else {
-                        throw NinebotError.transport("车机数据应答槽位不一致 (期望 \(slot), 实际 \(responseSlot))")
-                    }
-                    let nextOffset = Int(response.i32le(at: 12))
-                    guard nextOffset == offset + length else {
-                        throw NinebotError.transport("分片确认偏移不一致 (\(nextOffset) != \(offset + length))")
-                    }
-                    offset = nextOffset
-                    crcRetries = 0
-                    progress?(offset, package.totalBytes, "已上传 \(offset)/\(package.totalBytes) B")
-                } catch let status as MthStatusError where status.mthStatus == .crc {
-                    crcRetries += 1
-                    guard crcRetries <= MthClient.maxChunkCrcRetries else { throw status }
-                    progress?(offset, package.totalBytes, "分片校验重试 (\(crcRetries)/\(MthClient.maxChunkCrcRetries))...")
-                } catch let status as MthStatusError {
-                    // 车机丢了上传会话（例如重连后槽位失效）：重新 BEGIN 并整包重来
-                    guard reconcileAttempts < MthClient.maxReconcileAttempts else { throw status }
-                    reconcileAttempts += 1
-                    progress?(0, package.totalBytes, "重新对齐上传会话 (\(reconcileAttempts)/\(MthClient.maxReconcileAttempts))...")
-                    slot = try begin()
-                    offset = 0
-                    crcRetries = 0
-                } catch {
-                    // 传输层异常：重连后从已确认偏移继续
-                    guard linkAttempts < MthClient.maxLinkAttempts else { throw error }
-                    try reconnect(error.localizedDescription)
+            func begin() throws -> Int {
+                let response = try rpc(.begin,
+                                       slot: autoActivate ? 1 : 0,
+                                       offset: 0,
+                                       length: package.totalBytes,
+                                       crc32: package.fullCrc32,
+                                       payload: package.slugBytes20)
+                let assigned = Int(response[6])
+                guard assigned >= 0 && assigned < MthClient.maxSlots else {
+                    throw NinebotError.transport("车机分配槽位异常: slot=\(assigned)")
                 }
+                return assigned
             }
 
-            progress?(package.totalBytes, package.totalBytes, "写入 Flash 并执行整包 CRC32 校验...")
-            let commitResponse: [UInt8]
+            func reconnect(_ reason: String) throws {
+                guard let factory = channelFactory else {
+                    throw NinebotError.transport(reason)
+                }
+                channel.close()
+                channel = try factory()
+                linkAttempts += 1
+                progress?(offset, package.totalBytes, "链路波动，自动断点续传 (\(linkAttempts)/\(MthClient.maxLinkAttempts))...")
+            }
+
             do {
-                commitResponse = try rpc(.commit,
-                                         slot: slot,
-                                         offset: 0,
-                                         length: 0,
-                                         crc32: package.fullCrc32)
-            } catch let status as MthStatusError where status.mthStatus == .crc {
-                guard fullCrcAttempts < MthClient.maxFullCrcAttempts else { throw status }
-                fullCrcAttempts += 1
-                progress?(0, package.totalBytes, "整包 CRC 校验重试，重新上传 (\(fullCrcAttempts)/\(MthClient.maxFullCrcAttempts))...")
-                return try upload(package, data: data, autoActivate: autoActivate, progress: progress)
-            } catch let status as MthStatusError {
-                throw status
-            } catch {
-                // 链路在 COMMIT 期间断开：槽位可能已写入 Flash，不能再发 ABORT
-                throw MthIndeterminateCommitError(slot: slot)
-            }
+                slot = try begin()
+                progress?(0, package.totalBytes, "车机分配槽位 #\(slot)，开始上传...")
 
-            let installed = Int(commitResponse.i32le(at: 12))
-            let active = Int(commitResponse[6])
-            guard installed == slot else {
-                throw NinebotError.transport("车机提交槽位不一致 (期望=\(slot), installed=\(installed), active=\(active))")
+                while offset < package.totalBytes {
+                    let length = Swift.min(MthClient.chunkBytes, package.totalBytes - offset)
+                    let chunk = Array(data[offset..<(offset + length)])
+                    let chunkCrc = CRC32.checksum(chunk)
+                    do {
+                        let response = try rpc(.data,
+                                               slot: slot,
+                                               offset: offset,
+                                               length: length,
+                                               crc32: chunkCrc,
+                                               payload: chunk)
+                        let responseSlot = Int(response[6])
+                        guard responseSlot == slot else {
+                            throw NinebotError.transport("车机数据应答槽位不一致 (期望 \(slot), 实际 \(responseSlot))")
+                        }
+                        let nextOffset = Int(response.i32le(at: 12))
+                        guard nextOffset == offset + length else {
+                            throw NinebotError.transport("分片确认偏移不一致 (\(nextOffset) != \(offset + length))")
+                        }
+                        offset = nextOffset
+                        crcRetries = 0
+                        progress?(offset, package.totalBytes, "已上传 \(offset)/\(package.totalBytes) B")
+                    } catch let status as MthStatusError where status.mthStatus == .crc {
+                        crcRetries += 1
+                        guard crcRetries <= MthClient.maxChunkCrcRetries else { throw status }
+                        progress?(offset, package.totalBytes, "分片校验重试 (\(crcRetries)/\(MthClient.maxChunkCrcRetries))...")
+                    } catch let status as MthStatusError {
+                        // 车速未归零/槽位满/包非法/正在 OTA 等致命状态立即失败，不再重新 BEGIN
+                        if status.mthStatus.isFatal { throw status }
+                        // 车机丢了上传会话（例如重连后槽位失效）：重新 BEGIN 并整包重来
+                        guard reconcileAttempts < MthClient.maxReconcileAttempts else { throw status }
+                        reconcileAttempts += 1
+                        progress?(0, package.totalBytes, "重新对齐上传会话 (\(reconcileAttempts)/\(MthClient.maxReconcileAttempts))...")
+                        slot = try begin()
+                        offset = 0
+                        crcRetries = 0
+                    } catch {
+                        // 传输层异常：重连后从已确认偏移继续
+                        guard linkAttempts < MthClient.maxLinkAttempts else { throw error }
+                        try reconnect(error.localizedDescription)
+                    }
+                }
+
+                progress?(package.totalBytes, package.totalBytes, "写入 Flash 并执行整包 CRC32 校验...")
+                let commitResponse: [UInt8]
+                do {
+                    commitResponse = try rpc(.commit,
+                                             slot: slot,
+                                             offset: 0,
+                                             length: 0,
+                                             crc32: package.fullCrc32)
+                } catch let status as MthStatusError where status.mthStatus == .crc {
+                    guard fullCrcAttempts < MthClient.maxFullCrcAttempts else { throw status }
+                    fullCrcAttempts += 1
+                    if slot >= 0 { sendAbort(slot: slot) }
+                    progress?(0, package.totalBytes, "整包 CRC 校验重试，重新上传 (\(fullCrcAttempts)/\(MthClient.maxFullCrcAttempts))...")
+                    continue
+                } catch let status as MthStatusError {
+                    throw status
+                } catch {
+                    // 链路在 COMMIT 期间断开：槽位可能已写入 Flash，不能再发 ABORT
+                    throw MthIndeterminateCommitError(slot: slot)
+                }
+
+                let installed = Int(commitResponse.i32le(at: 12))
+                let active = Int(commitResponse[6])
+                guard installed == slot else {
+                    throw NinebotError.transport("车机提交槽位不一致 (期望=\(slot), installed=\(installed), active=\(active))")
+                }
+                if autoActivate && active != slot {
+                    throw NinebotError.transport("槽位已写入但未激活 (active=\(active))")
+                }
+                progress?(package.totalBytes, package.totalBytes, "槽位 #\(slot) 提交成功")
+                return slot
+            } catch let error as MthIndeterminateCommitError {
+                throw error
+            } catch {
+                if slot >= 0 { sendAbort(slot: slot) }
+                throw error
             }
-            if autoActivate && active != slot {
-                throw NinebotError.transport("槽位已写入但未激活 (active=\(active))")
-            }
-            progress?(package.totalBytes, package.totalBytes, "槽位 #\(slot) 提交成功")
-            return slot
-        } catch {
-            sendAbort(slot: Swift.max(0, slot))
-            throw error
         }
     }
 
@@ -370,6 +377,7 @@ public final class MthClient {
     }
 
     public func sendAbort(slot: Int) {
+        guard slot >= 0 else { return }
         let packet = buildPacket(op: .abort, slot: slot, reqId: nextReqId(), offset: 0, length: 0, crc32: 0, payload: [])
         _ = try? channel.exchange(packet, timeout: 1.0)
     }

@@ -11,10 +11,14 @@ final class FakeRpcChannel: RpcChannel {
     var assignedSlot = 3
     var catalogSeq: UInt32 = 77
     var commitStatus: Int = 0
+    var beginStatus = 0
+    var beginError: Error?
+    var commitError: Error?
     var lastDataOffset = 0
     var lastDataLength = 0
     var uploadedBytes = [UInt8]()
     var calls: [UInt8] = []
+    var abortSlots: [Int] = []
 
     init(label: String = "TCP 16869") {
         self.label = label
@@ -67,6 +71,10 @@ final class FakeRpcChannel: RpcChannel {
             return response(op: op, slot: activeSlot, status: 0, reqId: reqId,
                             offset: 0, length: 512, crc: catalogSeq, body: slots)
         case .begin:
+            if let error = beginError { throw error }
+            if beginStatus != 0 {
+                return response(op: op, slot: assignedSlot, status: beginStatus, reqId: reqId, offset: 0, length: 0, crc: 0, body: [])
+            }
             return response(op: op, slot: assignedSlot, status: 0, reqId: reqId, offset: 0, length: 0, crc: 0, body: [])
         case .data:
             if dataStatus != 0 {
@@ -78,6 +86,7 @@ final class FakeRpcChannel: RpcChannel {
             return response(op: op, slot: assignedSlot, status: 0, reqId: reqId,
                             offset: offset + length, length: 0, crc: 0, body: [])
         case .commit:
+            if let error = commitError { throw error }
             if commitStatus != 0 {
                 return response(op: op, slot: assignedSlot, status: commitStatus, reqId: reqId, offset: 0, length: 0, crc: 0, body: [])
             }
@@ -87,7 +96,10 @@ final class FakeRpcChannel: RpcChannel {
         case .select:
             activeSlot = slot
             return response(op: op, slot: slot, status: 0, reqId: reqId, offset: 0, length: 0, crc: catalogSeq, body: [])
-        case .delete, .abort, .none:
+        case .abort:
+            abortSlots.append(slot)
+            return response(op: op, slot: slot, status: 0, reqId: reqId, offset: 0, length: 0, crc: 0, body: [])
+        case .delete, .none:
             return response(op: op, slot: slot, status: 0, reqId: reqId, offset: 0, length: 0, crc: 0, body: [])
         }
     }
@@ -98,6 +110,32 @@ final class FakeRpcChannel: RpcChannel {
 }
 
 final class MthClientTests: XCTestCase {
+    private func syntheticTheme() throws -> (package: NtmPackage, data: [UInt8]) {
+        let payload = [UInt8](repeating: 0xAB, count: 64)
+        let total = NtmPackage.headerSize + payload.count
+        var data = [UInt8](repeating: 0, count: total)
+        let magic = LE.u32(Int(NtmPackage.magic))
+        for index in 0..<4 { data[index] = magic[index] }
+        data[4] = UInt8(NtmPackage.headerSize & 0xFF)
+        data[5] = UInt8((NtmPackage.headerSize >> 8) & 0xFF)
+        data[6] = UInt8(NtmPackage.abiVersion & 0xFF)
+        data[7] = UInt8((NtmPackage.abiVersion >> 8) & 0xFF)
+        let declared = LE.u32(total)
+        for index in 0..<4 { data[8 + index] = declared[index] }
+        let payloadCrc = LE.u32(Int(CRC32.checksum(payload)))
+        for index in 0..<4 { data[12 + index] = payloadCrc[index] }
+        data[20] = UInt8(NtmPackage.canvasWidth & 0xFF)
+        data[21] = UInt8((NtmPackage.canvasWidth >> 8) & 0xFF)
+        data[22] = UInt8(NtmPackage.canvasHeight & 0xFF)
+        data[23] = UInt8((NtmPackage.canvasHeight >> 8) & 0xFF)
+        for (index, byte) in Array("test_theme".utf8).enumerated() { data[28 + index] = byte }
+        for (index, byte) in Array("Test Theme".utf8).enumerated() { data[48 + index] = byte }
+        let headerCrc = LE.u32(Int(CRC32.checksum(Array(data[0..<NtmPackage.headerSize]))))
+        for index in 0..<4 { data[16 + index] = headerCrc[index] }
+        for (index, byte) in payload.enumerated() { data[NtmPackage.headerSize + index] = byte }
+        return (try NtmPackage.validate(data), data)
+    }
+
     private func themeFixture() throws -> [UInt8] {
         let base = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("Fixtures")
         let url = base.appendingPathComponent("eva_system01.ntm")
@@ -160,5 +198,68 @@ final class MthClientTests: XCTestCase {
         XCTAssertEqual(result.activeSlot, 5)
         try client.delete(slot: 5, expectedSeq: 77, expectedCrc: 0x1234, enforceIdentity: true)
         XCTAssertEqual(Array(channel.calls.suffix(2)), [MthClient.Op.select.rawValue, MthClient.Op.delete.rawValue])
+    }
+
+    func testSelectBuiltinSlot() throws {
+        let channel = FakeRpcChannel()
+        let client = MthClient(channel: channel)
+        let result = try client.select(slot: MthClient.builtinSlot,
+                                       expectedSeq: 77,
+                                       expectedCrc: 0,
+                                       enforceIdentity: false)
+        XCTAssertEqual(result.activeSlot, MthClient.builtinSlot)
+        XCTAssertEqual(channel.calls, [MthClient.Op.select.rawValue])
+    }
+
+    func testCommitCrcRetriesAreBounded() throws {
+        let channel = FakeRpcChannel()
+        channel.commitStatus = MthStatus.crc.rawValue
+        let client = MthClient(channel: channel)
+        let (package, data) = try syntheticTheme()
+        XCTAssertThrowsError(try client.upload(package, data: data, autoActivate: true)) { error in
+            XCTAssertTrue(error.localizedDescription.contains("CRC"), error.localizedDescription)
+        }
+        let beginCount = channel.calls.filter { $0 == MthClient.Op.begin.rawValue }.count
+        let commitCount = channel.calls.filter { $0 == MthClient.Op.commit.rawValue }.count
+        XCTAssertEqual(beginCount, MthClient.maxFullCrcAttempts + 1)
+        XCTAssertEqual(commitCount, MthClient.maxFullCrcAttempts + 1)
+    }
+
+    func testIndeterminateCommitDoesNotSendAbort() throws {
+        let channel = FakeRpcChannel()
+        channel.commitError = NinebotError.transport("link lost during commit")
+        let client = MthClient(channel: channel)
+        let (package, data) = try syntheticTheme()
+        XCTAssertThrowsError(try client.upload(package, data: data, autoActivate: true)) { error in
+            XCTAssertTrue(error is MthIndeterminateCommitError, "\(error)")
+        }
+        XCTAssertFalse(channel.calls.contains(MthClient.Op.abort.rawValue))
+        XCTAssertTrue(channel.abortSlots.isEmpty)
+    }
+
+    func testDataPhaseFatalStatusFailsImmediately() throws {
+        let (package, data) = try syntheticTheme()
+        for fatal in [MthStatus.moving, .full, .badNtm, .busyOta] {
+            let channel = FakeRpcChannel()
+            channel.dataStatus = fatal.rawValue
+            let client = MthClient(channel: channel)
+            XCTAssertThrowsError(try client.upload(package, data: data, autoActivate: true)) { error in
+                XCTAssertEqual((error as? MthStatusError)?.mthStatus, fatal)
+            }
+            XCTAssertEqual(channel.calls.filter { $0 == MthClient.Op.begin.rawValue }.count, 1)
+            XCTAssertEqual(channel.calls.filter { $0 == MthClient.Op.data.rawValue }.count, 1)
+        }
+    }
+
+    func testBeginFailureDoesNotSendAbort() throws {
+        let channel = FakeRpcChannel()
+        channel.beginStatus = MthStatus.full.rawValue
+        let client = MthClient(channel: channel)
+        let (package, data) = try syntheticTheme()
+        XCTAssertThrowsError(try client.upload(package, data: data, autoActivate: true)) { error in
+            XCTAssertEqual((error as? MthStatusError)?.mthStatus, .full)
+        }
+        XCTAssertFalse(channel.calls.contains(MthClient.Op.abort.rawValue))
+        XCTAssertTrue(channel.abortSlots.isEmpty)
     }
 }

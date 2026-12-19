@@ -108,6 +108,9 @@ public struct MthStatusError: LocalizedError {
     public var mthStatus: MthStatus { MthStatus(rawValue: status) ?? .badRequest }
 
     public var errorDescription: String? {
-        return mthStatus.message + " (status=\(status), slot=\(responseSlot), offset=\(responseOffset))"
+        if let known = MthStatus(rawValue: status) {
+            return known.message + " (status=\(status), slot=\(responseSlot), offset=\(responseOffset))"
+        }
+        return "未知车机错误 (status=\(status), slot=\(responseSlot), offset=\(responseOffset))"
     }
 }
