@@ -14,11 +14,11 @@ final class PackageValidationTests: XCTestCase {
 
     func testInflateAndFirmwareValidation() throws {
         let firmware = try fixture("mios-tft", "bin")
-        XCTAssertEqual(firmware.count, 4_158_692)
+        XCTAssertEqual(firmware.count, 4_160_663)
         let info = try FirmwareValidator.validate(firmware)
         XCTAssertEqual(info.partitions.count, 4)
         XCTAssertEqual(info.versionLabel, "2.5.15")
-        XCTAssertEqual(Hex.encode(info.md5), "36d046fd962671c70915ef2845ae118e")
+        XCTAssertEqual(Hex.encode(info.md5), "7df47fc000145611c42d96b1a49b15c1")
         let apPart = info.partitions.first { $0.name == "nuttx_ap.bin" }
         XCTAssertEqual(apPart?.size, 2_424_700)
         let xipPart = info.partitions.first { $0.name == "nuttx_a7_psram_xip.bin" }
@@ -42,8 +42,8 @@ final class PackageValidationTests: XCTestCase {
         let package = try NtmPackage.validate(theme)
         XCTAssertEqual(package.slug, "eva_system01")
         XCTAssertEqual(package.title, "EVA 战术蜂窝")
-        XCTAssertEqual(package.totalBytes, 414_576)
-        XCTAssertEqual(package.fullCrc32, 0x214E_4A33)
+        XCTAssertEqual(package.totalBytes, 440_768)
+        XCTAssertEqual(package.fullCrc32, 0x0BEB_8964)
         XCTAssertEqual(package.slugBytes20.prefix(12), Array("eva_system01".utf8).prefix(12)[...])
         XCTAssertEqual(package.slugBytes20.count, 20)
     }

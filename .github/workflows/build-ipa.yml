@@ -31,8 +31,23 @@ jobs:
           d0bfc31a0dbbd896e9b9138dab099427e02b62e765ee2d4c56b428e2db511f1a  App/Resources/bmw_id8.ntm
           de5bf4ad90fb6c656d62e5077027c0d66138dc281a2187200bc4c33e960a2e05  App/Resources/ktm_track_big.ntm
           SUMS
-          sha256sum -c /tmp/asset.sha256
+          sha256sum -c /tmp/asset.sha256 || shasum -a 256 -c /tmp/asset.sha256
           ls -lh App/Resources
+
+      - name: Stage protocol test fixtures
+        run: |
+          set -euo pipefail
+          FIXTURES=Packages/MiOSFlasherCore/Tests/MiOSFlasherCoreTests/Fixtures
+          mkdir -p "$FIXTURES"
+          for asset in \
+            mios-tft.bin \
+            Stock_TFT_2.5.15_FullAB_Rollback.bin \
+            eva_system01.ntm \
+            bmw_id8.ntm \
+            ktm_track_big.ntm; do
+            cp "App/Resources/$asset" "$FIXTURES/$asset"
+          done
+          ls -lh "$FIXTURES"
 
       - name: Show toolchain
         run: |
@@ -46,7 +61,13 @@ jobs:
 
       - name: Core protocol tests (MiOSFlasherCore)
         working-directory: Packages/MiOSFlasherCore
-        run: swift test --parallel
+        run: |
+          set -o pipefail
+          swift test --parallel 2>&1 | tee /tmp/swift-test.log
+          if grep -q "Test skipped -" /tmp/swift-test.log; then
+            echo "::error::存在被跳过的协议测试，请检查 Fixtures 是否已复制"
+            exit 1
+          fi
 
       - name: Generate Xcode project
         run: xcodegen generate
