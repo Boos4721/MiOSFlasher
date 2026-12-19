@@ -16,6 +16,7 @@ final class FakeTftLink: OtaLink {
     var batchAck = 1
     var resumeIndex = -1
     var rejectFirstWrite = false
+    var withholdReplies = false
     private var acked = 0
 
     func write(_ bytes: [UInt8]) throws { writeQueue.append(contentsOf: bytes) }
@@ -69,6 +70,7 @@ final class FakeTftLink: OtaLink {
     }
 
     private func reply(cmd: UInt8, index: UInt8, payload: [UInt8]) {
+        if withholdReplies { return }
         if let frame = try? NinebotFrame.buildIap(dst: NinebotFrame.srcApp, cmd: cmd, index: index, payload: payload) {
             receiveQueue.append(contentsOf: frame)
         }
@@ -135,6 +137,25 @@ final class TftOtaSessionTests: XCTestCase {
         let totalPackets = (firmware.count + 127) / 128
         XCTAssertEqual(link.writeAttempts, totalPackets + 1)
         XCTAssertEqual(link.writePackets.count, totalPackets)
+    }
+
+    func testCancellationDuringAckWaitAbortsPromptly() throws {
+        let link = FakeTftLink()
+        link.withholdReplies = true
+        let firmware = smallFirmware(256)
+        let info = FirmwareValidator.PackageInfo(firmwareVersion: 132_367,
+                                                 totalBytes: firmware.count,
+                                                 md5: MD5Hash.hash(firmware),
+                                                 partitions: [],
+                                                 versionLabel: "2.5.15")
+        let session = TftOtaSession(link: link, firmware: firmware, packageInfo: info)
+        let started = Date()
+        XCTAssertThrowsError(try session.run(stage: { _ in },
+                                             progress: { _ in },
+                                             isCancelled: { Date().timeIntervalSince(started) > 0.2 })) { error in
+            XCTAssertTrue(error.localizedDescription.contains("取消"), error.localizedDescription)
+        }
+        XCTAssertLessThan(Date().timeIntervalSince(started), 2.0)
     }
 
     func testBatchedAckPolicy() throws {

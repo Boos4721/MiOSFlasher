@@ -34,7 +34,7 @@ public final class TftOtaSession {
         try link.write(try NinebotFrame.buildIap(dst: NinebotFrame.boardTft, cmd: NinebotFrame.IapCmd.begin.rawValue, index: 0, payload: beginPayload))
         try link.flush()
 
-        let beginAck = try readAck(timeout: 15, stage: "TFT Wi-Fi BEGIN")
+        let beginAck = try readAck(timeout: 15, stage: "TFT Wi-Fi BEGIN", isCancelled: isCancelled)
         try requireStatusZero(beginAck, stage: "TFT Wi-Fi BEGIN")
 
         var responsePackCount = 1
@@ -77,7 +77,7 @@ public final class TftOtaSession {
                                                      payload: chunk))
             if needAck {
                 try link.flush()
-                let ack = try readAck(timeout: 15, stage: "TFT Wi-Fi WRITE #\(packetIndex)")
+                let ack = try readAck(timeout: 15, stage: "TFT Wi-Fi WRITE #\(packetIndex)", isCancelled: isCancelled)
                 if ack.index == 5 && retryCount < 10 {
                     retryCount += 1
                     let acked = ack.payload.count >= 4 ? Int(ack.payload.i32le(at: 0)) : packetIndex
@@ -116,7 +116,7 @@ public final class TftOtaSession {
                                                  index: 0,
                                                  payload: LE.u32(crc)))
         try link.flush()
-        let crcAck = try readAck(timeout: 35, stage: "TFT Wi-Fi CRC")
+        let crcAck = try readAck(timeout: 35, stage: "TFT Wi-Fi CRC", isCancelled: isCancelled)
         try requireStatusZero(crcAck, stage: "TFT Wi-Fi CRC")
 
         stage("MD5 与 CRC 双校验通过！正在发送 RESET 指令重启进入 OTA 刷写界面...")
@@ -133,9 +133,10 @@ public final class TftOtaSession {
 
     // MARK: - framing
 
-    private func readAck(timeout: TimeInterval, stage: String) throws -> NinebotFrame.IapFrame {
+    private func readAck(timeout: TimeInterval, stage: String, isCancelled: () -> Bool) throws -> NinebotFrame.IapFrame {
         let deadline = Date().addingTimeInterval(timeout)
         while true {
+            if isCancelled() { throw NinebotError.transport("用户取消了刷机") }
             if let popped = NinebotFrame.popIapFrame(rxBuffer) {
                 rxBuffer.removeFirst(popped.consumed)
                 if popped.frame.cmd == NinebotFrame.IapCmd.ack.rawValue
