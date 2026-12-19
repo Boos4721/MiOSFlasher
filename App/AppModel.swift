@@ -50,6 +50,24 @@ struct FirmwareAsset {
     let expectedSha256: String
 }
 
+enum BuiltinTheme: String, CaseIterable, Identifiable {
+    case eva = "eva_system01"
+    case bmw = "bmw_id8"
+    case ktm = "ktm_track_big"
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .eva: return "EVA 战术蜂窝"
+        case .bmw: return "BMW iDrive 8"
+        case .ktm: return "KTM 赛道·大数字"
+        }
+    }
+
+    var fileLabel: String { "\(title) (\(rawValue).ntm)" }
+}
+
 /// App 沙盒 Documents（含 Inbox）里可直接导入的文件。
 struct LocalFile: Identifiable, Equatable {
     let path: String
@@ -127,7 +145,13 @@ final class AppModel: ObservableObject {
     }
     static var hasBundledMios: Bool { AppModel.bundledURL(miosAsset.resourceName, "bin") != nil }
     static var hasBundledStock: Bool { AppModel.bundledURL(stockAsset.resourceName, "bin") != nil }
-    static var hasBundledTheme: Bool { AppModel.bundledURL("eva_system01", "ntm") != nil }
+    static func hasBundledTheme(_ theme: BuiltinTheme) -> Bool {
+        AppModel.bundledURL(theme.rawValue, "ntm") != nil
+    }
+    static var availableBuiltinThemes: [BuiltinTheme] {
+        BuiltinTheme.allCases.filter { AppModel.hasBundledTheme($0) }
+    }
+    static var hasBundledTheme: Bool { !availableBuiltinThemes.isEmpty }
     var availableFirmwareChoices: [FirmwareChoice] {
         FirmwareChoice.allCases.filter { choice in
             switch choice {
@@ -175,9 +199,13 @@ final class AppModel: ObservableObject {
         log(AppModel.hasBundledStock
             ? "内置固件 #2: Stock_TFT_2.5.15_FullAB_Rollback.bin (\(AppModel.stockAsset.expectedSize) B)"
             : "未内置原厂回滚包，请从本地导入固件")
-        log(AppModel.hasBundledTheme
-            ? "内置主题: eva_system01.ntm (414576 B, v1.6.0)"
-            : "未内置 eva_system01.ntm / bmw_id8.ntm / ktm_track_big.ntm，请在「导入 .ntm」或 Documents 目录导入主题")
+        if AppModel.availableBuiltinThemes.isEmpty {
+            log("未内置主题包，请在「导入 .ntm」或 Documents 目录导入主题")
+        } else {
+            for theme in AppModel.availableBuiltinThemes {
+                log("内置主题: \(theme.rawValue).ntm (\(theme.title))")
+            }
+        }
     }
 
     // MARK: - Logging
@@ -706,7 +734,7 @@ final class AppModel: ObservableObject {
         }
     }
 
-    func uploadTheme(useBuiltIn: Bool) {
+    func uploadTheme(builtinTheme: BuiltinTheme? = nil) {
         let host = tftIP.trimmingCharacters(in: .whitespaces)
         guard !host.isEmpty, !themeBusy else { return }
         themeBusy = true
@@ -716,12 +744,12 @@ final class AppModel: ObservableObject {
             do {
                 let data: [UInt8]
                 let label: String
-                if useBuiltIn {
-                    guard let url = AppModel.bundledURL("eva_system01", "ntm") else {
-                        throw NinebotError.validation("内置 EVA 主题缺失，请改用本地主题导入")
+                if let theme = builtinTheme {
+                    guard let url = AppModel.bundledURL(theme.rawValue, "ntm") else {
+                        throw NinebotError.validation("内置 \(theme.title) 主题缺失，请改用本地主题导入")
                     }
                     data = [UInt8](try Data(contentsOf: url))
-                    label = "EVA 战术蜂窝 (eva_system01.ntm)"
+                    label = theme.fileLabel
                 } else {
                     guard let data0 = self.importedThemeData, let name = self.importedThemeName else {
                         throw NinebotError.validation("请先选择本地 .ntm 主题包")

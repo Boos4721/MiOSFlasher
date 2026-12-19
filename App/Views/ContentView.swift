@@ -688,18 +688,24 @@ struct ThemeCard: View {
             }
 
             VStack(spacing: 8) {
-                ActionButton(title: AppModel.hasBundledTheme ? "上传内置 EVA 战术蜂窝" : "内置 EVA 主题未提供",
-                             icon: "paintpalette", color: Palette.amber, filled: true,
-                             disabled: model.themeBusy || !AppModel.hasBundledTheme) {
-                    model.uploadTheme(useBuiltIn: true)
+                ForEach(AppModel.availableBuiltinThemes) { theme in
+                    ActionButton(title: "上传内置 \(theme.title)", icon: "paintpalette",
+                                 color: theme == .bmw ? Palette.blue : (theme == .ktm ? Palette.green : Palette.amber),
+                                 filled: true, disabled: model.themeBusy) {
+                        model.uploadTheme(builtinTheme: theme)
+                    }
+                }
+                if AppModel.availableBuiltinThemes.isEmpty {
+                    ActionButton(title: "内置主题未提供", icon: "paintpalette", color: Palette.muted,
+                                 filled: true, disabled: true) {}
                 }
                 ActionButton(title: model.importedThemeName == nil ? "上传本地主题 (未选择)" : "上传本地主题: \(model.importedThemeName!)",
                              icon: "square.and.arrow.up", disabled: model.themeBusy || model.importedThemeData == nil) {
-                    model.uploadTheme(useBuiltIn: false)
+                    model.uploadTheme()
                 }
             }
 
-            Text("· v1.6.0 自带 eva_system01.ntm / bmw_id8.ntm / ktm_track_big.ntm，可用「导入 .ntm」上传；上传新版主题不会自动覆盖旧槽位，请先切回内置或删除旧槽位")
+            Text("· v1.6.0 已内置 EVA / BMW iDrive 8 / KTM 赛道三套主题，上传新版主题不会自动覆盖旧槽位，请先切回内置或删除旧槽位")
                 .font(.system(size: 10))
                 .foregroundColor(Palette.muted)
                 .frame(maxWidth: .infinity, alignment: .leading)

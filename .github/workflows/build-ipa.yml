@@ -17,6 +17,23 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
+      - name: Fetch bundled MIOS assets from upstream v1.6.0
+        run: |
+          set -euo pipefail
+          mkdir -p App/Resources
+          curl -fsSL -o /tmp/miosflasher_v1.6.0.apk \
+            https://github.com/ampm801031-ux/ninebot-tft-miui-firmware/releases/download/v1.6.0/miosflasher_v1.6.0.apk
+          unzip -j -o /tmp/miosflasher_v1.6.0.apk 'assets/*' -d App/Resources
+          cat > /tmp/asset.sha256 <<'SUMS'
+          b8b2cee6a099e95a2f774c8b3c428aee674e531a7a4fc8487e6d7f8c81feb1d1  App/Resources/mios-tft.bin
+          5e1ad2ce64c94f03183f2679c8ab5abc6c83dca2040d34332291b1be55db0a6a  App/Resources/Stock_TFT_2.5.15_FullAB_Rollback.bin
+          fb5975c7685e393e634fd53cd5cc53beb8cb412e725c15eae54c2d42913924c8  App/Resources/eva_system01.ntm
+          d0bfc31a0dbbd896e9b9138dab099427e02b62e765ee2d4c56b428e2db511f1a  App/Resources/bmw_id8.ntm
+          de5bf4ad90fb6c656d62e5077027c0d66138dc281a2187200bc4c33e960a2e05  App/Resources/ktm_track_big.ntm
+          SUMS
+          sha256sum -c /tmp/asset.sha256
+          ls -lh App/Resources
+
       - name: Show toolchain
         run: |
           xcodebuild -version
