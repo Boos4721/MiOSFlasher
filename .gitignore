@@ -1,6 +1,7 @@
-build/
+build*/
 out/
 DerivedData/
+MiOSFlasher.xcodeproj/
 *.xcuserstate
 xcuserdata/
 .DS_Store
