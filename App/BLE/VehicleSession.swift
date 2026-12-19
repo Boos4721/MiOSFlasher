@@ -192,14 +192,15 @@ final class VehicleSession: NSObject, CBCentralManagerDelegate, CBPeripheralDele
                 self.connectWatchdog?.cancel()
                 let watchdog = DispatchWorkItem { [weak self] in
                     guard let self = self,
-                          self.connectContinuation != nil,
                           self.peripheral?.identifier == device.id else { return }
-                    self.connectContinuation = nil
                     self.connectWatchdog = nil
+                    guard let continuation = self.connectContinuation else { return }
+                    self.connectContinuation = nil
                     if let peripheral = self.peripheral {
                         self.central?.cancelPeripheralConnection(peripheral)
                     }
                     self.resetLink()
+                    continuation.resume(throwing: NinebotError.timeout("GATT 连接超时（12 秒）"))
                     self.onLog?("[ERR] GATT 连接超时（12 秒），已取消等待")
                     self.onDisconnected?("GATT 连接超时，请靠近仪表后重试")
                 }
