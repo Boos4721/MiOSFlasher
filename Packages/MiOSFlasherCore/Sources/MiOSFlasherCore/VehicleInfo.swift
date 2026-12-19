@@ -60,7 +60,7 @@ public enum NinebotVersion {
     public static let tft215Boot = "TFT 2.5.15"
 }
 
-public struct VehicleIdentity: Equatable {
+public struct VehicleIdentity: Equatable, Sendable {
     public let savedKeyOnVehicle: Bool
     public let authParameter: [UInt8]
     public let serialBytes: [UInt8]
@@ -97,7 +97,7 @@ public struct VehicleIdentity: Equatable {
     }
 }
 
-public struct TftWifiInfo: Equatable {
+public struct TftWifiInfo: Equatable, Sendable {
     public let ssid: String
     public let password: String
     public let ip: String

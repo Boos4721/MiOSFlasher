@@ -26,7 +26,7 @@ public final class MthClient {
         case delete = 33
     }
 
-    public struct SlotInfo: Identifiable {
+    public struct SlotInfo: Identifiable, Sendable {
         public let slot: Int
         public let used: Bool
         public let flags: Int
@@ -38,7 +38,7 @@ public final class MthClient {
         public var isBuiltin: Bool { slot == MthClient.builtinSlot }
     }
 
-    public struct Catalog {
+    public struct Catalog: Sendable {
         public let activeSlot: Int
         public let activeState: Int
         public let seq: UInt32
@@ -46,7 +46,7 @@ public final class MthClient {
         public let slots: [SlotInfo]
     }
 
-    public struct SelectResult {
+    public struct SelectResult: Sendable {
         public let activeSlot: Int
         public let seq: UInt32
     }
@@ -138,7 +138,7 @@ public final class MthClient {
 
     // MARK: - operations
 
-    public struct Hello {
+    public struct Hello: Sendable {
         public let maxThemeBytes: Int
         public let abiVersion: Int
     }

@@ -2,7 +2,7 @@ import Foundation
 
 /// TFT Wi-Fi firmware OTA over TCP 16868 (IAP commands 7…10, ack 11).
 public final class TftOtaSession {
-    public struct Progress {
+    public struct Progress: Sendable {
         public let percent: Int
         public let packetIndex: Int
         public let totalPackets: Int
