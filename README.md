@@ -1,10 +1,10 @@
 # MIOS Flasher · iOS（九号 TFT 2.5.15「米系」仪表固件 / 主题刷写器）
 
-把 Android 版 `miosflasher_v1.6.0.apk`（`com.mios.flasher`，来自 [ninebot-tft-miui-firmware](https://github.com/ampm801031-ux/ninebot-tft-miui-firmware)）**完整逆向后重写为 Swift/SwiftUI 的 iOS 实现**，协议层与 Android 原实现逐字节一致，由 GitHub Actions 云端编译产出**未签名 IPA**。
+把 Android 版 `miosflasher_v1.6.1.apk`（`com.mios.flasher`，来自 [ninebot-tft-miui-firmware](https://github.com/ampm801031-ux/ninebot-tft-miui-firmware)）**完整逆向后重写为 Swift/SwiftUI 的 iOS 实现**，协议层与 Android 原实现逐字节一致，由 GitHub Actions 云端编译产出**未签名 IPA**。
 
 > 只用于自己车辆仪表的固件升级与主题维护。刷机有风险，请确认 TFT 版本为 **2.5.15（0x025F）** 再操作。
 >
-> **Git 历史中不包含第三方固件包与主题包**（云端构建时会从上游 v1.6.0 Release 临时下载并打进入 IPA）（`mios-tft.bin`、原厂回滚包、`eva_system01.ntm` 均已移除且不进入 Git 历史），请自行从官方 APK / Release 提取后通过 App 的「导入本地固件 / 本地主题」加载，或自行放入 `App/Resources/` 本地构建。
+> **Git 历史中不包含第三方固件包与主题包**（云端构建时会从上游 v1.6.1 Release 临时下载并打进入 IPA）（`mios-tft.bin`、原厂回滚包、`eva_system01.ntm` 均已移除且不进入 Git 历史），请自行从官方 APK / Release 提取后通过 App 的「导入本地固件 / 本地主题」加载，或自行放入 `App/Resources/` 本地构建。
 
 ---
 
@@ -14,7 +14,7 @@
 | --- | --- | --- |
 | BLE 连接 / Encryption2 认证 | ✅ | ✅ 完全一致（同一套 AES-128/SHA-1 帧格式、同一 counter/MAC 规则） |
 | 车机 Wi-Fi 参数读取（SSID/密码/IP/端口） | ✅ | ✅ 通过 TFT(35) 寄存器 227/235/239/243 读取 |
-| 加入车机热点 | 代码内 Wi-Fi Direct 自动连接 | ⚠️ **需手动**：系统设置 → 无线局域网 → 选车机 SSID（iOS 禁止第三方 App 无授权加入热点；`NEHotspotConfiguration` 需要专属 entitlement，未签名 IPA 无法使用） |
+| 加入车机热点 | 代码内 Wi-Fi Direct 自动连接 | ✅ **一键加入**（需带 `HotspotConfiguration` entitlement 的签名包，见 4.2「Hotspot 配置」）；默认配置/普通签名自动降级为复制密码 + 打开设置 |
 | 固件 OTA（TCP 16868） | ✅ | ✅ 同一 BEGIN/WRITE/CRC/RESET 流程、128 B 分块、批量 ack、断点续传 |
 | 主题管理（MTH1，TCP/UDP 16869） | ✅ | ✅ 同一 `MTH1` 报文、8 槽位、分页 LIST、CRC32 逐块校验 |
 | 固件包校验（D2X5） | ✅ | ✅ 4 分区 + 4 个 .md5 + 尾部魔数 + xip/MMU/romfs 结构校验全保留 |
@@ -35,7 +35,7 @@ App/
   AppModel.swift              全部业务编排（状态机 + 后台队列 + 日志）
   BLE/VehicleSession.swift    CoreBluetooth GATT + Encryption2 会话 + 寄存器读写
   BLE/PairingKeyStore.swift   Keychain 配对密钥
-  Net/NWChannel.swift         NWConnection 阻塞封装（串行读写队列）
+  Net/NWChannel.swift         BSD Socket 阻塞封装（非阻塞 connect + poll，支持 TCP/UDP）
   Net/TcpOtaLink.swift        固件 OTA 的 OtaLink 实现（32 KB 聚合发送）
   Net/RpcChannels.swift       主题服务 TCP（4 B LE 长度前缀）/ UDP（重试）通道
   Views/ContentView.swift     卡片式 UI
@@ -119,19 +119,26 @@ op：`HELLO(1)` `LIST(2)` `BEGIN(16)` `DATA(17)` `COMMIT(18)` `ABORT(19)` `SELEC
 Actions → Build unsigned IPA → Run workflow
 ```
 
-CI 会：跑 20 个协议测试 → `xcodegen generate` → `xcodebuild … CODE_SIGNING_ALLOWED=NO` → 打包 `Payload/` 为 `MiOSFlasher-unsigned.ipa` → 上传 artifact（打 tag 时同时挂到 Release）。
+CI 会：把上游 v1.6.1 资产复制进测试 Fixtures 后跑 38 个协议测试（夹具缺失会直接失败）→ `xcodegen generate` → 分别以默认 Release 与 Hotspot 配置无签名构建 → 打包 `MiOSFlasher-1.6.1-build19-unsigned.ipa` / `-adhoc.ipa` / `-adhoc-hotspot.ipa` 并校验版本号、图标、签名与 entitlement → 上传 artifact（打 tag 时同时挂到 Release）。
 
 ### 4.2 本地
 
 ```bash
 brew install xcodegen
 xcodegen generate
-open MiOSFlasher.xcodeproj    # 真机运行需自行配置签名 Team
+open MiOSFlasher.xcodeproj
 ```
 
-只验证协议层：
+签名说明：
+
+- **默认配置（Debug / Release，scheme `MiOSFlasher`）**：不包含受限的 Hotspot entitlement。免费 Apple ID 在 Xcode「Signing & Capabilities」选择自己的 Team 即可编译真机包；纯无签名构建使用 `CODE_SIGNING_ALLOWED=NO`。
+- **一键热点（Hotspot 配置，scheme `MiOSFlasher-Hotspot`）**：引用 `Support/MiOSFlasher.entitlements`。需要付费开发者账号（在 App ID 开启 Hotspot Configuration capability），在 Xcode 选择自己的 Team，或命令行传入 `DEVELOPMENT_TEAM=你的TeamID`。仓库不硬编码个人 Team ID。
+- CI 产出未签名 / ad-hoc / ad-hoc-hotspot 三个 IPA；ad-hoc 包的 entitlement 仅适合自签测试环境，真机 iOS 受限 entitlement 仍需要 provisioning profile 包含该 capability。
+
+只验证协议层（先将本机 `App/Resources` 资产复制到 Fixtures，文件本身不入库）：
 
 ```bash
+cp App/Resources/*.bin App/Resources/*.ntm Packages/MiOSFlasherCore/Tests/MiOSFlasherCoreTests/Fixtures/
 cd Packages/MiOSFlasherCore
 swift test
 ```
@@ -143,7 +150,7 @@ swift test
 1. **连接车机**：仪表上电 → App 内「扫描车辆」→ 选择九号设备 → 等状态变「已认证」。
    - 首次需点「临时配对」，**60 秒内按一下车把按键**；密钥会存进 Keychain，下次自动登录。
 2. **读取 Wi-Fi 参数**：点「通过蓝牙读取车机 Wi-Fi 参数」，会拿到车机热点 SSID / 密码 / IP / 端口。
-3. **加入热点**：系统设置 → 无线局域网 → 选择该 SSID（iOS 限制，无法自动加入）→ 回 App 点「测试连通」。
+3. **加入热点**：点「加入热点」尝试一键连接（需 Hotspot 配置签名包）；系统不允许时自动复制密码并跳转无线局域网设置，手动连接后回 App 点「测试连通」。
 4. **刷固件**：选包（米系 / 原厂回滚 / 本地导入）→「校验固件包」看分区表 →「开始刷机」。
 5. **管主题**：卡片 ④「刷新目录」→ 上传本地 `.ntm`（`eva_system01.ntm` / `bmw_id8.ntm` / `ktm_track_big.ntm` 可按需本地导入）→ 切换 / 删除槽位。
 
@@ -169,13 +176,13 @@ swift test
 | 目录/切换报「MTH1 包头 应答异常」，删除报 `op=0x21 status=1` | 只走 TCP 且严格单帧校验（Android 的 `tcpExchangeWithReqId` 行为），流里插入一个残留包就整体失败；`DELETE` 只发 slot，offset/length/crc 全 0 → 车机回 `badRequest` | 通道改为 **UDP 优先、TCP 兜底**（对齐 `openSession(preferTcp=false)`）；收发按 `op\|0x80` + `reqId` 匹配，不匹配包丢弃后继续读（UDP 5 次尝试 / 750ms·2800ms，TCP 排空错位帧，帧长合法区间 24..1200）；`SELECT`/`DELETE` 带上 seq + crc |
 | 主题上传到 52.1%（196608/377384 B）后失败 | 无断点续传，任何一次丢包都前功尽弃 | 分片 CRC 重试 5 次、断链重连后从已确认偏移续传 6 次、重新对齐上传会话 2 次、整包 CRC 重传 2 次；COMMIT 期间断链抛「提交待确认」而**不盲发 ABORT**，提示刷新目录核对 |
 
-核心层新增 11 项回归测试（帧重组 `len+13`、SN 三级兜底、MTH1 包头匹配、残留包跳过），连同原有 20 项共 **31 项全绿**。
+核心层回归测试覆盖帧重组 `len+13`、SN 三级兜底、MTH1 包头匹配、残留包跳过与 MTH1 重试/ABORT 边界；连同固件/主题夹具用例共 **38 项全绿**（带 Fixtures 时无跳过）。
 
 ---
 
-## 7. 同步上游更新（上游仓库已到 v1.6.0）
+## 7. 同步上游更新（上游仓库已到 v1.6.1）
 
-上游每发一版，按下面四步同步即可，本仓库已按此流程对齐到 **v1.6.0**：
+上游每发一版，按下面四步同步即可，本仓库已按此流程对齐到 **v1.6.1**：
 
 1. **拉新包**：`gh release download <tag> --repo ampm801031-ux/ninebot-tft-miui-firmware`，拿到新 APK 与新资产。
 2. **判协议是否变了**：`jadx -d src --no-res <apk>`，与上一版反编译结果比对
@@ -184,6 +191,16 @@ swift test
    （jadx 偶尔会把某些方法判为"Method not decompiled"，那是反编译失败不是改动，用 `--fallback` 或比对字面量/常量确认。）
 3. **换本地内置资源（可选）**：`unzip -p <apk> assets/xxx > App/Resources/xxx`，并更新 `AppModel.miosAsset` 的 `expectedSize` / `expectedSha256` 与界面版本文案。`App/Resources/*.bin|*.ntm` 已被 `.gitignore` 忽略，只留在本地，不要提交。
 4. **验证 + 云编译**：`swift test`（核心层）→ 推送 → 等 macos-15 Actions → `gh release upload` 更新资产。
+
+### v1.6.1 同步记录（2026-12-20）
+
+| 项目 | v1.6.0 | v1.6.1 |
+| --- | --- | --- |
+| `mios-tft.bin` | 4,158,692 B / `b8b2cee6…` | **4,160,663 B / `8af82440…`** |
+| `eva_system01.ntm` | 414,576 B / `fb5975c7…` | **440,768 B / `c89a3921…`** |
+| `bmw_id8.ntm` | 950,664 B / `d0bfc31a…` | 未变 |
+| `ktm_track_big.ntm` | 482,000 B / `de5bf4ad…` | 未变 |
+| 协议层（BLE / Encryption2 / OTA / MTH1 / NTM1 校验） | — | 与 v1.6.0 一致；本版补齐 MTH1 重试/ABORT 边界测试与固件夹具期望 |
 
 ### v1.6.0 同步记录（2026-12-19）
 
