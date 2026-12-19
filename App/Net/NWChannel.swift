@@ -31,6 +31,7 @@ final class NWChannel {
     private let stateLock = NSLock()
     private var socketFD: Int32 = -1
     private var buffer = Data()
+    private var recvBuffer = [UInt8](repeating: 0, count: 65536)
 
     init(host: String, port: UInt16, useUDP: Bool = false) {
         self.host = host
@@ -127,17 +128,18 @@ final class NWChannel {
     func send(_ data: Data) throws {
         guard !data.isEmpty else { return }
         let fd = try descriptor()
-        let bytes = [UInt8](data)
         let deadline = Date().addingTimeInterval(10)
+        let total = data.count
         var offset = 0
-        while offset < bytes.count {
-            let sent: Int = bytes.withUnsafeBytes { raw in
-                Darwin.send(fd, raw.baseAddress!.advanced(by: offset), bytes.count - offset, 0)
+        while offset < total {
+            let sent: Int = data.withUnsafeBytes { raw in
+                guard let base = raw.baseAddress else { return 0 }
+                return Darwin.send(fd, base.advanced(by: offset), total - offset, 0)
             }
             if sent > 0 {
                 offset += sent
-                if isDatagram && offset != bytes.count {
-                    throw Failure.underlying("UDP 数据包只发送了 \(offset)/\(bytes.count) 字节")
+                if isDatagram && offset != total {
+                    throw Failure.underlying("UDP 数据包只发送了 \(offset)/\(total) 字节")
                 }
                 continue
             }
@@ -156,7 +158,7 @@ final class NWChannel {
     func readAvailable(timeout: TimeInterval) throws -> Data? {
         if !buffer.isEmpty {
             let out = buffer
-            buffer.removeAll(keepingCapacity: true)
+            buffer = Data()
             return out
         }
         return try receiveSome(deadline: Date().addingTimeInterval(timeout))
@@ -179,11 +181,10 @@ final class NWChannel {
     private func receiveSome(deadline: Date) throws -> Data? {
         let fd = try descriptor()
         while true {
-            var bytes = [UInt8](repeating: 0, count: 65536)
-            let received: Int = bytes.withUnsafeMutableBytes { raw in
+            let received: Int = recvBuffer.withUnsafeMutableBytes { raw in
                 Darwin.recv(fd, raw.baseAddress, raw.count, 0)
             }
-            if received > 0 { return Data(bytes.prefix(received)) }
+            if received > 0 { return Data(recvBuffer[0..<received]) }
             if received == 0 {
                 if isDatagram { return Data() }
                 throw Failure.closed
