@@ -36,6 +36,10 @@ struct ThemeSimulatorScreen: View {
     @State private var liveSample: TelemetrySample?
     @State private var liveTicker = Timer.publish(every: 0.1, on: .main, in: .common).autoconnect()
     @State private var replayLastTick: Date?
+    /// Cached sorted samples for the active replay (avoids re-sorting every tick/scrub).
+    @State private var replaySortedSamples: [TelemetrySample] = []
+    /// Live co-pilot: no fresh telemetry sample for > 2 s (or never sampled).
+    @State private var liveStale = false
     // F10 gesture driving
     @State private var gestureController = SimulatorGestureController()
     @State private var gestureLastWrittenSpeed: Double = UIDemo.simulatorInitialState.speedKmh
@@ -231,6 +235,7 @@ struct ThemeSimulatorScreen: View {
         }
         .onReceive(replayTicker) { _ in
             tickReplay()
+            tickLiveStale()
         }
         .onReceive(liveTicker) { _ in
             if liveSample != model.telemetryPipeline.latestSample {
@@ -385,17 +390,17 @@ struct ThemeSimulatorScreen: View {
     private func startReplayOrLive() {
         if let recording = request.replayRecording, recording.isValidForReplay {
             stopTour()
+            replaySortedSamples = recording.sortedSamples
             replayActive = true
             var clock = TelemetryReplayClock(duration: recording.durationSeconds, isPlaying: true, loop: true)
             clock.play()
             replayClock = clock
             replayLastTick = Date()
-            if let sample = TelemetryReplayInterpolator.sample(in: recording, at: 0) {
-                state = TelemetryReplayInterpolator.state(from: sample, base: state)
-            }
+            applyReplaySample(at: 0, recording: recording)
         } else if request.liveCoPilot {
             stopTour()
             liveSample = model.telemetryPipeline.latestSample
+            tickLiveStale()
         }
     }
 
@@ -403,6 +408,8 @@ struct ThemeSimulatorScreen: View {
         replayActive = false
         replayClock = nil
         replayLastTick = nil
+        replaySortedSamples = []
+        liveStale = false
         if request.liveCoPilot {
             model.stopLiveCoPilot()
         }
@@ -419,13 +426,43 @@ struct ThemeSimulatorScreen: View {
         replayLastTick = now
         clock.tick(dt: min(max(dt, 0), 0.25))
         replayClock = clock
-        if let sample = TelemetryReplayInterpolator.sample(in: recording, at: clock.time) {
-            state = TelemetryReplayInterpolator.state(from: sample, base: state)
-        }
+        applyReplaySample(at: clock.time, recording: recording)
+    }
+
+    /// Map the cached sorted samples at replay time `t` onto state, including
+    /// the wall clock derived from `recording.createdAt + t`.
+    private func applyReplaySample(at time: Double, recording: TelemetryRecording) {
+        guard let sample = TelemetryReplayInterpolator.sample(sortedSamples: replaySortedSamples, at: time) else { return }
+        var next = TelemetryReplayInterpolator.state(from: sample, base: state)
+        let date = recording.createdAt.addingTimeInterval(time)
+        let components = Calendar.current.dateComponents([.hour, .minute], from: date)
+        if let hour = components.hour { next.clockHour = hour }
+        if let minute = components.minute { next.clockMinute = minute }
+        state = next
     }
 
     private func applyLiveSample(_ sample: TelemetrySample) {
-        state = TelemetryReplayInterpolator.state(from: sample, base: state)
+        var next = TelemetryReplayInterpolator.state(from: sample, base: state)
+        let components = Calendar.current.dateComponents([.hour, .minute], from: Date())
+        if let hour = components.hour { next.clockHour = hour }
+        if let minute = components.minute { next.clockMinute = minute }
+        state = next
+    }
+
+    /// Live co-pilot staleness: badge when the pipeline has never produced a
+    /// sample or the last one is older than 2 s.
+    private func tickLiveStale() {
+        guard request.liveCoPilot else {
+            if liveStale { liveStale = false }
+            return
+        }
+        let stale: Bool
+        if let last = model.telemetryPipeline.lastSampleAt {
+            stale = Date().timeIntervalSince(last) > 2
+        } else {
+            stale = true
+        }
+        if liveStale != stale { liveStale = stale }
     }
 
     private func replayControlBar(_ clock: TelemetryReplayClock) -> some View {
@@ -437,9 +474,8 @@ struct ThemeSimulatorScreen: View {
                 var next = replayClock ?? TelemetryReplayClock(duration: recording?.durationSeconds ?? 0)
                 next.scrub(to: newValue)
                 replayClock = next
-                if let recording = recording,
-                   let sample = TelemetryReplayInterpolator.sample(in: recording, at: newValue) {
-                    state = TelemetryReplayInterpolator.state(from: sample, base: state)
+                if let recording = recording {
+                    applyReplaySample(at: newValue, recording: recording)
                 }
             })
         return VStack(spacing: 6) {
@@ -703,6 +739,19 @@ struct ThemeSimulatorScreen: View {
                         .padding(.horizontal, 10)
                         .padding(.vertical, 5)
                         .background(Capsule().fill(Color.black.opacity(0.66)))
+                        if request.liveCoPilot && liveStale {
+                            HStack(spacing: 4) {
+                                Image(systemName: "exclamationmark.triangle.fill")
+                                    .font(.caption2.weight(.bold))
+                                Text("遥测信号中断 · 显示上次数据")
+                                    .font(.caption2.weight(.semibold))
+                            }
+                            .foregroundColor(.white)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 5)
+                            .background(Capsule().fill(Color.orange.opacity(0.88)))
+                            .accessibilityIdentifier("simulator-live-stale-badge")
+                        }
                         Spacer()
                     }
                     Spacer()

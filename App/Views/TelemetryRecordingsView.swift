@@ -1,4 +1,5 @@
 import SwiftUI
+import Combine
 import MiOSFlasherCore
 
 /// F6 + W1 + W2 录制 / 回放 / 副仪表 / 路测 GPS 管理页。
@@ -9,6 +10,9 @@ struct TelemetryRecordingsView: View {
     @StateObject private var locationRecorder = LocationTrackRecorder()
     @State private var recordWithGPS = true
     @State private var selectedRecording: TelemetryRecording?
+    /// 1 s ticker for the "最近采样 Xs 前" age label.
+    @State private var ageTicker = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
+    @State private var now = Date()
 
     var body: some View {
         ZStack {
@@ -19,6 +23,7 @@ struct TelemetryRecordingsView: View {
                     honestCopyCard
                     liveSessionCard
                     liveCoPilotCard
+                    discoveryScanCard
                     gpsCard
                     recordingsSection
                     AppButton(title: "关闭", icon: "xmark", tone: .neutral) {
@@ -31,6 +36,16 @@ struct TelemetryRecordingsView: View {
         }
         .onAppear {
             model.refreshTelemetryRecordings()
+        }
+        .onReceive(ageTicker) { _ in
+            if pipeline.mode != .idle || model.liveCoPilotActive {
+                now = Date()
+            }
+        }
+        .onChange(of: locationRecorder.points.count) { _ in
+            // Live GPS feed: push the growing track into the pipeline while recording.
+            guard pipeline.mode == .recording || pipeline.mode == .live else { return }
+            pipeline.updateGPSTrack(TelemetryGPSTrack(points: locationRecorder.points))
         }
         .onDisappear {
             // Do not stop an active recording on dismiss; user controls it explicitly.
@@ -91,6 +106,9 @@ struct TelemetryRecordingsView: View {
                 .font(.caption)
                 .foregroundColor(Palette.textSecondary)
                 .fixedSize(horizontal: false, vertical: true)
+            if let error = pipeline.errorMessage, error != pipeline.statusText {
+                MessageBanner(tone: .error, message: error, title: "遥测提示")
+            }
             if let notice = model.telemetryNotice {
                 MessageBanner(tone: .warning, message: notice)
             }
@@ -111,32 +129,43 @@ struct TelemetryRecordingsView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Palette.surfaceInset))
             }
-            if pipeline.mode == .recording {
-                HStack(spacing: 8) {
-                    StatusBadge(text: "已录制 \(pipeline.recordedSampleCount) 采样", icon: "waveform", color: Palette.green, filled: true)
-                    if let sample = pipeline.latestSample {
-                        Text("\(Int((sample.speedKmh ?? 0).rounded())) km/h · \(sample.gear ?? "-") · \(Int((sample.batteryPercent ?? 0).rounded()))%")
-                            .font(.system(.caption2, design: .monospaced))
-                            .foregroundColor(Palette.textSecondary)
+            if pipeline.mode == .recording || pipeline.mode == .live {
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack(spacing: 8) {
+                        if pipeline.mode == .recording {
+                            StatusBadge(text: "已录制 \(pipeline.recordedSampleCount) 采样", icon: "waveform", color: Palette.green, filled: true)
+                        } else {
+                            StatusBadge(text: "实时采样", icon: "dot.radiowaves.left.and.right", color: Palette.toneA, filled: true)
+                        }
+                        if let sample = pipeline.latestSample {
+                            Text("\(Int((sample.speedKmh ?? 0).rounded())) km/h · \(sample.gear ?? "-") · \(Int((sample.batteryPercent ?? 0).rounded()))%")
+                                .font(.system(.caption2, design: .monospaced))
+                                .foregroundColor(Palette.textSecondary)
+                        }
                     }
+                    Text(lastSampleAgeText)
+                        .font(.caption2)
+                        .foregroundColor(Palette.textSecondary)
                 }
             }
             AdaptiveActionRow {
                 if pipeline.mode == .idle {
                     AppButton(title: "开始录制（只读）", icon: "record.circle", tone: .accent, filled: true,
                               compact: true, expand: true, disabled: !model.authenticated) {
+                        // Shared zero for telemetry t and GPS t.
+                        let start = Date()
+                        now = start
                         if recordWithGPS && locationRecorder.points.isEmpty {
-                            locationRecorder.start()
+                            locationRecorder.start(referenceDate: start)
                         }
-                        model.startTelemetryRecording()
+                        model.startTelemetryRecording(sessionStart: start)
                     }
                 } else {
                     AppButton(title: "停止并保存", icon: "stop.circle", tone: .accent, filled: true,
                               compact: true, expand: true) {
                         let track = locationRecorder.stop()
                         if recordWithGPS && !track.points.isEmpty {
-                            // Samples are stamped relative to pipeline start; GPS relative to its own start,
-                            // both start ~together in this flow.
+                            // GPS points share the pipeline's sessionStart zero.
                             model.telemetryPipeline.updateGPSTrack(track)
                         }
                         model.stopTelemetryRecording()
@@ -159,6 +188,113 @@ struct TelemetryRecordingsView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(RoundedRectangle(cornerRadius: Layout.cardRadius, style: .continuous).fill(Palette.surface))
         .overlay(RoundedRectangle(cornerRadius: Layout.cardRadius, style: .continuous).stroke(Palette.border, lineWidth: 1))
+    }
+
+    private var lastSampleAgeText: String {
+        guard let last = pipeline.lastSampleAt else { return "最近采样：等待首个采样…" }
+        let age = max(0, now.timeIntervalSince(last))
+        return "最近采样 \(String(format: "%.0f", age))s 前"
+    }
+
+    private var discoveryScanCard: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 8) {
+                Image(systemName: "magnifyingglass.circle")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundColor(Palette.toneB)
+                Text("寄存器变化扫描（只读，两遍对比）")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundColor(Palette.text)
+                Spacer(minLength: 0)
+                StatusBadge(text: discoveryPhaseLabel,
+                            icon: pipeline.isDiscoveryScanActive ? "dot.radiowaves.left.and.right" : "list.number",
+                            color: pipeline.isDiscoveryScanActive ? Palette.toneA : Palette.textSecondary)
+            }
+            Text("依次只读 DIS / BMS / TFT 三块板的 0x00–0xFF 寄存器各 4 字节（单次超时 0.2s，连续超时 48 次跳过该板剩余寄存器），绝不写入任何寄存器。第一遍记录基线，随后请切换档位或转动车轮，再点「第二遍扫描」对比变化；结果同时写入运行日志。")
+                .font(.caption)
+                .foregroundColor(Palette.textSecondary)
+                .fixedSize(horizontal: false, vertical: true)
+            if pipeline.scanPhase != .idle {
+                VStack(alignment: .leading, spacing: 6) {
+                    ProgressView(value: pipeline.scanProgress)
+                        .tint(Palette.toneA)
+                    Text("进度 \(Int((pipeline.scanProgress * 100).rounded()))% · \(pipeline.scanStatusText)")
+                        .font(.caption2)
+                        .foregroundColor(Palette.textSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    if !pipeline.scanSkippedBoards.isEmpty {
+                        Text("连续超时已跳过: \(pipeline.scanSkippedBoards.joined(separator: ", "))")
+                            .font(.caption2)
+                            .foregroundColor(Palette.amber)
+                    }
+                }
+            }
+            if pipeline.scanPhase == .awaitingSecondPass {
+                MessageBanner(tone: .info, message: "基线已记录。请切换档位或转动车轮，然后点「第二遍扫描」查找变化的寄存器。")
+            }
+            if pipeline.scanPhase == .completed {
+                if pipeline.scanChangedRegisters.isEmpty {
+                    Text("未发现变化的寄存器（结果已写入运行日志）。")
+                        .font(.caption)
+                        .foregroundColor(Palette.textSecondary)
+                } else {
+                    VStack(alignment: .leading, spacing: 4) {
+                        ForEach(Array(pipeline.scanChangedRegisters.enumerated()), id: \.offset) { _, entry in
+                            Text("\(entry.board) \(String(format: "0x%02X", entry.register)): \(entry.beforeHex ?? "—") → \(entry.afterHex)")
+                                .font(.system(.caption2, design: .monospaced))
+                                .foregroundColor(Palette.text)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        Text("结果已写入运行日志。")
+                            .font(.caption2)
+                            .foregroundColor(Palette.muted)
+                    }
+                    .padding(8)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Palette.surfaceInset))
+                }
+            }
+            AdaptiveActionRow {
+                if pipeline.scanPhase == .idle || pipeline.scanPhase == .completed || pipeline.scanPhase == .cancelled {
+                    AppButton(title: "开始扫描（第一遍）", icon: "magnifyingglass", tone: .accent, filled: true,
+                              compact: true, expand: true, disabled: !model.authenticated) {
+                        model.startTelemetryDiscoveryScan()
+                    }
+                }
+                if pipeline.scanPhase == .awaitingSecondPass {
+                    AppButton(title: "第二遍扫描", icon: "arrow.triangle.2.circlepath", tone: .accent, filled: true,
+                              compact: true, expand: true) {
+                        model.runTelemetryDiscoverySecondPass()
+                    }
+                }
+                if pipeline.isDiscoveryScanActive {
+                    AppButton(title: "取消扫描", icon: "xmark.circle", tone: .danger, compact: true, expand: false) {
+                        model.cancelTelemetryDiscoveryScan()
+                    }
+                }
+            }
+            if !model.authenticated {
+                Text("需要先连接并认证车辆；未认证时无法扫描 BLE 寄存器。")
+                    .font(.caption2)
+                    .foregroundColor(Palette.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .padding(Layout.cardPadding)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: Layout.cardRadius, style: .continuous).fill(Palette.surface))
+        .overlay(RoundedRectangle(cornerRadius: Layout.cardRadius, style: .continuous).stroke(Palette.border, lineWidth: 1))
+    }
+
+    private var discoveryPhaseLabel: String {
+        switch pipeline.scanPhase {
+        case .idle: return "未开始"
+        case .baseline: return "第一遍基线"
+        case .awaitingSecondPass: return "等待第二遍"
+        case .secondPass: return "第二遍对比"
+        case .completed: return "已完成"
+        case .cancelled: return "已取消"
+        }
     }
 
     private var pipelineStatusLabel: String {

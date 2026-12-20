@@ -38,15 +38,22 @@ struct ReplayMapView: UIViewRepresentable {
                 let polyline = MKPolyline(coordinates: coords, count: coords.count)
                 map.addOverlay(polyline)
                 lastPointCount = points.count
-                if !didFit, let first = coords.first, let last = coords.last {
-                    let region = MKCoordinateRegion(center: CLLocationCoordinate2D(
-                        latitude: (first.latitude + last.latitude) / 2,
-                        longitude: (first.longitude + last.longitude) / 2),
-                        span: MKCoordinateSpan(
-                            latitudeDelta: max(0.0006, abs(last.latitude - first.latitude) * 2.2 + 0.0006),
-                            longitudeDelta: max(0.0006, abs(last.longitude - first.longitude) * 2.2 + 0.0006)))
-                    map.setRegion(region, animated: false)
-                    didFit = true
+                if !didFit {
+                    // Fit the whole route via its bounding rect with padding
+                    // instead of only the first/last point midpoint.
+                    let rect = polyline.boundingMapRect
+                    if !rect.isNull, !rect.isEmpty, rect.size.width.isFinite, rect.size.height.isFinite {
+                        let padded = rect.insetBy(dx: -max(rect.size.width * 0.15, 60),
+                                                  dy: -max(rect.size.height * 0.15, 60))
+                        map.setVisibleMapRect(padded, animated: false)
+                        didFit = true
+                    } else if let only = coords.first {
+                        let region = MKCoordinateRegion(center: only,
+                                                        span: MKCoordinateSpan(latitudeDelta: 0.002,
+                                                                               longitudeDelta: 0.002))
+                        map.setRegion(region, animated: false)
+                        didFit = true
+                    }
                 }
             }
             if abs(time - lastTime) > 0.04, let position = track.position(at: time) {
