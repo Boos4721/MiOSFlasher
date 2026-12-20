@@ -1,129 +1,113 @@
-# MIOS Flasher · iOS（九号 TFT 2.5.15「米系」仪表固件 / 主题刷写器）
+# MiOSFlasher · iOS
+
+**九号 TFT 2.5.15「米系」仪表固件 / NTM 主题刷写器（iOS 版）**
+
+[![Build IPA](https://github.com/Boos4721/MiOSFlasher/actions/workflows/build-ipa.yml/badge.svg)](https://github.com/Boos4721/MiOSFlasher/actions/workflows/build-ipa.yml)
+![Platform](https://img.shields.io/badge/platform-iOS%2017%2B-lightgrey)
+![Swift](https://img.shields.io/badge/Swift-6-orange)
+![Upstream](https://img.shields.io/badge/upstream%20firmware-v1.6.1-blue)
+
+把 Android 版 MiOS Flasher（`com.mios.flasher`）**完整逆向后重写为 Swift / SwiftUI 的 iOS 实现**：BLE Encryption2 认证、固件 OTA、NTM 主题管理与 Android 原实现逐字节一致，云端自动编译产出可自签的 IPA。
+
+> ⚠️ 刷机有风险。操作前请确认仪表 TFT 版本为 **2.5.15（0x025F）**，并保证车辆静止、电量充足。仅供自己车辆的固件升级与主题维护使用。
 
 > 致谢：iOS 原版作者 [Wwwht123](https://github.com/Wwwht123/mios-flasher-ios) · 固件与主题上游 [ampm801031-ux / ninebot-tft-miui-firmware](https://github.com/ampm801031-ux/ninebot-tft-miui-firmware) · 本仓库维护：**Boos4721**
 
-把 Android 版 `miosflasher_v1.6.1.apk`（`com.mios.flasher`，来自 [ninebot-tft-miui-firmware](https://github.com/ampm801031-ux/ninebot-tft-miui-firmware)）**完整逆向后重写为 Swift/SwiftUI 的 iOS 实现**，协议层与 Android 原实现逐字节一致，由 GitHub Actions 云端编译产出**未签名 IPA**。
+---
 
-> 只用于自己车辆仪表的固件升级与主题维护。刷机有风险，请确认 TFT 版本为 **2.5.15（0x025F）** 再操作。
->
-> **Git 历史中不包含第三方固件包与主题包**（云端构建时会从上游 v1.6.1 Release 临时下载并打进入 IPA）（`mios-tft.bin`、原厂回滚包、`eva_system01.ntm` 均已移除且不进入 Git 历史），请自行从官方 APK / Release 提取后通过 App 的「导入本地固件 / 本地主题」加载，或自行放入 `App/Resources/` 本地构建。
+## ✨ 功能一览
+
+### 刷机
+- **一键刷机流水线**：连接 → 自动登录 → 读取车机 Wi-Fi → 自动加入热点 → 校验固件 → 分阶段刷写 → 冷却 → 重连验证版本，全程自动，仅在配对按键与刷机前确认时停下等你。
+- **固件包深度校验**：D2X5 四分区 + MD5 + 结构校验，校验结果缓存，坏包刷不进去。
+- **断点续传 + 重传状态**：OTA 中断可续，进度单调不回退，取消 3 秒内响应。
+- **TFT 2.5.15 硬门槛**：版本不对直接拦下，不会误刷。
+
+### 主题
+- **一键启用主题**：自动切内置 → 上传 → 激活新槽位 → 验证，不用再手动腾槽位。
+- **NTM 主题模拟器**：内置离线模拟器，刷之前先在手机上预览主题的驾驶舱、Boost、倒车、充电、来电、导航、音量 HUD 等全部场景，可调车速、档位、电量、天气、昼夜等遥测。
+- **主题预览缩略图**：主题卡片直接显示模拟器渲染的真实帧预览。
+- **本地主题文件管理**：导入、重命名、分享、删除 `.ntm` 文件，导入即校验。
+- 内置上游 EVA / BMW / KTM 三套主题（随上游版本自动同步，见下）。
+
+### 连接
+- **记住我的车**：保存你的车机序列号，设备列表置顶并打「我的车」标记，可选自动连接。
+- **按序列号认车**：列表突出显示完整序列号，车型表之外的序列号也能正常识别，不再被过滤掉。
+- **自动加入车机热点**：读到 Wi-Fi 参数后自动连接（可关），连不上时自动复制密码并引导手动连接，连上后自动继续。
+- 配对密钥存 **Keychain**；瞬时失败不会误删密钥，只有确认密钥失效才清除。
+
+### 其他
+- **日夜主题**：跟随系统 / 浅色 / 深色三档，EVA 橙 + NERV 青双色体系。
+- **日志可导出**：脱敏后的日志一键导出为 `.txt` 分享，方便反馈问题。
+- **自动同步上游**：CI 每天检查上游固件新版，自动同步固件与主题、跑全量测试、发布新 Release（见「自动同步」）。
 
 ---
 
-## 1. 和 Android 版的差异（平台约束导致的必然改动）
+## 📥 下载与安装
 
-| 能力 | Android 原版 | iOS 版 |
-| --- | --- | --- |
-| BLE 连接 / Encryption2 认证 | ✅ | ✅ 完全一致（同一套 AES-128/SHA-1 帧格式、同一 counter/MAC 规则） |
-| 车机 Wi-Fi 参数读取（SSID/密码/IP/端口） | ✅ | ✅ 通过 TFT(35) 寄存器 227/235/239/243 读取 |
-| 加入车机热点 | 代码内 Wi-Fi Direct 自动连接 | ✅ **一键加入**（需带 `HotspotConfiguration` entitlement 的签名包，见 4.2「Hotspot 配置」）；默认配置/普通签名自动降级为复制密码 + 打开设置 |
-| 固件 OTA（TCP 16868） | ✅ | ✅ 同一 BEGIN/WRITE/CRC/RESET 流程、128 B 分块、批量 ack、断点续传 |
-| 主题管理（MTH1，TCP/UDP 16869） | ✅ | ✅ 同一 `MTH1` 报文、8 槽位、分页 LIST、CRC32 逐块校验 |
-| 固件包校验（D2X5） | ✅ | ✅ 4 分区 + 4 个 .md5 + 尾部魔数 + xip/MMU/romfs 结构校验全保留 |
-| 内置资源 | APK assets | ⚠️ 仓库不分发第三方固件/主题二进制；本地仅有文件时 App 会启用内置选项并校验 SHA-256，否则使用本地导入 |
+到 [Releases](https://github.com/Boos4721/MiOSFlasher/releases) 下载最新 IPA。每个 Release 提供三种包：
 
-iOS 端额外做的：
-- 配对密钥保存在 **Keychain**（Android 用 SharedPreferences 明文），支持"自动登录 → 过期自动清除 → 重新配对"。
-- 版本寄存器读回后做 **2.5.15 硬校验提示**（`0x025F`）。
-- 全流程中文日志面板，可一键复制。
+| 包 | 说明 |
+| --- | --- |
+| `…-unsigned.ipa` | 未签名，适合 TrollStore 或自签工具 |
+| `…-adhoc.ipa` | ad-hoc 签名，适合自签测试环境 |
+| `…-adhoc-hotspot.ipa` | 带 HotspotConfiguration entitlement 的版本，**一键加入车机热点需要这个**（且需付费开发者账号签名，见下） |
 
----
+安装方式任选其一：
 
-## 2. 目录结构
+- **Sideloadly / AltStore / SideStore** 导入 IPA 自签安装；
+- **TrollStore** 直接安装 unsigned 包；
+- 有开发者证书：用 Xcode 打开工程选自己的 Team 编译，或 `codesign` 后 `ios-deploy`。
 
-```
-App/
-  MiOSFlasherApp.swift        SwiftUI 入口
-  AppModel.swift              全部业务编排（状态机 + 后台队列 + 日志）
-  BLE/VehicleSession.swift    CoreBluetooth GATT + Encryption2 会话 + 寄存器读写
-  BLE/PairingKeyStore.swift   Keychain 配对密钥
-  Net/NWChannel.swift         BSD Socket 阻塞封装（非阻塞 connect + poll，支持 TCP/UDP）
-  Net/TcpOtaLink.swift        固件 OTA 的 OtaLink 实现（32 KB 聚合发送）
-  Net/RpcChannels.swift       主题服务 TCP（4 B LE 长度前缀）/ UDP（重试）通道
-  Views/ContentView.swift     卡片式 UI
-  Resources/                  可选的本地固件/主题（已被 .gitignore 忽略，不随仓库分发）
-Packages/MiOSFlasherCore/     纯 Foundation 的协议核心（可在 Linux/macOS 直接跑测试）
-  Sources/MiOSFlasherCore/
-    Hash.swift                自实现 MD5 / SHA-1 / SHA-256 / CRC32
-    AES128.swift              AES-128 ECB 单块加密
-    NinebotEncryption2.swift  Encryption2（initial mask / 会话帧 / MAC / counter）
-    NinebotFrame.swift        BLE 明文帧、IAP 帧、checksum16、iapCrc
-    FirmwareValidator.swift   D2X5 固件包校验
-    NtmPackage.swift          NTM1 主题包校验
-    MthClient.swift           MTH1 客户端（hello/catalog/upload/select/delete）
-    TftOtaSession.swift       TCP 16868 刷机会话
-    Inflate.swift / ZipArchive.swift  手写 raw DEFLATE + 只读 ZIP（读固件内分区）
-    VehicleInfo.swift         车型表、版本格式化、IP 解析、Wi-Fi 信息
-  Tests/MiOSFlasherCoreTests/ 协议与校验用例（未放夹具时固件/主题夹具用例自动 XCTSkip）
-Support/Info.plist            蓝牙/本地网络权限声明
-project.yml                   XcodeGen 工程描述
-.github/workflows/build-ipa.yml  云端编译 + 打包未签名 IPA
-```
+> 未签名包不能直接双击安装，这是 iOS 签名机制决定的，不是构建问题。免费 Apple ID 自签 7 天过期，需定期重签。
 
-协议层不依赖 UIKit / CoreBluetooth / Network.framework，所以能在 Linux 上 `swift test`，CI 里也会先跑一遍再编译 App。
+### 一键热点与签名（重要）
+
+「自动加入车机热点」依赖 `HotspotConfiguration` entitlement，这是受限能力：
+
+- **付费 Apple Developer 账号**（99 美元/年）+ 在 App ID 开启 Hotspot Configuration：真一键加入；
+- **免费账号 / AltStore 等**：无法获得该能力，App 会自动降级为「复制密码 + 打开 Wi-Fi 设置」引导手动连接，其余功能不受影响。
+
+Release 说明里会标注该版本对应的上游固件版本与资产 SHA-256。
 
 ---
 
-## 3. 协议要点（逆向结论）
+## 🚗 使用步骤
 
-### 3.1 BLE（Nordic UART 或 Ninebot 私有 UART）
+1. **连接车机**：仪表上电 → 打开 App → 在设备列表里按**序列号**找到你的车（已记住的车会置顶）→ 连接。首次连接需在 60 秒内按一下车把按键完成配对，之后自动登录。
+2. **刷固件**（先刷固件，再刷主题）：
+   - 点「一键刷机」走流水线，或手动：读取 Wi-Fi 参数 → 加入热点 → 校验固件包 → 开始刷机；
+   - 刷机前会弹出确认（目标序列号 + IP + 固件版本），确认无误再开始；
+   - 刷完等待冷却，App 会自动重连并验证新版本。
+3. **换主题**：
+   - 在「主题」页点任意主题的「一键启用」，或先点「模拟预览」在模拟器里看效果；
+   - 也可以导入自己的 `.ntm` 文件（文件页导入 → 校验通过后一键启用）。
+4. **出问题时**：到「日志」页导出脱敏日志，附上操作步骤反馈。
 
-- 服务：`6E400001-B5A3-F393-E0A9-E50E24DCCA9E`（TX `…0002` / RX `…0003`），否则 `6E400001-0000-0000-006E-696E65626F74`。
-- 明文帧：`5A A5 len dst cmd index payload…`（无校验，完整性靠 Encryption2 的 MAC）。
-  - `cmd`：`1` READ、`2` WRITE、`3` WRITE_NR、`4` READ_RESP、`5` WRITE_RESP
-  - `board`：`35` TFT、`1` DIS、`62` APP（本机源地址）
-- 登录握手：
-  1. 发加密 initial 帧 `5AA5003E045B00` → 回 `cmd=4, index=0x5B`，`frame[6]` 表示车辆是否已存密钥，`frame[7..23]` 为 authParameter，`frame[23..37]` 为 14 位 SN。
-  2. 首次配对：`0x5C` + 32 B 随机 secret（60 s 内按车把键）→ `frame[6]==1` 成功 → 密钥 = `secret[0..16]`。
-  3. 认证：`0x5D` + SN → 回 `index=0x5D`，`frame[6]==1` 为成功。
-- 寄存器格式：`rw` 后**小端**（`u16le` / `u32le`），与 IAP 帧的**大端** checksum 相反，实现里严格区分。
-
-### 3.2 Encryption2
-
-```
-initialMask = AES128(SHA1(name[0..16] + CONST)[0..16], CONST)      CONST = 97CFB802844143DE56002B3B34780A5D
-sessionKey  = SHA1(password16 + auth16)[0..16]
-frame       = header[3] + counterXor(body) + MAC[4] + counter(hi,lo)
-nonce(13)   = [0,0,cnt_hi,cnt_lo, auth[0..8]]
-counterXor  = AES(sessionKey, [1]+nonce+[0]+[blockIndex])      逐 16 B 块
-MAC         = AES(sessionKey, [89]+nonce+[0]+[len-3])          首块
-tag         = state[0..4] XOR mask[0..4]
-```
-初次帧没有 MAC，改为 `[0,0,~sumLo,~sumHi,0,0]` 和 `initialMask[i&15]` 掩码——与 Android 输出逐字节一致（`CryptoVectorTests` 用 ecj 编译的原版 Java 生成参考向量）。
-
-### 3.3 固件 OTA（TCP 16868）
-
-```
-IAP 帧 = 5A A5 len 3E dst cmd index payload ckLo ckHi
-checksum16 = ~sum(buf[2..len+7]) & 0xFFFF
-BEGIN(7)  = u32le(size) + md5(16)
-WRITE(8)  = 128 B 块，index = packetIndex % batchAck
-CRC(9)    = u32le(iapCrc)，iapCrc = ~sum(all bytes)
-RESET(10) = [0]，随后等 0.6 s
-```
-ack 帧 `cmd∈7..11`，`index` 即 status；`payload.u16le(1)` 是批量 ack 包数，`payload[6]&0x80==0` 时 `payload.i32le(3)` 为断点索引；status `5` 表示要求重传（最多 10 次）。
-
-### 3.4 主题（MTH1，TCP/UDP 16869）
-
-包 = `MTH1` magic + ver + op + slot + status + reqId + offset + length + crc + payload，TCP 额外加 4 B 小端长度前缀。
-op：`HELLO(1)` `LIST(2)` `BEGIN(16)` `DATA(17)` `COMMIT(18)` `ABORT(19)` `SELECT(32)` `DELETE(33)`；响应 `op|0x80`。
-错误码：`2` 车速未归零、`3` 槽位已满、`6` 包非法、`7` 正在 OTA —— 均为致命错误，直接中止。
+> 新主题不会自动覆盖正在启用中的旧槽位——一键启用已自动处理这一步；手动上传时请先切回内置或删除旧槽位。
 
 ---
 
-## 4. 自己编译
+## 🔄 自动同步上游
 
-### 4.1 云端（推荐，产物即未签名 IPA）
+本仓库的固件与主题资产来自上游 [ninebot-tft-miui-firmware](https://github.com/ampm801031-ux/ninebot-tft-miui-firmware) 的 Release APK，同步全自动：
 
-推送到 `main` 或手动触发 `Build unsigned IPA`：
+1. `sync-upstream` 工作流每天检查上游最新 Release；
+2. 发现新版本 → 下载 APK → 提取 `assets/` 中的固件与三套主题 → 计算 SHA-256 更新清单；
+3. 跑全量协议测试（含新固件校验用例，**任何失败或跳过都会中止发布**并开 Issue）；
+4. 测试全绿 → 提交、打 tag `v<上游版本>-build<N>` → 构建三个 IPA → 发布 Release，说明中附上游版本与资产哈希表。
 
-```
-Actions → Build unsigned IPA → Run workflow
-```
+仓库 Git 历史**不包含**第三方固件/主题二进制；CI 构建时临时从上游下载并打入 IPA。你也可以按下面「自己编译」用本地资产构建。
 
-CI 会：把上游 v1.6.1 资产复制进测试 Fixtures 后跑 38 个协议测试（夹具缺失会直接失败）→ `xcodegen generate` → 分别以默认 Release 与 Hotspot 配置无签名构建 → 打包 `MiOSFlasher-1.6.1-build19-unsigned.ipa` / `-adhoc.ipa` / `-adhoc-hotspot.ipa` 并校验版本号、图标、签名与 entitlement → 上传 artifact（打 tag 时同时挂到 Release）。
+---
 
-### 4.2 本地
+## 🛠 自己编译
+
+### 云端（推荐）
+
+Fork 本仓库后，在 Actions 里手动运行 `Build IPA`，或推送到 `main` / 打 `v*` tag 自动构建。产物即上面三种 IPA。
+
+### 本地
 
 ```bash
 brew install xcodegen
@@ -131,110 +115,70 @@ xcodegen generate
 open MiOSFlasher.xcodeproj
 ```
 
-签名说明：
+- scheme `MiOSFlasher`：默认配置，不含 Hotspot entitlement，免费 Team 可直接编译真机包；
+- scheme `MiOSFlasher-Hotspot`：含 Hotspot entitlement，需付费账号并在 App ID 开启对应 capability，仓库不硬编码任何个人 Team ID。
 
-- **默认配置（Debug / Release，scheme `MiOSFlasher`）**：不包含受限的 Hotspot entitlement。免费 Apple ID 在 Xcode「Signing & Capabilities」选择自己的 Team 即可编译真机包；纯无签名构建使用 `CODE_SIGNING_ALLOWED=NO`。
-- **一键热点（Hotspot 配置，scheme `MiOSFlasher-Hotspot`）**：引用 `Support/MiOSFlasher.entitlements`。需要付费开发者账号（在 App ID 开启 Hotspot Configuration capability），在 Xcode 选择自己的 Team，或命令行传入 `DEVELOPMENT_TEAM=你的TeamID`。仓库不硬编码个人 Team ID。
-- CI 产出未签名 / ad-hoc / ad-hoc-hotspot 三个 IPA；ad-hoc 包的 entitlement 仅适合自签测试环境，真机 iOS 受限 entitlement 仍需要 provisioning profile 包含该 capability。
-
-只验证协议层（先将本机 `App/Resources` 资产复制到 Fixtures，文件本身不入库）：
+只跑协议层测试（纯 Foundation，macOS / Linux 均可）：
 
 ```bash
-cp App/Resources/*.bin App/Resources/*.ntm Packages/MiOSFlasherCore/Tests/MiOSFlasherCoreTests/Fixtures/
 cd Packages/MiOSFlasherCore
 swift test
 ```
 
 ---
 
-## 5. 使用步骤
+## 🧩 项目结构
 
-1. **连接车机**：仪表上电 → App 内「扫描车辆」→ 选择九号设备 → 等状态变「已认证」。
-   - 首次需点「临时配对」，**60 秒内按一下车把按键**；密钥会存进 Keychain，下次自动登录。
-2. **读取 Wi-Fi 参数**：点「通过蓝牙读取车机 Wi-Fi 参数」，会拿到车机热点 SSID / 密码 / IP / 端口。
-3. **加入热点**：点「加入热点」尝试一键连接（需 Hotspot 配置签名包）；系统不允许时自动复制密码并跳转无线局域网设置，手动连接后回 App 点「测试连通」。
-4. **刷固件**：选包（米系 / 原厂回滚 / 本地导入）→「校验固件包」看分区表 →「开始刷机」。
-5. **管主题**：卡片 ④「刷新目录」→ 上传本地 `.ntm`（`eva_system01.ntm` / `bmw_id8.ntm` / `ktm_track_big.ntm` 可按需本地导入）→ 切换 / 删除槽位。
+```
+App/                          SwiftUI App（刷机 / 主题 / 文件 / 日志）
+  AppModel.swift              业务编排：状态机、操作互斥、流水线
+  BLE/                        CoreBluetooth GATT + Encryption2 会话
+  Net/                        OTA / MTH1 通道、热点加入
+  Simulator/                  NTM 主题模拟器（离线 JS VM + WKWebView）
+  Views/                      卡片式 UI、日夜主题
+Packages/MiOSFlasherCore/     纯协议核心（可独立测试）
+  Sources/MiOSFlasherCore/    加密、帧格式、固件/主题校验、OTA、MTH1、车型识别
+  Tests/                      协议与校验回归测试
+.github/workflows/
+  build-ipa.yml               构建三种 IPA + 发布 Release
+  sync-upstream.yml           每日同步上游固件/主题
+```
 
-### 未签名 IPA 怎么装
-
-未签名 IPA 需要自行签名后才能装上真机，任选其一：
-
-- **Sideloadly / AltStore / TrollStore** 直接导入 IPA 自签；
-- `codesign -s - --force --deep MiOSFlasher.app` 伪签名后用 TrollStore 安装；
-- 有开发者证书：`codesign -f -s "Apple Development: xxx" --entitlements ent.plist MiOSFlasher.app` 后 `ios-deploy` 安装。
-
-> 未签名包不能直接双击安装，也不能上 App Store；这是 iOS 的签名机制决定的，不是构建问题。
-
----
-
-## 6. 现场三个问题的修复（build 3）
-
-上一版在实车上暴露的三个协议级问题，根因与本版改法：
-
-| 现象 | 根因 | 本版 |
-| --- | --- | --- |
-| BLE「发现服务 超时」+「握手缺少 14 字节 SN 返回值异常」 | 服务/特征发现无超时也不重试；`precomm` 只认 `frame[23..<37]` 的 14 位 SN，仪表应答一旦截断或错位就整体失败 | 发现链路加 8s 看门狗 + 最多 3 次重试；握手最多 3 次，谓词放宽到 ≥23 B，SN 按 **文档偏移 → 帧内扫描 → 蓝牙广播名** 依次解析，并打印 `[0x5B]` 原始应答便于定论 |
-| 目录/切换报「MTH1 包头 应答异常」，删除报 `op=0x21 status=1` | 只走 TCP 且严格单帧校验（Android 的 `tcpExchangeWithReqId` 行为），流里插入一个残留包就整体失败；`DELETE` 只发 slot，offset/length/crc 全 0 → 车机回 `badRequest` | 通道改为 **UDP 优先、TCP 兜底**（对齐 `openSession(preferTcp=false)`）；收发按 `op\|0x80` + `reqId` 匹配，不匹配包丢弃后继续读（UDP 5 次尝试 / 750ms·2800ms，TCP 排空错位帧，帧长合法区间 24..1200）；`SELECT`/`DELETE` 带上 seq + crc |
-| 主题上传到 52.1%（196608/377384 B）后失败 | 无断点续传，任何一次丢包都前功尽弃 | 分片 CRC 重试 5 次、断链重连后从已确认偏移续传 6 次、重新对齐上传会话 2 次、整包 CRC 重传 2 次；COMMIT 期间断链抛「提交待确认」而**不盲发 ABORT**，提示刷新目录核对 |
-
-核心层回归测试覆盖帧重组 `len+13`、SN 三级兜底、MTH1 包头匹配、残留包跳过与 MTH1 重试/ABORT 边界；连同固件/主题夹具用例共 **38 项全绿**（带 Fixtures 时无跳过）。
+协议细节（BLE 帧格式、Encryption2、OTA、MTH1）见 [docs/PROTOCOL.md](docs/PROTOCOL.md)。
 
 ---
 
-## 7. 同步上游更新（上游仓库已到 v1.6.1）
+## ❓ 常见问题
 
-上游每发一版，按下面四步同步即可，本仓库已按此流程对齐到 **v1.6.1**：
+**设备列表里看不到我的车？**
+新版按 14 位序列号识别，不再依赖车型白名单；列表顶部有「显示全部设备」开关可兜底。找到后点「记住我的车」即可置顶。
 
-1. **拉新包**：`gh release download <tag> --repo ampm801031-ux/ninebot-tft-miui-firmware`，拿到新 APK 与新资产。
-2. **判协议是否变了**：`jadx -d src --no-res <apk>`，与上一版反编译结果比对
-   —— `static final` 常量、方法集合、字符串字面量、类字段四项全一致即协议未变，只需换资源；
-   任一项有差异就要把对应逻辑移植进 `MiOSFlasherCore` 并补测试。
-   （jadx 偶尔会把某些方法判为"Method not decompiled"，那是反编译失败不是改动，用 `--fallback` 或比对字面量/常量确认。）
-3. **换本地内置资源（可选）**：`unzip -p <apk> assets/xxx > App/Resources/xxx`，并更新 `AppModel.miosAsset` 的 `expectedSize` / `expectedSha256` 与界面版本文案。`App/Resources/*.bin|*.ntm` 已被 `.gitignore` 忽略，只留在本地，不要提交。
-4. **验证 + 云编译**：`swift test`（核心层）→ 推送 → 等 macos-15 Actions → `gh release upload` 更新资产。
+**点「加入热点」没反应 / 让我手动连？**
+你的签名不含 Hotspot 能力（免费账号常见）。按提示手动连接车机热点后回 App 即可自动继续，功能不受影响。
 
-### v1.6.1 同步记录（2026-12-20）
+**刷机中途断了怎么办？**
+重新连接后 OTA 支持断点续传；主题上传中断会从已确认偏移续传。不要在刷写中途断电仪表。
 
-| 项目 | v1.6.0 | v1.6.1 |
-| --- | --- | --- |
-| `mios-tft.bin` | 4,158,692 B / `b8b2cee6…` | **4,160,663 B / `8af82440…`** |
-| `eva_system01.ntm` | 414,576 B / `fb5975c7…` | **440,768 B / `c89a3921…`** |
-| `bmw_id8.ntm` | 950,664 B / `d0bfc31a…` | 未变 |
-| `ktm_track_big.ntm` | 482,000 B / `de5bf4ad…` | 未变 |
-| 协议层（BLE / Encryption2 / OTA / MTH1 / NTM1 校验） | — | 与 v1.6.0 一致；本版补齐 MTH1 重试/ABORT 边界测试与固件夹具期望 |
+**主题上传后没生效？**
+新主题不会覆盖启用中的槽位。用「一键启用」会自动处理；手动上传请先切内置或删旧槽位再激活新槽位。
 
-### v1.6.0 同步记录（2026-12-19）
-
-| 项目 | v1.5.0 | v1.6.0 |
-| --- | --- | --- |
-| `mios-tft.bin` | 4,159,275 B / `a29eb79d…` | **4,158,692 B / `b8b2cee6…`** |
-| `eva_system01.ntm` | 376,704 B | **414,576 B / `fb5975c7…`** |
-| `bmw_id8.ntm` | — | **950,664 B / `d0bfc31a…`（BMW iDrive 8，APK 内置）** |
-| `ktm_track_big.ntm` | 482,000 B（Release 附带） | 482,000 B（APK 内置） |
-| 协议层（BLE / Encryption2 / OTA / MTH1 / NTM1 校验） | — | **零改动**：`NinebotEncryption2` / `VehicleBleClient` / `PairingKeyStore` / `WifiP2pHelper` / `VehicleModelCatalog` / `ThemeUploadClient` / `WifiTftOtaClient` 反编译源码逐文件一致 |
-| 上游新增 | — | 顶栏全自定义、弹窗自定义、电压扩展寄存器；三套主题一键上传；iOS 侧沿用原有本地导入，保留全部既有修复 |
-
-> 升级提醒：新版 `.ntm` 不会自动覆盖正在启用中的旧主题槽位，上传前先切回内置或删除旧槽位。
-
-### v1.5.0 同步记录（2026-12-17）
-
-| 项目 | v1.4.0 | v1.5.0 |
-| --- | --- | --- |
-| `mios-tft.bin` | 4,156,756 B / `78c58c3a…` | **4,159,275 B / `a29eb79d…`** |
-| `eva_system01.ntm` | 348,004 B（flags `0x0FF`） | **376,704 B（flags `0x1FF`，EVA 10 程序原生自绘）** |
-| 原厂回滚包 | 3,995,664 B / `5e1ad2ce…` | 未变 |
-| 协议层（BLE / OTA / MTH1 / NTM1 校验） | — | **零改动**：常量、方法集合、字符串字面量、类字段逐项一致；`NinebotEncryption2` / `VehicleBleClient` / `PairingKeyStore` / `WifiP2pHelper` / `VehicleModelCatalog` 字节级一致 |
-| 新增主题 | — | 上游 Release 附带 `ktm_track_big.ntm`（482,000 B，APK 未内置），用 App 的「导入 .ntm」加载；需先刷入 v1.5.0 固件 |
-
-新固件与两个新主题均通过核心层 `FirmwareValidator` / `NtmPackage.validate`（旧主题仍向后兼容）。
+**App 卡住 / 无响应？**
+先导出日志再反馈。刷写类操作有互斥与超时保护，取消应在 3 秒内生效；若复现请附日志与步骤。
 
 ---
 
-## 8. 免责声明
+## 📜 免责声明
 
-本项目是对公开 APK 的协议级互操作实现，不含任何厂商私有密钥或后端服务。刷机、改主题可能造成仪表无法启动、车辆功能异常，风险自负；请勿在行车状态下操作（主题服务本身也有 >0.5 km/h 的行车锁）。
+本项目是对公开 APK 的协议级互操作实现，不含任何厂商私有密钥或后端服务。刷机、改主题可能造成仪表无法启动或车辆功能异常，风险自负；请勿在行车状态下操作（主题服务本身也有行车锁）。
 
-原 Android 项目与固件版权归其作者所有。
+原 Android 项目与固件版权归其作者所有。Release 中的固件与主题资产来自上游对应版本的 Release，版本号与哈希见各 Release 说明。
 
-致谢：iOS 原版作者 Wwwht123；固件与主题上游 ampm801031-ux（ninebot-tft-miui-firmware）；本仓库由 Boos4721 维护。Release 中的固件与主题资产来自上游对应版本的 Release，版本号见各 Release 说明。
+## 🙏 致谢
+
+- iOS 原版作者：[Wwwht123](https://github.com/Wwwht123/mios-flasher-ios)
+- 固件与主题上游：[ampm801031-ux](https://github.com/ampm801031-ux/ninebot-tft-miui-firmware)
+- 本仓库维护：**Boos4721**
+
+## 📄 许可证
+
+本仓库新增代码以 MIT 许可证发布（见 [LICENSE](LICENSE)）；上游代码与资产的权利归其原作者所有，详见 [NOTICE](NOTICE)。
