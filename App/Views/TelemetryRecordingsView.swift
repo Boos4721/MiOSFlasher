@@ -36,6 +36,13 @@ struct TelemetryRecordingsView: View {
         }
         .onAppear {
             model.refreshTelemetryRecordings()
+            #if DEBUG
+            // DEBUG-only demo state for screenshots (never present in Release/Hotspot).
+            if let demo = ProcessInfo.processInfo.environment["MIOS_UI_DEMO_TELEMETRY_DEMO"], !demo.isEmpty {
+                pipeline.applyDemoState(demo)
+                now = Date()
+            }
+            #endif
         }
         .onReceive(ageTicker) { _ in
             if pipeline.mode != .idle || model.liveCoPilotActive {

@@ -499,4 +499,51 @@ final class TelemetryPipeline: ObservableObject {
         if case NinebotError.timeout = error { return true }
         return false
     }
+
+    #if DEBUG
+    /// DEBUG-only screenshot/preview hook (env `MIOS_UI_DEMO_TELEMETRY_DEMO`).
+    /// Never used by Release/Hotspot builds; injects presentation state only.
+    func applyDemoState(_ name: String) {
+        let demoNow = Date()
+        switch name {
+        case "recording":
+            mode = .recording
+            statusText = "已探测 9 个可用寄存器，开始只读轮询"
+            errorMessage = nil
+            recordedSampleCount = 42
+            lastSampleAt = demoNow.addingTimeInterval(-3)
+            latestSample = TelemetrySample(t: 8.4,
+                                           speedKmh: 36,
+                                           gear: "D",
+                                           gearCode: 3,
+                                           batteryPercent: 78,
+                                           charging: false,
+                                           voltageV: 48.6)
+            verifiedCandidates = TelemetryRegisterTable.candidates
+            probeResult = TelemetryRegisterProbe.filter(
+                candidates: TelemetryRegisterTable.candidates,
+                responses: Dictionary(uniqueKeysWithValues: TelemetryRegisterTable.candidates.map {
+                    ($0.key, $0.decode == .u32le ? [0x90, 0x9E, 0x03, 0x00] : [0x2A, 0x01])
+                }))
+        case "scan":
+            scanPhase = .completed
+            scanProgress = 1
+            scanChangedRegisters = [
+                TelemetryDiscoveryScan.ChangedRegister(board: "DIS", boardAddress: 1, register: 0x36,
+                                                       beforeHex: "0300", afterHex: "0400"),
+                TelemetryDiscoveryScan.ChangedRegister(board: "DIS", boardAddress: 1, register: 0x35,
+                                                       beforeHex: "a401", afterHex: "0000"),
+                TelemetryDiscoveryScan.ChangedRegister(board: "BMS", boardAddress: 0x10, register: 0x02,
+                                                       beforeHex: nil, afterHex: "4c")
+            ]
+            scanStatusText = "扫描完成：发现 3 个变化寄存器（结果已写入运行日志）。"
+        case "scan_awaiting":
+            scanPhase = .awaitingSecondPass
+            scanProgress = 0.5
+            scanStatusText = "第一遍基线完成（768 个寄存器）。请切换档位或转动车轮后点击「第二遍扫描」。"
+        default:
+            break
+        }
+    }
+    #endif
 }
