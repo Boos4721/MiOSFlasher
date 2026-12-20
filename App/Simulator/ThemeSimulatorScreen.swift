@@ -23,6 +23,10 @@ struct ThemeSimulatorScreen: View {
     @State private var liveSample: TelemetrySample?
     @State private var liveTicker = Timer.publish(every: 0.1, on: .main, in: .common).autoconnect()
     @State private var replayLastTick: Date?
+    // F10 gesture driving
+    @State private var gestureController = SimulatorGestureController()
+    @State private var gestureLastWrittenSpeed: Double = UIDemo.simulatorInitialState.speedKmh
+    @AppStorage("simulatorGestureHintDismissed") private var gestureHintDismissed = false
 
     private static let weatherNames = [
         "关闭", "晴", "多云", "阴", "阵雪", "雾", "扬沙", "霾", "雷阵雨",
@@ -41,6 +45,7 @@ struct ThemeSimulatorScreen: View {
                             VStack(spacing: 6) {
                                 canvasPane
                                     .frame(maxWidth: .infinity, maxHeight: .infinity)
+                                gestureHintLine
                                 if replayActive, let clock = replayClock {
                                     replayControlBar(clock)
                                 }
@@ -62,6 +67,9 @@ struct ThemeSimulatorScreen: View {
                             canvasPane
                                 .padding(.horizontal, Layout.screenPadding)
                                 .padding(.top, 8)
+                            gestureHintLine
+                                .padding(.horizontal, Layout.screenPadding)
+                                .padding(.top, 6)
                             if replayActive, let clock = replayClock {
                                 replayControlBar(clock)
                                     .padding(.horizontal, Layout.screenPadding)
@@ -98,6 +106,12 @@ struct ThemeSimulatorScreen: View {
             if tour.status == .playing, newState != tour.currentState {
                 tour.pauseForInteraction()
             }
+            // Sliders stay authoritative: a speed change not written by the
+            // gesture controller resyncs its target/speed.
+            if abs(newState.speedKmh - gestureLastWrittenSpeed) > 0.01 {
+                gestureController.syncFromManualSpeed(newState.speedKmh)
+                gestureLastWrittenSpeed = newState.speedKmh
+            }
             engine.apply(newState)
         }
         .onReceive(tourTicker) { _ in
@@ -106,6 +120,7 @@ struct ThemeSimulatorScreen: View {
             } else if !replayActive {
                 tickDockPop()
             }
+            tickGestureSmoothing()
         }
         .onReceive(replayTicker) { _ in
             tickReplay()
@@ -164,6 +179,81 @@ struct ThemeSimulatorScreen: View {
             engine.setExternalError(message)
         } else {
             engine.setExternalError("无法读取主题数据。")
+        }
+    }
+
+    // MARK: Gesture driving (F10)
+
+    @ViewBuilder
+    private var gestureHintLine: some View {
+        if !gestureHintDismissed && !request.liveCoPilot {
+            HStack(spacing: 6) {
+                Image(systemName: "hand.draw.fill")
+                    .font(.caption2.weight(.semibold))
+                    .foregroundColor(Palette.toneB)
+                Text("画布手势：上下拖动 = 加速/刹车 · 左右滑动 = 转向灯 · 长按 = 双闪")
+                    .font(.caption2.weight(.semibold))
+                    .foregroundColor(Palette.textSecondary)
+                    .lineLimit(2)
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 4)
+                Button {
+                    gestureHintDismissed = true
+                } label: {
+                    Image(systemName: "xmark")
+                        .font(.caption2.weight(.bold))
+                        .foregroundColor(Palette.textSecondary)
+                        .frame(width: 24, height: 24)
+                }
+                .buttonStyle(PressableButtonStyle())
+                .accessibilityLabel("关闭手势提示")
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 5)
+            .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Palette.surfaceInset))
+            .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).stroke(Palette.border, lineWidth: 1))
+            .accessibilityIdentifier("simulator-gesture-hint")
+        }
+    }
+
+    private func handleGestureVerticalDrag(dyPoints: Double, canvasWidth: CGFloat) {
+        // Scale drag relative to the rendered canvas width so phone sizes feel consistent.
+        let scale = Double(max(canvasWidth, 1)) / Double(ThemeSimulatorEngine.canvasWidth)
+        gestureController.syncFromManualSpeed(state.speedKmh)
+        gestureController.applyVerticalDrag(dyPoints: dyPoints / max(scale, 0.25),
+                                            currentSpeed: state.speedKmh)
+        if tour.status == .playing {
+            tour.pauseForInteraction()
+        }
+    }
+
+    private func handleGestureSwipe(direction: Int) {
+        var next = state
+        gestureController.applySwipe(to: &next, direction: direction)
+        if next != state {
+            gestureLastWrittenSpeed = next.speedKmh
+            state = next
+        }
+        if tour.status == .playing { tour.pauseForInteraction() }
+    }
+
+    private func handleGestureLongPress() {
+        var next = state
+        gestureController.applyLongPress(to: &next)
+        gestureLastWrittenSpeed = next.speedKmh
+        state = next
+        if tour.status == .playing { tour.pauseForInteraction() }
+    }
+
+    private func tickGestureSmoothing() {
+        guard !replayActive else { return }
+        guard !gestureController.isSettled else { return }
+        let wasActive = tour.status == .playing
+        if wasActive { tour.pauseForInteraction() }
+        let newSpeed = gestureController.tick(dt: PreviewTour.tickInterval)
+        if abs(newSpeed - state.speedKmh) > 0.001 {
+            gestureLastWrittenSpeed = newSpeed
+            state.speedKmh = newSpeed
         }
     }
 
@@ -433,6 +523,19 @@ struct ThemeSimulatorScreen: View {
             GeometryReader { proxy in
                 SimulatorWebView(engine: engine)
                     .frame(width: proxy.size.width, height: proxy.size.height)
+                if !request.liveCoPilot {
+                    SimulatorGestureOverlay(
+                        onVerticalDrag: { dy in
+                            handleGestureVerticalDrag(dyPoints: dy, canvasWidth: proxy.size.width)
+                        },
+                        onSwipe: { direction in
+                            handleGestureSwipe(direction: direction)
+                        },
+                        onLongPress: {
+                            handleGestureLongPress()
+                        })
+                    .frame(width: proxy.size.width, height: proxy.size.height)
+                }
             }
             if request.liveCoPilot || replayActive {
                 VStack {
