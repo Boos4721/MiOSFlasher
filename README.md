@@ -52,6 +52,7 @@
 - **日夜主题**：跟随系统 / 浅色 / 深色三档，EVA 橙 + NERV 青双色体系。
 - **日志可导出**：脱敏后的日志一键导出为 `.txt` 分享，方便反馈问题（含刷前体检逐项结论）。
 - **自动同步上游**：CI 每天检查上游固件新版，自动同步固件与主题、跑全量测试、发布新 Release（见「自动同步」）。
+- **应用内更新检查（build31）**：启动时自动检查 GitHub Releases（默认开启，24 小时节流），发现新版本弹出更新提示（下载更新 / 稍后 / 忽略此版本）；支持强制更新标记；下载线路可选（GitHub / gh-proxy.com 默认 / github.tbap.top / ghm.078465.xyz / cdn.gh-proxy.org）并自动回退；下载后校验 SHA-256 并保存到 `Documents/Updates`，IPA 需自签安装（见「应用内更新检查」）。
 
 ---
 
@@ -213,6 +214,68 @@ iOS 沙盒不能直接监听 Mac 本地目录，因此 App 监听的是「文件
 
 ---
 
+## ⬆️ 应用内更新检查（build31）
+
+更新检查和下载逻辑在 Core（`AppUpdate.swift`、`AppDownloadRoute.swift`），网络与 UI 在 App（`App/Net/AppUpdateSupport.swift`、`App/Views/AppUpdateViews.swift`），入口在「日志」页顶部分段 **运行日志 / 关于与更新**。
+
+### 检查来源与回退顺序
+
+1. **GitHub Releases API** 直连 `https://api.github.com/repos/Boos4721/MiOSFlasher/releases/latest`；
+2. 同一 API 经可代理线路（`gh-proxy.com`、`cdn.gh-proxy.org`，URL 形式 `https://<proxy>/https://api.github.com/...`）；
+3. `https://github.com/Boos4721/MiOSFlasher/releases/latest` 重定向 → 从最终地址解析 tag（避开 API 限流/配额），再按命名约定构造资产地址 `https://github.com/Boos4721/MiOSFlasher/releases/download/<tag>/MiOSFlasher-<上游版本>-build<N>-adhoc-hotspot.ipa`。
+
+- tag 约定 `v<上游版本>-build<N>`：`<上游版本>` 为点分数字（如 `1.6.2`）作为 versionName，`N` 为正整数作为 versionCode。
+- 发布 JSON 中的偏好资产为 `MiOSFlasher-<上游版本>-build<N>-adhoc-hotspot.ipa`（找不到精确名称时回退匹配同 build 的 `…-adhoc-hotspot.ipa`）；`browser_download_url` 只在与约定地址完全一致时才采纳，`digest`（`sha256:<hex>`）用于下载后校验。
+- 比较规则：最新 build `N` 大于当前 `CFBundleVersion` 即视为有更新。
+- 成功结果缓存 7 天（UserDefaults，含版本、摘要、标签与原始发布说明）；检查失败时显示缓存版本状态。
+- 自动检查默认开启，成功检查后 24 小时内不重复自动检查（持久化上次检查时间）；手动「检查更新」不受节流限制。
+
+### 强制更新标记（Release 说明约定）
+
+在 GitHub Release 的正文里**单独一行**写入以下任一标记（可在列表项、加粗或行内代码中）：
+
+- `min-build: N` —— 低于 build `N` 的客户端为强制更新；
+- `[force]` —— 等价于 `min-build: <该 Release 的 build>`；两者同时出现取较大值。
+
+当生效的最低 build 大于当前 `CFBundleVersion` 时，更新提示标记为强制更新：不提供「忽略此版本」，不可下拉关闭，只能「下载更新」或「稍后」（稍后会关闭本次提示，但忽略记录不生效，下次启动再次提示）。标记行不会出现在更新摘要里。
+
+示例 Release 正文：
+
+```markdown
+## MiOSFlasher 1.6.2 (build 32)
+- 修复 …
+min-build: 32
+```
+
+### 下载线路与回退
+
+| 线路 | 说明 |
+| --- | --- |
+| `github` | 直连 GitHub（不改写 URL） |
+| `gh-proxy.com` | **默认**；代理 `github.com` / `raw.githubusercontent.com` |
+| `github.tbap.top` | 备用代理 |
+| `ghm.078465.xyz` | 备用代理 |
+| `cdn.gh-proxy.org` | CDN 代理 |
+
+- 用户可在「关于与更新 → 下载线路」或下载页内选择首选线路（持久化）；下载按「首选线路 + 其余线路按定义顺序」依次尝试。
+- 代理 URL 构造：`proxyBase + "/" + 原始 GitHub URL`（只改写 `github.com` / `raw.githubusercontent.com`；其他 host 保持原样）。
+- 分块下载带 150ms 进度节流、已收/总大小显示、大小上限（128 MiB，且不超过发布声明大小）、超限即中断与取消支持；单线路失败或 SHA-256 不符时自动尝试下一线路。
+- 下载完成后计算 SHA-256：发布提供 `digest` 时必须一致（不一致则该线路视为失败并回退/报错）；未提供时记录并展示实际哈希、提示未比对。
+- 保存到 `Documents/Updates/`（「文件」App → 我的 iPhone → MIOS Flasher → Updates 可见，保留最近 3 份 IPA），提供分享/导出入口。
+
+### 自签说明（诚实文案）
+
+下载的是 **adhoc-hotspot IPA**（仅带 `HotspotConfiguration` entitlement 的 ad-hoc 签名，或未重签状态），iOS **不允许 App 自动安装**任何 IPA。下载并校验后需用户自行用 Sideloadly / AltStore / SideStore / TrollStore 或自己的开发者证书签名安装；免费 Apple ID 签名 7 天过期需重签。App 只负责下载、校验、保存与展示哈希。
+
+### 提示行为
+
+- 更新提示卡片：新版本号（上游版本 + build）、更新内容摘要（跳过标题/表格/标记行，取前 6 行）、按钮「下载更新 / 稍后 / 忽略此版本」。
+- 「忽略此版本」持久化被忽略的 build，之后同一 build 不再提示；更高 build 发布后照常提示。
+- 强制更新：仅「下载更新 / 稍后」，无「忽略此版本」且不可滑动关闭；下次启动再次检查并提示。
+- 手动检查已是最新时在「关于与更新」卡片显示「当前版本已是最新」；检查失败时显示失败原因或缓存版本。
+
+---
+
 ## 🔄 自动同步上游
 
 本仓库的固件与主题资产来自上游 [ninebot-tft-miui-firmware](https://github.com/ampm801031-ux/ninebot-tft-miui-firmware) 的 Release APK，同步全自动：
@@ -258,7 +321,7 @@ swift test
 App/                          SwiftUI App（刷机 / 主题 / 文件 / 日志）
   AppModel.swift              业务编排：状态机、操作互斥、流水线
   BLE/                        CoreBluetooth GATT + Encryption2 会话
-  Net/                        OTA / MTH1 通道、热点加入
+  Net/                        OTA / MTH1 通道、热点加入、应用内更新检查与下载
   Simulator/                  NTM 主题模拟器（离线 JS VM + WKWebView、A/B 对比、巡览导出）
   Telemetry/                  只读遥测录制/回放/副仪表/GPS
   Views/                      卡片式 UI、日夜主题、体检与分享面板
