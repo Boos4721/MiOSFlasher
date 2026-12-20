@@ -1,6 +1,6 @@
 # MIOS Flasher · iOS（九号 TFT 2.5.15「米系」仪表固件 / 主题刷写器）
 
-> 作者 / 致谢：**Boos4721**
+> 致谢：iOS 原版作者 [Wwwht123](https://github.com/Wwwht123/mios-flasher-ios) · 固件与主题上游 [ampm801031-ux / ninebot-tft-miui-firmware](https://github.com/ampm801031-ux/ninebot-tft-miui-firmware) · 本仓库维护：**Boos4721**
 
 把 Android 版 `miosflasher_v1.6.1.apk`（`com.mios.flasher`，来自 [ninebot-tft-miui-firmware](https://github.com/ampm801031-ux/ninebot-tft-miui-firmware)）**完整逆向后重写为 Swift/SwiftUI 的 iOS 实现**，协议层与 Android 原实现逐字节一致，由 GitHub Actions 云端编译产出**未签名 IPA**。
 
@@ -237,4 +237,4 @@ swift test
 
 原 Android 项目与固件版权归其作者所有。
 
-iOS 版致谢：Boos4721。
+致谢：iOS 原版作者 Wwwht123；固件与主题上游 ampm801031-ux（ninebot-tft-miui-firmware）；本仓库由 Boos4721 维护。Release 中的固件与主题资产来自上游对应版本的 Release，版本号见各 Release 说明。
