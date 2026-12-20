@@ -72,7 +72,8 @@ struct TourVideoExportView: View {
                 exporter.applyDemoOutput(url: url)
                 if demo == "saved" {
                     savedToPhotos = true
-                    showSaveToast("已保存到相册")
+                    saveToast = "已保存到相册"
+                    saveToastIsError = false
                 }
             }
             #endif

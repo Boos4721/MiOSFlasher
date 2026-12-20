@@ -55,6 +55,7 @@ struct ShareSheetDemoConfig: Equatable {
     var pasteName: String?
     var autoGeneratePaste = false
     var showHistoryQR = false
+    var scrollToQR = false
 }
 
 struct ShareUploadOutcome: Equatable {
@@ -304,7 +305,7 @@ enum ThemeShareCardRenderer {
                              maxLines: Int = 1,
                              alignment: NSTextAlignment = .left) {
         let style = NSMutableParagraphStyle()
-        style.lineBreakMode = maxLines <= 1 ? .byTruncatingTail : .byTruncatingTail
+        style.lineBreakMode = maxLines <= 1 ? .byTruncatingTail : .byWordWrapping
         style.alignment = alignment
         style.lineSpacing = 4
         let attributes: [NSAttributedString.Key: Any] = [

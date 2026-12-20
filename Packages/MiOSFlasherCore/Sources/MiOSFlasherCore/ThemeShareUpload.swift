@@ -66,7 +66,7 @@ public enum ShareRoute: String, CaseIterable, Identifiable, Codable, Sendable {
 
     public var shortExpiryLabel: String {
         switch self {
-        case .catbox: return "永久 · 匿名主机可能清理"
+        case .catbox: return "永久 · 可能清理"
         case .litterbox: return "72 小时过期"
         case .zeroXZero: return "匿名托管 · 可能清理"
         }

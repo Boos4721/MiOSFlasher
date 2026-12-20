@@ -475,7 +475,7 @@ enum UIDemo {
                 model.tourExportRequest = TourExportRequest(themeName: theme.title, data: data)
             }
         case "theme_share", "theme_share_upload", "theme_share_progress",
-             "theme_share_qr", "theme_share_paste", "theme_share_history":
+             "theme_share_qr", "theme_share_paste", "theme_share_paste_form", "theme_share_history":
             guard let asset = demoShareAsset(model) else { break }
             model.resetShareUploadState()
             model.shareDemoConfig = nil
@@ -492,6 +492,7 @@ enum UIDemo {
                 ]
                 model.log("[UI Demo] 分享上传进度演示: \(demoURL.absoluteString)")
             case "theme_share_qr":
+                model.shareDemoConfig = ShareSheetDemoConfig(scrollToQR: true)
                 let url = URL(string: "https://files.catbox.moe/eva-\(String(asset.sha256.prefix(8))).ntm")!
                 let entry = ShareHistoryEntry.make(themeName: asset.themeName, route: .catbox,
                                                    url: url, sha256: asset.sha256)
@@ -511,7 +512,16 @@ enum UIDemo {
                                                              pasteSHA: asset.sha256,
                                                              pasteName: asset.themeName,
                                                              autoGeneratePaste: true,
-                                                             showHistoryQR: false)
+                                                             showHistoryQR: false,
+                                                             scrollToQR: true)
+            case "theme_share_paste_form":
+                model.shareDemoConfig = ShareSheetDemoConfig(tab: "粘贴直链",
+                                                             pasteURL: "https://example.com/themes/eva_system01.ntm",
+                                                             pasteSHA: asset.sha256,
+                                                             pasteName: asset.themeName,
+                                                             autoGeneratePaste: false,
+                                                             showHistoryQR: false,
+                                                             scrollToQR: false)
             case "theme_share_history":
                 let now = Date()
                 let entries: [ShareHistoryEntry] = [
@@ -526,7 +536,7 @@ enum UIDemo {
                                            sha256: String(repeating: "c", count: 64), at: now.addingTimeInterval(-7200))
                 ]
                 model.shareHistory = entries
-                model.shareDemoConfig = ShareSheetDemoConfig(tab: "最近分享", showHistoryQR: true)
+                model.shareDemoConfig = ShareSheetDemoConfig(tab: "最近分享", showHistoryQR: false)
             default:
                 break
             }

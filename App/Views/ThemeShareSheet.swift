@@ -49,25 +49,29 @@ struct ThemeShareSheet: View {
     @State private var historyCard: ThemeShareCardModel?
     @State private var scanInputText = ""
     @State private var showScanner = false
+    @State private var scrollProxy: ScrollViewProxy?
 
     var body: some View {
         ZStack {
             Palette.bg.ignoresSafeArea()
-            ScrollView {
-                VStack(alignment: .leading, spacing: 12) {
-                    header
-                    switch mode {
-                    case .share(let asset):
-                        shareContent(asset)
-                    case .scan:
-                        scanContent
+            ScrollViewReader { proxy in
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 12) {
+                        header
+                        switch mode {
+                        case .share(let asset):
+                            shareContent(asset)
+                        case .scan:
+                            scanContent
+                        }
+                        AppButton(title: "关闭", icon: "xmark", tone: .neutral) {
+                            closeSheet()
+                        }
                     }
-                    AppButton(title: "关闭", icon: "xmark", tone: .neutral) {
-                        closeSheet()
-                    }
+                    .padding(Layout.screenPadding)
+                    .padding(.bottom, 12)
                 }
-                .padding(Layout.screenPadding)
-                .padding(.bottom, 12)
+                .onAppear { scrollProxy = proxy }
             }
         }
         .sheet(isPresented: $showScanner) {
@@ -93,6 +97,13 @@ struct ThemeShareSheet: View {
         if config.autoGeneratePaste { generatePasteCard() }
         if config.showHistoryQR, let first = model.shareHistory.first {
             historyCard = cardModel(for: first)
+        }
+        if config.scrollToQR {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) {
+                withAnimation(.easeOut(duration: 0.2)) {
+                    scrollProxy?.scrollTo("share-qr-anchor", anchor: .top)
+                }
+            }
         }
         #endif
     }
@@ -226,7 +237,8 @@ struct ThemeShareSheet: View {
             if let outcome = model.shareUploadResult, outcome.assetID == asset.id {
                 successBanner(outcome)
                 ThemeShareQRCard(model: cardModel(for: outcome))
-                    .id(outcome.url.absoluteString)
+                    .id("share-qr-anchor-\(outcome.url.absoluteString)")
+                    .background(Color.clear.id("share-qr-anchor"))
             }
         }
         .padding(Layout.cardPadding)
@@ -423,6 +435,7 @@ struct ThemeShareSheet: View {
             if let card = pasteCard {
                 ThemeShareQRCard(model: card)
                     .id(card.deepLink)
+                    .background(Color.clear.id("share-qr-anchor"))
             }
         }
         .padding(Layout.cardPadding)
