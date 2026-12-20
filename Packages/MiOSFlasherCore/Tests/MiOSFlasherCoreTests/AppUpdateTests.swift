@@ -1,0 +1,347 @@
+import XCTest
+@testable import MiOSFlasherCore
+
+final class AppUpdateTests: XCTestCase {
+    private func suite() -> UserDefaults {
+        let name = "AppUpdateTests.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: name)!
+        defaults.removePersistentDomain(forName: name)
+        return defaults
+    }
+
+    // MARK: - Tag parsing
+
+    func testParsesCanonicalTag() {
+        let tag = AppUpdateReleaseParser.parseTag("v1.6.2-build31")
+        XCTAssertEqual(tag?.versionName, "1.6.2")
+        XCTAssertEqual(tag?.build, 31)
+        XCTAssertEqual(tag?.canonicalTag, "v1.6.2-build31")
+        XCTAssertEqual(tag?.assetName, "MiOSFlasher-1.6.2-build31-adhoc-hotspot.ipa")
+        XCTAssertEqual(tag?.downloadURL.absoluteString,
+                       "https://github.com/Boos4721/MiOSFlasher/releases/download/v1.6.2-build31/MiOSFlasher-1.6.2-build31-adhoc-hotspot.ipa")
+    }
+
+    func testAcceptsTagVariants() {
+        XCTAssertEqual(AppUpdateReleaseParser.parseTag("  v1.6.2-build29 \n")?.build, 29)
+        // "V" 前缀与无 v 前缀也接受
+        XCTAssertEqual(AppUpdateReleaseParser.parseTag("V2.0.0-build1")?.versionName, "2.0.0")
+        XCTAssertEqual(AppUpdateReleaseParser.parseTag("2-build7")?.build, 7)
+        XCTAssertEqual(AppUpdateReleaseParser.parseTag("v1.6.2.1-build100")?.versionName, "1.6.2.1")
+    }
+
+    func testRejectsMalformedTags() {
+        let bad = [
+            "", "v1.6.2", "1.6.2", "v1.6.2-build", "v1.6.2-build0", "v1.6.2-build-5",
+            "v1.6.2-buildabc", "build31", "v-build31", "v1..2-build31", "v1.6.2-build31x",
+            "v1.6.2-beta-build31", "v1.6.2-build31-extra", "v1234567.1-build1",
+            "v1.6.2.3.4-build1", "v1.6.2-build9999999999", "v.1-build1", "v1.-build1"
+        ]
+        for raw in bad {
+            XCTAssertNil(AppUpdateReleaseParser.parseTag(raw), "应按格式无效拒绝: \(raw)")
+        }
+    }
+
+    // MARK: - Release JSON
+
+    func testParsesReleaseJSONWithDigestAndAsset() throws {
+        let json = """
+        {
+          "tag_name": "v1.6.2-build31",
+          "html_url": "https://github.com/Boos4721/MiOSFlasher/releases/tag/v1.6.2-build31",
+          "body": "## MiOSFlasher 1.6.2\\n\\n- 新功能 A\\n- 修复 B\\n",
+          "assets": [
+            {"name": "MiOSFlasher-1.6.2-build31-unsigned.ipa", "size": 100, "browser_download_url": "https://github.com/Boos4721/MiOSFlasher/releases/download/v1.6.2-build31/MiOSFlasher-1.6.2-build31-unsigned.ipa"},
+            {"name": "MiOSFlasher-1.6.2-build31-adhoc-hotspot.ipa", "size": 10942485, "digest": "sha256:\(String(repeating: "a", count: 64))", "browser_download_url": "https://github.com/Boos4721/MiOSFlasher/releases/download/v1.6.2-build31/MiOSFlasher-1.6.2-build31-adhoc-hotspot.ipa"}
+          ]
+        }
+        """
+        let info = try XCTUnwrap(AppUpdateReleaseParser.parseReleaseJSON(Data(json.utf8)))
+        XCTAssertEqual(info.versionName, "1.6.2")
+        XCTAssertEqual(info.versionCode, 31)
+        XCTAssertEqual(info.tag, "v1.6.2-build31")
+        XCTAssertEqual(info.assetName, "MiOSFlasher-1.6.2-build31-adhoc-hotspot.ipa")
+        XCTAssertEqual(info.assetSize, 10_942_485)
+        XCTAssertEqual(info.digest, String(repeating: "a", count: 64))
+        XCTAssertTrue(info.downloadURL.absoluteString.hasSuffix("-adhoc-hotspot.ipa"))
+        XCTAssertEqual(info.releasePageURL?.absoluteString,
+                       "https://github.com/Boos4721/MiOSFlasher/releases/tag/v1.6.2-build31")
+        XCTAssertEqual(info.notesSummary, "MiOSFlasher 1.6.2\n- 新功能 A\n- 修复 B")
+    }
+
+    func testReleaseJSONRejectsBadPayloads() {
+        // 缺 tag / 无效 tag / 无匹配 asset / 非 JSON / 超限
+        XCTAssertNil(AppUpdateReleaseParser.parseReleaseJSON(Data("not json".utf8)))
+        XCTAssertNil(AppUpdateReleaseParser.parseReleaseJSON(Data("{\"tag_name\":\"v1.6.2\"}".utf8)))
+        let noAsset = """
+        {"tag_name":"v1.6.2-build31","body":"","assets":[{"name":"other.ipa","browser_download_url":"https://evil.example/other.ipa"}]}
+        """
+        XCTAssertNil(AppUpdateReleaseParser.parseReleaseJSON(Data(noAsset.utf8)))
+        XCTAssertNil(AppUpdateReleaseParser.parseReleaseJSON(Data()))
+        let oversized = Data(repeating: 0x20, count: AppUpdateEndpoint.maxJSONBytes + 1)
+        XCTAssertNil(AppUpdateReleaseParser.parseReleaseJSON(oversized))
+        // 超过 IPA 上限的 size 视为未知而非拒绝
+        let bigSize = """
+        {"tag_name":"v1.6.2-build31","assets":[{"name":"MiOSFlasher-1.6.2-build31-adhoc-hotspot.ipa","size":999999999}]}
+        """
+        let info = AppUpdateReleaseParser.parseReleaseJSON(Data(bigSize.utf8))
+        XCTAssertNotNil(info)
+        XCTAssertNil(info?.assetSize)
+        // 恶意 browser_download_url 不采纳，回退到按约定构造的 github.com 地址
+        let spoof = """
+        {"tag_name":"v1.6.2-build31","assets":[{"name":"MiOSFlasher-1.6.2-build31-adhoc-hotspot.ipa","browser_download_url":"https://evil.example/x.ipa"}]}
+        """
+        let safe = AppUpdateReleaseParser.parseReleaseJSON(Data(spoof.utf8))
+        XCTAssertEqual(safe?.downloadURL.host, "github.com")
+    }
+
+    func testRedirectParsing() {
+        let url = URL(string: "https://github.com/Boos4721/MiOSFlasher/releases/tag/v1.6.2-build31")!
+        let info = AppUpdateReleaseParser.info(forTagRedirect: url)
+        XCTAssertEqual(info?.versionCode, 31)
+        XCTAssertEqual(info?.versionName, "1.6.2")
+        XCTAssertEqual(info?.assetName, "MiOSFlasher-1.6.2-build31-adhoc-hotspot.ipa")
+        XCTAssertNil(info?.digest)
+        XCTAssertNil(AppUpdateReleaseParser.parseRedirectURL(URL(string: "https://github.com/Boos4721/MiOSFlasher/releases/latest")!))
+        XCTAssertNil(AppUpdateReleaseParser.parseRedirectURL(URL(string: "https://evil.example/Boos4721/MiOSFlasher/releases/tag/v1.6.2-build31")!))
+        XCTAssertNil(AppUpdateReleaseParser.parseRedirectURL(URL(string: "https://github.com/Other/MiOSFlasher/releases/tag/v1.6.2-build31")!))
+    }
+
+    // MARK: - Build comparison & force marker
+
+    func testBuildComparisonAndForce() {
+        let optional = AppUpdateInfo(tag: ParsedReleaseTag(versionName: "1.6.2", build: 31))
+        XCTAssertTrue(optional.updateAvailable(currentBuild: 30))
+        XCTAssertFalse(optional.updateAvailable(currentBuild: 31))
+        XCTAssertFalse(optional.updateAvailable(currentBuild: 32))
+        XCTAssertFalse(optional.isForceUpdate(currentBuild: 30))
+        XCTAssertEqual(optional.minimumBuild, 0)
+
+        let minMarker = AppUpdateInfo(versionName: "1.6.2", versionCode: 31, tag: "v1.6.2-build31",
+                                      releaseNotes: "更新内容\nmin-build: 31", assetName: optional.assetName,
+                                      downloadURL: optional.downloadURL)
+        XCTAssertTrue(minMarker.isForceUpdate(currentBuild: 30))
+        XCTAssertFalse(minMarker.isForceUpdate(currentBuild: 31))
+
+        let force = AppUpdateInfo(versionName: "1.6.2", versionCode: 31, tag: "v1.6.2-build31",
+                                  releaseNotes: "- [force] 必须更新", assetName: optional.assetName,
+                                  downloadURL: optional.downloadURL)
+        XCTAssertEqual(force.minimumBuild, 31, "[force] 等价于 min-build 等于本版本 build")
+        XCTAssertTrue(force.isForceUpdate(currentBuild: 30))
+        XCTAssertFalse(force.isForceUpdate(currentBuild: 31))
+    }
+
+    func testForceMarkerParsing() {
+        XCTAssertEqual(AppReleaseMarkers.parse("**min-build: 31**"), AppReleaseMarkers(minimumBuild: 31, hasForceFlag: false))
+        XCTAssertEqual(AppReleaseMarkers.parse("- `min-build: 32`"), AppReleaseMarkers(minimumBuild: 32, hasForceFlag: false))
+        XCTAssertEqual(AppReleaseMarkers.parse("> min-build：33"), AppReleaseMarkers(minimumBuild: 33, hasForceFlag: false))
+        XCTAssertEqual(AppReleaseMarkers.parse("固定更新\n[force]"), AppReleaseMarkers(minimumBuild: nil, hasForceFlag: true))
+        XCTAssertEqual(AppReleaseMarkers.parse("min-build: 31\n[force]").effectiveMinimumBuild(latestBuild: 40), 40)
+        XCTAssertEqual(AppReleaseMarkers.parse("min-build: 45\n[force]").effectiveMinimumBuild(latestBuild: 31), 45)
+        // 非标记行不误识别
+        XCTAssertEqual(AppReleaseMarkers.parse("min-build 是可选标记"), .none)
+        XCTAssertEqual(AppReleaseMarkers.parse("min-build: abc"), .none)
+        XCTAssertEqual(AppReleaseMarkers.parse("min-build: -1"), .none)
+        XCTAssertEqual(AppReleaseMarkers.parse("注：min-build: 31 只在行首有效"), .none)
+        XCTAssertEqual(AppReleaseMarkers.parse(""), .none)
+    }
+
+    func testNotesSummarySkipsMarkersTablesAndRules() {
+        let notes = """
+        ## MiOSFlasher 1.6.2
+
+        | Asset | SHA |
+        | --- | --- |
+        | a.bin | abc |
+
+        - 修复 A
+        - 修复 B
+        min-build: 31
+        [force]
+
+        ---
+        - 修复 C
+        - 修复 D
+        - 修复 E
+        - 修复 F
+        - 修复 G
+        """
+        let summary = AppUpdateNotes.summary(notes)
+        XCTAssertEqual(summary, "MiOSFlasher 1.6.2\n- 修复 A\n- 修复 B\n- 修复 C\n- 修复 D\n- 修复 E")
+        XCTAssertEqual(summary.components(separatedBy: "\n").count, 6)
+    }
+
+    // MARK: - Routes
+
+    func testRouteURLConstruction() {
+        let original = URL(string: "https://github.com/Boos4721/MiOSFlasher/releases/download/v1.6.2-build31/MiOSFlasher-1.6.2-build31-adhoc-hotspot.ipa")!
+        XCTAssertEqual(AppDownloadRoute.github.url(for: original), original)
+        for route in [AppDownloadRoute.ghProxyCom, .githubTbap, .ghm, .ghProxyCDN] {
+            let url = route.url(for: original)
+            XCTAssertEqual(url.absoluteString, "https://\(route.rawValue)/\(original.absoluteString)")
+        }
+        // 非 GitHub host 不改写
+        let other = URL(string: "https://example.com/a.ipa")!
+        XCTAssertEqual(AppDownloadRoute.ghProxyCom.url(for: other), other)
+        let raw = URL(string: "https://raw.githubusercontent.com/a/b/c")!
+        XCTAssertEqual(AppDownloadRoute.ghProxyCom.url(for: raw).absoluteString,
+                       "https://gh-proxy.com/https://raw.githubusercontent.com/a/b/c")
+    }
+
+    func testAPIProxyURL() {
+        let api = AppUpdateEndpoint.apiURL
+        XCTAssertEqual(AppDownloadRoute.ghProxyCom.apiURL(for: api)?.absoluteString,
+                       "https://gh-proxy.com/https://api.github.com/repos/Boos4721/MiOSFlasher/releases/latest")
+        XCTAssertEqual(AppDownloadRoute.ghProxyCDN.apiURL(for: api)?.absoluteString,
+                       "https://cdn.gh-proxy.org/https://api.github.com/repos/Boos4721/MiOSFlasher/releases/latest")
+        XCTAssertNil(AppDownloadRoute.github.apiURL(for: api))
+        XCTAssertNil(AppDownloadRoute.githubTbap.apiURL(for: api))
+        XCTAssertNil(AppDownloadRoute.ghm.apiURL(for: api))
+    }
+
+    func testFallbackOrder() {
+        XCTAssertEqual(AppDownloadRoute.allCases.count, 5)
+        XCTAssertEqual(AppDownloadRoute.default, .ghProxyCom)
+        XCTAssertEqual(AppDownloadRoute.fallbackOrder(preferred: .github),
+                       [.github, .ghProxyCom, .githubTbap, .ghm, .ghProxyCDN])
+        XCTAssertEqual(AppDownloadRoute.fallbackOrder(preferred: .ghm),
+                       [.ghm, .github, .ghProxyCom, .githubTbap, .ghProxyCDN])
+        XCTAssertEqual(AppDownloadRoute.fallbackOrder(preferred: .ghProxyCom),
+                       [.ghProxyCom, .github, .githubTbap, .ghm, .ghProxyCDN])
+        XCTAssertEqual(Set(AppDownloadRoute.fallbackOrder(preferred: .ghm)), Set(AppDownloadRoute.allCases))
+    }
+
+    // MARK: - Digest
+
+    func testDigestVerification() {
+        let payload = Data("hello ipa".utf8)
+        // SHA-256("hello ipa")
+        let actual = AppUpdateDigest.sha256Hex(of: payload)
+        XCTAssertEqual(actual.count, 64)
+        // 自带实现的 SHA-256 与已知向量一致
+        XCTAssertEqual(AppUpdateDigest.sha256Hex(of: Data("abc".utf8)),
+                       "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")
+        XCTAssertEqual(AppUpdateDigest.normalize("SHA256:" + actual.uppercased()), actual)
+        XCTAssertEqual(AppUpdateDigest.normalize(actual), actual)
+        XCTAssertNil(AppUpdateDigest.normalize("sha256:xyz"))
+        XCTAssertNil(AppUpdateDigest.normalize(nil))
+        XCTAssertNil(AppUpdateDigest.normalize(String(repeating: "g", count: 64)))
+        XCTAssertNil(AppUpdateDigest.normalize(String(repeating: "z", count: 64))) // 含非 hex 字符
+        XCTAssertNil(AppUpdateDigest.normalize(actual + "0"), "长度必须为 64")
+
+        XCTAssertEqual(AppUpdateDigest.verify(payload, expected: "sha256:" + actual), .matched(sha256: actual))
+        XCTAssertEqual(AppUpdateDigest.verify(payload, expected: String(repeating: "0", count: 64)),
+                       .mismatched(expected: String(repeating: "0", count: 64), actual: actual))
+        XCTAssertEqual(AppUpdateDigest.verify(payload, expected: nil), .unverified(sha256: actual))
+        XCTAssertEqual(AppUpdateDigest.verify(payload, expected: "bogus"), .unverified(sha256: actual))
+        // 一位不同也拒绝
+        let tweaked = actual.dropLast() + (actual.last == "0" ? "1" : "0")
+        if case .mismatched = AppUpdateDigest.verify(payload, expected: String(tweaked)) {} else {
+            XCTFail("tweaked digest must mismatch")
+        }
+    }
+
+    // MARK: - Persistence, throttle, ignore
+
+    func testAutoCheckAndThrottle() {
+        let defaults = suite()
+        let store = AppUpdateStore(defaults: defaults)
+        XCTAssertTrue(store.autoCheckEnabled, "默认开启自动检查")
+        let t0 = Date(timeIntervalSince1970: 1_800_000_000)
+        XCTAssertTrue(store.shouldAutoCheck(now: t0), "首次无记录应检查")
+
+        store.markChecked(at: t0)
+        XCTAssertFalse(store.shouldAutoCheck(now: t0.addingTimeInterval(23 * 3600)))
+        XCTAssertFalse(store.shouldAutoCheck(now: t0.addingTimeInterval(24 * 3600 - 1)))
+        XCTAssertTrue(store.shouldAutoCheck(now: t0.addingTimeInterval(24 * 3600)))
+        XCTAssertTrue(store.shouldAutoCheck(now: t0.addingTimeInterval(48 * 3600)))
+
+        store.autoCheckEnabled = false
+        XCTAssertFalse(store.shouldAutoCheck(now: t0.addingTimeInterval(100 * 3600)))
+        store.autoCheckEnabled = true
+        XCTAssertTrue(store.shouldAutoCheck(now: t0.addingTimeInterval(100 * 3600)))
+
+        // 持久化：新 store 实例读取同样的值
+        let reopened = AppUpdateStore(defaults: defaults)
+        XCTAssertEqual(reopened.lastCheckAt, t0)
+        XCTAssertTrue(reopened.autoCheckEnabled)
+    }
+
+    func testIgnoredVersionPersistence() {
+        let defaults = suite()
+        let store = AppUpdateStore(defaults: defaults)
+        let info31 = AppUpdateInfo(tag: ParsedReleaseTag(versionName: "1.6.2", build: 31))
+        let info32 = AppUpdateInfo(tag: ParsedReleaseTag(versionName: "1.6.2", build: 32))
+
+        XCTAssertEqual(store.promptPolicy(for: info31, currentBuild: 30), .optional)
+        XCTAssertEqual(store.promptPolicy(for: info31, currentBuild: 31), .none, "已是最新不提示")
+
+        store.ignore(build: 31)
+        XCTAssertEqual(store.ignoredBuild, 31)
+        XCTAssertEqual(store.promptPolicy(for: info31, currentBuild: 30), .none, "忽略后同版本不再提示")
+        XCTAssertEqual(AppUpdateStore(defaults: defaults).ignoredBuild, 31, "忽略版本需持久化")
+        XCTAssertEqual(store.promptPolicy(for: info32, currentBuild: 30), .optional, "更新的 build 仍会提示")
+
+        // 强制更新无视忽略版本
+        let forced = AppUpdateInfo(versionName: "1.6.2", versionCode: 31, tag: "v1.6.2-build31",
+                                   releaseNotes: "[force]", assetName: info31.assetName,
+                                   downloadURL: info31.downloadURL)
+        XCTAssertEqual(store.promptPolicy(for: forced, currentBuild: 30), .forced)
+        store.clearIgnored()
+        XCTAssertNil(store.ignoredBuild)
+        XCTAssertEqual(store.promptPolicy(for: info31, currentBuild: 30), .optional)
+    }
+
+    func testRoutePreferencePersists() {
+        let defaults = suite()
+        let store = AppUpdateStore(defaults: defaults)
+        XCTAssertEqual(store.preferredRoute, .ghProxyCom, "默认线路 gh-proxy.com")
+        store.preferredRoute = .githubTbap
+        XCTAssertEqual(AppUpdateStore(defaults: defaults).preferredRoute, .githubTbap)
+        defaults.set("bogus", forKey: AppUpdateStore.routeKey)
+        XCTAssertEqual(store.preferredRoute, .ghProxyCom, "未知值回退默认")
+    }
+
+    func testCacheRoundTripAndExpiry() {
+        let defaults = suite()
+        let store = AppUpdateStore(defaults: defaults)
+        let t0 = Date(timeIntervalSince1970: 1_800_000_000)
+        let info = AppUpdateInfo(versionName: "1.6.2", versionCode: 31, tag: "v1.6.2-build31",
+                                 releaseNotes: "min-build: 31\n- 修复", assetName: "MiOSFlasher-1.6.2-build31-adhoc-hotspot.ipa",
+                                 downloadURL: URL(string: "https://github.com/Boos4721/MiOSFlasher/releases/download/v1.6.2-build31/MiOSFlasher-1.6.2-build31-adhoc-hotspot.ipa")!,
+                                 assetSize: 1234, digest: "sha256:" + String(repeating: "b", count: 64),
+                                 releasePageURL: AppUpdateEndpoint.releasePageURL(tag: "v1.6.2-build31"))
+        store.saveCache(info, at: t0)
+        let cached = store.cachedInfo(now: t0.addingTimeInterval(6 * 24 * 3600))
+        XCTAssertEqual(cached, info, "缓存应完整还原并保留 min-build 语义")
+        XCTAssertEqual(cached?.minimumBuild, 31)
+        XCTAssertEqual(cached?.digest, String(repeating: "b", count: 64))
+        XCTAssertNil(store.cachedInfo(now: t0.addingTimeInterval(8 * 24 * 3600)), "7 天后过期")
+        XCTAssertNil(AppUpdateStore(defaults: suite()).cachedInfo(now: t0))
+    }
+
+    func testDownloadDestinationValidationAndPrune() throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent("AppUpdateFiles-\(UUID().uuidString)")
+        defer { try? fm.removeItem(at: root) }
+        let dir = AppUpdateFiles.directory(documents: root)
+        try fm.createDirectory(at: dir, withIntermediateDirectories: true)
+
+        XCTAssertNotNil(AppUpdateFiles.destination(for: "MiOSFlasher-1.6.2-build31-adhoc-hotspot.ipa", documents: root))
+        XCTAssertNil(AppUpdateFiles.destination(for: "../evil.ipa", documents: root))
+        XCTAssertNil(AppUpdateFiles.destination(for: "a/b.ipa", documents: root))
+        XCTAssertNil(AppUpdateFiles.destination(for: "notes.txt", documents: root))
+        XCTAssertNil(AppUpdateFiles.destination(for: "", documents: root))
+
+        let names = ["a.ipa", "b.ipa", "c.ipa", "d.ipa"]
+        for (i, name) in names.enumerated() {
+            let url = dir.appendingPathComponent(name)
+            try Data([UInt8(i)]).write(to: url)
+            try fm.setAttributes([.modificationDate: Date(timeIntervalSince1970: 1_800_000_000 + Double(i) * 60)],
+                                 ofItemAtPath: url.path)
+        }
+        try Data([1]).write(to: dir.appendingPathComponent("keep.txt"))
+        AppUpdateFiles.prune(directory: dir, keeping: 3)
+        let remaining = try fm.contentsOfDirectory(atPath: dir.path).sorted()
+        XCTAssertEqual(remaining, ["b.ipa", "c.ipa", "d.ipa", "keep.txt"])
+    }
+}

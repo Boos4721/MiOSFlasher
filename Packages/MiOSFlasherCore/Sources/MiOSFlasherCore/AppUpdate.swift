@@ -1,0 +1,488 @@
+import Foundation
+
+/// 应用内更新检查的纯逻辑：发布 tag 解析、Release JSON 解析、强制更新标记、
+/// SHA-256 摘要校验与提示策略。网络与界面留在 App 层。
+public struct ParsedReleaseTag: Equatable, Sendable {
+    public let versionName: String
+    public let build: Int
+
+    public init(versionName: String, build: Int) {
+        self.versionName = versionName
+        self.build = build
+    }
+
+    /// 规范化 tag，如 `v1.6.2-build31`。
+    public var canonicalTag: String { "v\(versionName)-build\(build)" }
+
+    public var assetName: String {
+        AppUpdateEndpoint.assetName(versionName: versionName, build: build)
+    }
+
+    public var releasePageURL: URL {
+        AppUpdateEndpoint.releasePageURL(tag: canonicalTag)
+    }
+
+    public var downloadURL: URL {
+        AppUpdateEndpoint.assetURL(tag: canonicalTag, assetName: assetName)
+    }
+}
+
+/// 发布说明里的强制更新标记。
+///
+/// 约定（写入 README 的 Release 说明）：
+/// - 单独一行 `min-build: N`（可写成列表项 / 加粗 / 行内代码）表示 build < N 的客户端强制更新；
+/// - 单独一行 `[force]` 表示该 Release 对低于它的所有版本强制更新（等价于 `min-build: <本版本 build>`）；
+/// - 两者同时出现时取较大值。
+public struct AppReleaseMarkers: Equatable, Sendable {
+    public let minimumBuild: Int?
+    public let hasForceFlag: Bool
+
+    public init(minimumBuild: Int?, hasForceFlag: Bool) {
+        self.minimumBuild = minimumBuild
+        self.hasForceFlag = hasForceFlag
+    }
+
+    public static let none = AppReleaseMarkers(minimumBuild: nil, hasForceFlag: false)
+
+    /// 针对指定最新 build 的生效最低版本号。
+    public func effectiveMinimumBuild(latestBuild: Int) -> Int {
+        let explicit = minimumBuild ?? 0
+        let forced = hasForceFlag ? latestBuild : 0
+        return Swift.max(explicit, forced)
+    }
+
+    public static func parse(_ notes: String) -> AppReleaseMarkers {
+        var minimum: Int?
+        var forced = false
+        for rawLine in notes.components(separatedBy: .newlines) {
+            let line = normalizeLine(rawLine)
+            guard !line.isEmpty else { continue }
+            let lower = line.lowercased()
+            if lower.contains("[force]") {
+                forced = true
+            }
+            if let value = parseMinBuild(lower) {
+                minimum = Swift.max(minimum ?? 0, value)
+            }
+        }
+        return AppReleaseMarkers(minimumBuild: minimum, hasForceFlag: forced)
+    }
+
+    /// 去掉 markdown 列表符号、引用、标题、强调与行内代码包裹，便于识别标记行。
+    static func normalizeLine(_ raw: String) -> String {
+        var line = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        let leading: Set<Character> = ["#", ">", "*", "-", "+", "•", "\t", " "]
+        while let first = line.first, leading.contains(first) {
+            line.removeFirst()
+        }
+        let trailing: Set<Character> = ["*", "_", "`", " ", "\t"]
+        while let last = line.last, trailing.contains(last) {
+            line.removeLast()
+        }
+        if line.hasPrefix("`") { line.removeFirst() }
+        return line.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private static func parseMinBuild(_ line: String) -> Int? {
+        guard line.hasPrefix("min-build") else { return nil }
+        var rest = line.dropFirst("min-build".count)
+        rest = rest.drop(while: { $0 == " " || $0 == "\t" })
+        guard let colon = rest.first, colon == ":" || colon == "：" else { return nil }
+        let digits = rest.dropFirst().trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !digits.isEmpty, digits.count <= 9, digits.allSatisfy({ $0.isASCII && $0.isNumber }),
+              let value = Int(digits), value >= 0 else { return nil }
+        return value
+    }
+
+    /// 一行是否是标记行（供摘要过滤）。
+    static func isMarkerLine(_ raw: String) -> Bool {
+        let line = normalizeLine(raw)
+        guard !line.isEmpty else { return false }
+        let lower = line.lowercased()
+        return lower.contains("[force]") || parseMinBuild(lower) != nil
+    }
+}
+
+/// 发布说明摘要：取前若干条可读行，跳过标记行、表格与分隔线，去掉标题 `#`。
+public enum AppUpdateNotes {
+    public static let summaryLineLimit = 6
+
+    public static func summary(_ notes: String, maxLines: Int = summaryLineLimit) -> String {
+        guard maxLines > 0 else { return "" }
+        var result: [String] = []
+        for rawLine in notes.components(separatedBy: .newlines) {
+            guard result.count < maxLines else { break }
+            if AppReleaseMarkers.isMarkerLine(rawLine) { continue }
+            let trimmed = rawLine.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else { continue }
+            if trimmed.hasPrefix("|") { continue }
+            if isRule(trimmed) { continue }
+            var line = trimmed
+            while line.hasPrefix("#") { line.removeFirst() }
+            line = line.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !line.isEmpty else { continue }
+            result.append(line)
+        }
+        return result.joined(separator: "\n")
+    }
+
+    private static func isRule(_ line: String) -> Bool {
+        let stripped = line.replacingOccurrences(of: " ", with: "")
+        guard stripped.count >= 3 else { return false }
+        return stripped.allSatisfy { $0 == "-" || $0 == "*" || $0 == "_" || $0 == "=" }
+    }
+}
+
+public struct AppUpdateInfo: Equatable, Sendable {
+    public let versionName: String
+    public let versionCode: Int
+    public let tag: String
+    public let releaseNotes: String
+    public let assetName: String
+    public let downloadURL: URL
+    public let assetSize: Int?
+    public let digest: String?
+    public let releasePageURL: URL?
+    /// 生效的最低版本号（已合并 `[force]` 语义）。
+    public let minimumBuild: Int
+
+    public init(versionName: String,
+                versionCode: Int,
+                tag: String,
+                releaseNotes: String,
+                assetName: String,
+                downloadURL: URL,
+                assetSize: Int? = nil,
+                digest: String? = nil,
+                releasePageURL: URL? = nil) {
+        self.versionName = versionName
+        self.versionCode = versionCode
+        self.tag = tag
+        self.releaseNotes = releaseNotes
+        self.assetName = assetName
+        self.downloadURL = downloadURL
+        self.assetSize = assetSize
+        self.digest = AppUpdateDigest.normalize(digest)
+        self.releasePageURL = releasePageURL
+        let markers = AppReleaseMarkers.parse(releaseNotes)
+        self.minimumBuild = markers.effectiveMinimumBuild(latestBuild: versionCode)
+    }
+
+    public init(tag: ParsedReleaseTag, releaseNotes: String = "") {
+        self.init(versionName: tag.versionName,
+                  versionCode: tag.build,
+                  tag: tag.canonicalTag,
+                  releaseNotes: releaseNotes,
+                  assetName: tag.assetName,
+                  downloadURL: tag.downloadURL,
+                  releasePageURL: tag.releasePageURL)
+    }
+
+    public var displayVersion: String { "\(versionName) (build \(versionCode))" }
+    public var notesSummary: String { AppUpdateNotes.summary(releaseNotes) }
+
+    public func updateAvailable(currentBuild: Int) -> Bool { versionCode > currentBuild }
+    public func isForceUpdate(currentBuild: Int) -> Bool { minimumBuild > currentBuild }
+}
+
+/// 应用更新发布数据来源常量。
+public enum AppUpdateEndpoint {
+    public static let owner = "Boos4721"
+    public static let repo = "MiOSFlasher"
+    public static let assetPrefix = "MiOSFlasher"
+    public static let assetSuffix = "-adhoc-hotspot.ipa"
+    /// IPA 大小上限（与参考实现同量级：128 MiB）。
+    public static let ipaMaxBytes = 128 * 1024 * 1024
+    public static let releaseNotesLimit = 4000
+    public static let maxJSONBytes = 1024 * 1024
+
+    public static let apiURL = URL(string: "https://api.github.com/repos/\(owner)/\(repo)/releases/latest")!
+    public static let latestRedirectURL = URL(string: "https://github.com/\(owner)/\(repo)/releases/latest")!
+
+    public static let repoURL = URL(string: "https://github.com/\(owner)/\(repo)")!
+
+    public static func assetName(versionName: String, build: Int) -> String {
+        "\(assetPrefix)-\(versionName)-build\(build)\(assetSuffix)"
+    }
+
+    public static func releasePageURL(tag: String) -> URL {
+        repoURL.appendingPathComponent("releases/tag").appendingPathComponent(tag)
+    }
+
+    public static func assetURL(tag: String, assetName: String) -> URL {
+        repoURL.appendingPathComponent("releases/download")
+            .appendingPathComponent(tag)
+            .appendingPathComponent(assetName)
+    }
+}
+
+public enum AppUpdateReleaseParser {
+    /// 解析 `v<upstream>-build<N>`（`v` 可省略）。版本段为点分数字，build 为正整数。
+    public static func parseTag(_ raw: String) -> ParsedReleaseTag? {
+        var text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if text.hasPrefix("v") || text.hasPrefix("V") { text.removeFirst() }
+        guard let range = text.range(of: "-build") else { return nil }
+        let version = String(text[..<range.lowerBound])
+        let buildText = String(text[range.upperBound...])
+        guard isValidVersion(version),
+              !buildText.isEmpty, buildText.count <= 9,
+              buildText.utf8.allSatisfy({ (48...57).contains($0) }),
+              let build = Int(buildText), build >= 1 else { return nil }
+        return ParsedReleaseTag(versionName: version, build: build)
+    }
+
+    private static func isValidVersion(_ value: String) -> Bool {
+        guard !value.isEmpty, value.count <= 24 else { return false }
+        let parts = value.split(separator: ".", omittingEmptySubsequences: false)
+        guard (1...4).contains(parts.count) else { return false }
+        return parts.allSatisfy { part in
+            !part.isEmpty && part.count <= 6 && part.utf8.allSatisfy({ (48...57).contains($0) })
+        }
+    }
+
+    /// 解析 GitHub Releases API `/releases/latest` 响应。
+    public static func parseReleaseJSON(_ data: Data) -> AppUpdateInfo? {
+        guard !data.isEmpty, data.count <= AppUpdateEndpoint.maxJSONBytes,
+              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let tagString = json["tag_name"] as? String,
+              let tag = parseTag(tagString) else { return nil }
+        let notes = String((json["body"] as? String ?? "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .prefix(AppUpdateEndpoint.releaseNotesLimit))
+        let assets = json["assets"] as? [[String: Any]] ?? []
+        guard let asset = selectAsset(assets, tag: tag) else { return nil }
+        let name = asset["name"] as? String ?? ""
+        let expected = AppUpdateEndpoint.assetURL(tag: tag.canonicalTag, assetName: name)
+        let download: URL
+        if let urlString = asset["browser_download_url"] as? String,
+           let url = URL(string: urlString),
+           url == expected {
+            download = url
+        } else {
+            download = expected
+        }
+        let sizeValue = (asset["size"] as? NSNumber)?.intValue
+        let size = sizeValue.flatMap { $0 > 0 && $0 <= AppUpdateEndpoint.ipaMaxBytes ? $0 : nil }
+        let digest = AppUpdateDigest.normalize(asset["digest"] as? String)
+        let page = validatedHTTPSGitHubURL(json["html_url"] as? String)
+        return AppUpdateInfo(versionName: tag.versionName,
+                             versionCode: tag.build,
+                             tag: tag.canonicalTag,
+                             releaseNotes: notes,
+                             assetName: name,
+                             downloadURL: download,
+                             assetSize: size,
+                             digest: digest,
+                             releasePageURL: page)
+    }
+
+    private static func selectAsset(_ assets: [[String: Any]], tag: ParsedReleaseTag) -> [String: Any]? {
+        let entries: [(name: String, object: [String: Any])] = assets.compactMap { object in
+            guard let name = object["name"] as? String,
+                  !name.isEmpty, name.count <= 200,
+                  !name.contains("/"), !name.contains("\\"),
+                  name.rangeOfCharacter(from: .controlCharacters) == nil else { return nil }
+            return (name, object)
+        }
+        let expected = tag.assetName
+        if let exact = entries.first(where: { $0.name == expected }) { return exact.object }
+        let buildToken = "build\(tag.build)"
+        return entries.first {
+            $0.name.hasPrefix(AppUpdateEndpoint.assetPrefix + "-")
+                && $0.name.hasSuffix(AppUpdateEndpoint.assetSuffix)
+                && $0.name.contains(buildToken)
+        }?.object
+    }
+
+    /// 从 `https://github.com/<owner>/<repo>/releases/tag/<tag>` 解析 tag。
+    public static func parseRedirectURL(_ url: URL) -> ParsedReleaseTag? {
+        guard url.scheme?.lowercased() == "https",
+              url.host?.lowercased() == "github.com" else { return nil }
+        let parts = url.pathComponents.filter { $0 != "/" }
+        guard parts.count == 5,
+              parts[0].caseInsensitiveCompare(AppUpdateEndpoint.owner) == .orderedSame,
+              parts[1].caseInsensitiveCompare(AppUpdateEndpoint.repo) == .orderedSame,
+              parts[2].lowercased() == "releases",
+              parts[3].lowercased() == "tag" else { return nil }
+        return parseTag(parts[4])
+    }
+
+    public static func info(forTagRedirect url: URL) -> AppUpdateInfo? {
+        guard let tag = parseRedirectURL(url) else { return nil }
+        return AppUpdateInfo(tag: tag)
+    }
+
+    private static func validatedHTTPSGitHubURL(_ value: String?) -> URL? {
+        guard let value, value.count <= 2048, let url = URL(string: value),
+              url.scheme?.lowercased() == "https",
+              url.host?.lowercased() == "github.com" else { return nil }
+        return url
+    }
+}
+
+/// SHA-256 摘要校验（Release asset digest `sha256:<hex>`）。
+public enum AppUpdateDigest {
+    public enum Verification: Equatable, Sendable {
+        case matched(sha256: String)
+        case mismatched(expected: String, actual: String)
+        case unverified(sha256: String)
+    }
+
+    /// 接受 `sha256:<64 hex>` 或裸 64 位 hex，统一小写；无效返回 nil。
+    public static func normalize(_ raw: String?) -> String? {
+        guard let raw else { return nil }
+        var text = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if text.hasPrefix("sha256:") { text.removeFirst("sha256:".count) }
+        guard text.count == 64, text.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }) else {
+            return nil
+        }
+        return text
+    }
+
+    public static func sha256Hex(of data: Data) -> String {
+        Hex.encode(SHA256Hash.hash([UInt8](data)))
+    }
+
+    public static func verify(_ data: Data, expected: String?) -> Verification {
+        let actual = sha256Hex(of: data)
+        guard let expected = normalize(expected) else {
+            return .unverified(sha256: actual)
+        }
+        guard actual == expected else {
+            return .mismatched(expected: expected, actual: actual)
+        }
+        return .matched(sha256: actual)
+    }
+}
+
+/// 自动/手动检查结果是否应该弹窗提示。
+public enum AppUpdatePromptPolicy: Equatable, Sendable {
+    case none
+    case optional
+    case forced
+}
+
+/// App 更新偏好、缓存、忽略版本与 24 小时节流（UserDefaults 持久化）。
+public struct AppUpdateStore {
+    public static let autoCheckKey = "mios.appUpdate.autoCheck"
+    public static let lastCheckKey = "mios.appUpdate.lastCheckAt"
+    public static let ignoredBuildKey = "mios.appUpdate.ignoredBuild"
+    public static let routeKey = "mios.appUpdate.downloadRoute"
+    public static let cacheKey = "mios.appUpdate.cachedRelease"
+    public static let cacheTimeKey = "mios.appUpdate.cachedAt"
+    /// 自动检查节流：24 小时。
+    public static let checkInterval: TimeInterval = 24 * 60 * 60
+    /// 缓存有效期：7 天（与 NinebotDebug 一致）。
+    public static let cacheDuration: TimeInterval = 7 * 24 * 60 * 60
+
+    private let defaults: UserDefaults
+
+    public init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+    }
+
+    public var autoCheckEnabled: Bool {
+        get {
+            if defaults.object(forKey: Self.autoCheckKey) == nil { return true }
+            return defaults.bool(forKey: Self.autoCheckKey)
+        }
+        nonmutating set { defaults.set(newValue, forKey: Self.autoCheckKey) }
+    }
+
+    public var lastCheckAt: Date? {
+        let value = defaults.double(forKey: Self.lastCheckKey)
+        return value > 0 ? Date(timeIntervalSince1970: value) : nil
+    }
+
+    public var ignoredBuild: Int? {
+        let value = defaults.integer(forKey: Self.ignoredBuildKey)
+        return value > 0 ? value : nil
+    }
+
+    public var preferredRoute: AppDownloadRoute {
+        get {
+            guard let raw = defaults.string(forKey: Self.routeKey),
+                  let route = AppDownloadRoute(rawValue: raw) else { return .default }
+            return route
+        }
+        nonmutating set { defaults.set(newValue.rawValue, forKey: Self.routeKey) }
+    }
+
+    public func shouldAutoCheck(now: Date = Date()) -> Bool {
+        guard autoCheckEnabled else { return false }
+        guard let last = lastCheckAt else { return true }
+        return now.timeIntervalSince(last) >= Self.checkInterval
+    }
+
+    public func markChecked(at date: Date = Date()) {
+        defaults.set(date.timeIntervalSince1970, forKey: Self.lastCheckKey)
+    }
+
+    public func ignore(build: Int) {
+        guard build > 0 else { return }
+        defaults.set(build, forKey: Self.ignoredBuildKey)
+    }
+
+    public func clearIgnored() {
+        defaults.removeObject(forKey: Self.ignoredBuildKey)
+    }
+
+    public func saveCache(_ info: AppUpdateInfo, at date: Date = Date()) {
+        let payload: [String: Any] = [
+            "versionName": info.versionName,
+            "versionCode": info.versionCode,
+            "tag": info.tag,
+            "releaseNotes": info.releaseNotes,
+            "assetName": info.assetName,
+            "downloadURL": info.downloadURL.absoluteString,
+            "assetSize": info.assetSize ?? 0,
+            "digest": info.digest ?? "",
+            "releasePageURL": info.releasePageURL?.absoluteString ?? "",
+        ]
+        if let data = try? JSONSerialization.data(withJSONObject: payload, options: [.sortedKeys]) {
+            defaults.set(data, forKey: Self.cacheKey)
+            defaults.set(date.timeIntervalSince1970, forKey: Self.cacheTimeKey)
+        }
+    }
+
+    public func cachedInfo(now: Date = Date()) -> AppUpdateInfo? {
+        let saved = defaults.double(forKey: Self.cacheTimeKey)
+        guard saved > 0 else { return nil }
+        let age = now.timeIntervalSince1970 - saved
+        guard age >= 0, age <= Self.cacheDuration,
+              let data = defaults.data(forKey: Self.cacheKey),
+              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
+        return decodeCache(json)
+    }
+
+    private func decodeCache(_ json: [String: Any]) -> AppUpdateInfo? {
+        guard let versionName = json["versionName"] as? String,
+              let versionCode = json["versionCode"] as? Int, versionCode > 0,
+              let tag = json["tag"] as? String,
+              let notes = json["releaseNotes"] as? String,
+              let assetName = json["assetName"] as? String,
+              let urlString = json["downloadURL"] as? String,
+              let url = URL(string: urlString),
+              url.scheme?.lowercased() == "https",
+              url.host?.lowercased() == "github.com" else { return nil }
+        let size = json["assetSize"] as? Int
+        let digest = (json["digest"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+        let page = (json["releasePageURL"] as? String).flatMap { URL(string: $0) }
+        return AppUpdateInfo(versionName: versionName,
+                             versionCode: versionCode,
+                             tag: tag,
+                             releaseNotes: notes,
+                             assetName: assetName,
+                             downloadURL: url,
+                             assetSize: size.flatMap { $0 > 0 ? $0 : nil },
+                             digest: digest,
+                             releasePageURL: page)
+    }
+
+    public func promptPolicy(for info: AppUpdateInfo, currentBuild: Int) -> AppUpdatePromptPolicy {
+        guard info.updateAvailable(currentBuild: currentBuild) else { return .none }
+        if info.isForceUpdate(currentBuild: currentBuild) { return .forced }
+        if let ignored = ignoredBuild, info.versionCode <= ignored { return .none }
+        return .optional
+    }
+}
