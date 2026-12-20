@@ -1,7 +1,11 @@
 import Foundation
+#if canImport(CryptoKit)
+import CryptoKit
+#endif
 
 // Pure Swift digests so that the protocol layer compiles and is unit-tested
-// identically on Linux (CI sanity build) and on iOS (real app).
+// identically on Linux (CI sanity build) and on iOS (real app). On Apple
+// platforms CryptoKit provides the fast path without copying the whole buffer.
 
 public enum MD5Hash {
     private static let shift: [UInt32] = [
@@ -16,26 +20,48 @@ public enum MD5Hash {
     }
 
     public static func hash(_ message: [UInt8]) -> [UInt8] {
+        #if canImport(CryptoKit)
+        var hasher = Insecure.MD5()
+        message.withUnsafeBufferPointer { buffer in
+            guard let base = buffer.baseAddress, buffer.count > 0 else { return }
+            hasher.update(bufferPointer: UnsafeRawBufferPointer(start: base, count: buffer.count))
+        }
+        return Array(hasher.finalize())
+        #else
+        return pureSwiftHash(message)
+        #endif
+    }
+
+    /// Pure Swift implementation used on platforms without CryptoKit and as
+    /// the consistency oracle in tests. Only the trailing sub-block is padded,
+    /// so the full message is never copied.
+    static func pureSwiftHash(_ message: [UInt8]) -> [UInt8] {
         var a0: UInt32 = 0x6745_2301
         var b0: UInt32 = 0xEFCD_AB89
         var c0: UInt32 = 0x98BA_DCFE
         var d0: UInt32 = 0x1032_5476
 
-        var data = message
+        let tailStart = (message.count / 64) * 64
+        var padded = Array(message[tailStart...])
         let bitLength = UInt64(message.count) * 8
-        data.append(0x80)
-        while data.count % 64 != 56 { data.append(0) }
-        for i in 0..<8 { data.append(UInt8((bitLength >> (8 * UInt64(i))) & 0xFF)) }
+        padded.append(0x80)
+        while padded.count % 64 != 56 { padded.append(0) }
+        for i in 0..<8 { padded.append(UInt8((bitLength >> (8 * UInt64(i))) & 0xFF)) }
+
+        @inline(__always) func byteAt(_ index: Int) -> UInt8 {
+            index < tailStart ? message[index] : padded[index - tailStart]
+        }
 
         var offset = 0
-        while offset < data.count {
+        let total = tailStart + padded.count
+        while offset < total {
             var m = [UInt32](repeating: 0, count: 16)
             for i in 0..<16 {
                 let base = offset + i * 4
-                m[i] = UInt32(data[base])
-                    | (UInt32(data[base + 1]) << 8)
-                    | (UInt32(data[base + 2]) << 16)
-                    | (UInt32(data[base + 3]) << 24)
+                m[i] = UInt32(byteAt(base))
+                    | (UInt32(byteAt(base + 1)) << 8)
+                    | (UInt32(byteAt(base + 2)) << 16)
+                    | (UInt32(byteAt(base + 3)) << 24)
             }
             var a = a0, b = b0, c = c0, d = d0
             for i in 0..<64 {
@@ -82,29 +108,48 @@ public enum MD5Hash {
 
 public enum SHA1Hash {
     public static func hash(_ message: [UInt8]) -> [UInt8] {
+        #if canImport(CryptoKit)
+        var hasher = Insecure.SHA1()
+        message.withUnsafeBufferPointer { buffer in
+            guard let base = buffer.baseAddress, buffer.count > 0 else { return }
+            hasher.update(bufferPointer: UnsafeRawBufferPointer(start: base, count: buffer.count))
+        }
+        return Array(hasher.finalize())
+        #else
+        return pureSwiftHash(message)
+        #endif
+    }
+
+    static func pureSwiftHash(_ message: [UInt8]) -> [UInt8] {
         var h0: UInt32 = 0x6745_2301
         var h1: UInt32 = 0xEFCD_AB89
         var h2: UInt32 = 0x98BA_DCFE
         var h3: UInt32 = 0x1032_5476
         var h4: UInt32 = 0xC3D2_E1F0
 
-        var data = message
+        let tailStart = (message.count / 64) * 64
+        var padded = Array(message[tailStart...])
         let bitLength = UInt64(message.count) * 8
-        data.append(0x80)
-        while data.count % 64 != 56 { data.append(0) }
+        padded.append(0x80)
+        while padded.count % 64 != 56 { padded.append(0) }
         for i in stride(from: 7, through: 0, by: -1) {
-            data.append(UInt8((bitLength >> (8 * UInt64(i))) & 0xFF))
+            padded.append(UInt8((bitLength >> (8 * UInt64(i))) & 0xFF))
+        }
+
+        @inline(__always) func byteAt(_ index: Int) -> UInt8 {
+            index < tailStart ? message[index] : padded[index - tailStart]
         }
 
         var w = [UInt32](repeating: 0, count: 80)
         var offset = 0
-        while offset < data.count {
+        let total = tailStart + padded.count
+        while offset < total {
             for i in 0..<16 {
                 let base = offset + i * 4
-                w[i] = (UInt32(data[base]) << 24)
-                    | (UInt32(data[base + 1]) << 16)
-                    | (UInt32(data[base + 2]) << 8)
-                    | UInt32(data[base + 3])
+                w[i] = (UInt32(byteAt(base)) << 24)
+                    | (UInt32(byteAt(base + 1)) << 16)
+                    | (UInt32(byteAt(base + 2)) << 8)
+                    | UInt32(byteAt(base + 3))
             }
             for i in 16..<80 {
                 w[i] = rotl(w[i - 3] ^ w[i - 8] ^ w[i - 14] ^ w[i - 16], 1)
@@ -171,28 +216,47 @@ public enum SHA256Hash {
     ]
 
     public static func hash(_ message: [UInt8]) -> [UInt8] {
+        #if canImport(CryptoKit)
+        var hasher = SHA256()
+        message.withUnsafeBufferPointer { buffer in
+            guard let base = buffer.baseAddress, buffer.count > 0 else { return }
+            hasher.update(bufferPointer: UnsafeRawBufferPointer(start: base, count: buffer.count))
+        }
+        return Array(hasher.finalize())
+        #else
+        return pureSwiftHash(message)
+        #endif
+    }
+
+    static func pureSwiftHash(_ message: [UInt8]) -> [UInt8] {
         var state: [UInt32] = [
             0x6a09_e667, 0xbb67_ae85, 0x3c6e_f372, 0xa54f_f53a,
             0x510e_527f, 0x9b05_688c, 0x1f83_d9ab, 0x5be0_cd19,
         ]
 
-        var data = message
+        let tailStart = (message.count / 64) * 64
+        var padded = Array(message[tailStart...])
         let bitLength = UInt64(message.count) * 8
-        data.append(0x80)
-        while data.count % 64 != 56 { data.append(0) }
+        padded.append(0x80)
+        while padded.count % 64 != 56 { padded.append(0) }
         for i in stride(from: 7, through: 0, by: -1) {
-            data.append(UInt8((bitLength >> (8 * UInt64(i))) & 0xFF))
+            padded.append(UInt8((bitLength >> (8 * UInt64(i))) & 0xFF))
+        }
+
+        @inline(__always) func byteAt(_ index: Int) -> UInt8 {
+            index < tailStart ? message[index] : padded[index - tailStart]
         }
 
         var w = [UInt32](repeating: 0, count: 64)
         var offset = 0
-        while offset < data.count {
+        let total = tailStart + padded.count
+        while offset < total {
             for i in 0..<16 {
                 let base = offset + i * 4
-                w[i] = (UInt32(data[base]) << 24)
-                    | (UInt32(data[base + 1]) << 16)
-                    | (UInt32(data[base + 2]) << 8)
-                    | UInt32(data[base + 3])
+                w[i] = (UInt32(byteAt(base)) << 24)
+                    | (UInt32(byteAt(base + 1)) << 16)
+                    | (UInt32(byteAt(base + 2)) << 8)
+                    | UInt32(byteAt(base + 3))
             }
             for i in 16..<64 {
                 let s0 = rotr(w[i - 15], 7) ^ rotr(w[i - 15], 18) ^ (w[i - 15] >> 3)
