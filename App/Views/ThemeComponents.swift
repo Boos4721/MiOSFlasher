@@ -307,6 +307,14 @@ struct BuiltinThemeCard: View {
                           accessibilityLabel: "手动上传并启用 \(theme.title) 内置主题") {
                     model.uploadTheme(builtinTheme: theme)
                 }
+                AppButton(title: "模拟预览",
+                          icon: "play.rectangle",
+                          tone: .neutral,
+                          compact: true,
+                          expand: false,
+                          accessibilityLabel: "离线模拟预览 \(theme.title) 内置主题") {
+                    model.openSimulator(builtinTheme: theme)
+                }
             }
         }
         .padding(14)

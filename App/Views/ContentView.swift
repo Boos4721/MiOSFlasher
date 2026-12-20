@@ -42,6 +42,9 @@ struct ContentView: View {
             model.refreshLocalFiles()
             model.refreshLocalThemeFiles()
             UIDemo.applyIfNeeded(to: model)
+            #if DEBUG
+            SimulatorDebugCapture.shared.runIfRequested()
+            #endif
         }
         .alert("导入结果",
                isPresented: Binding(get: { model.notice != nil },
@@ -56,6 +59,9 @@ struct ContentView: View {
             case "bin": model.pickFirmwareFile(url: url)
             default: model.log("[ERR] 不支持的文件类型: \(url.lastPathComponent)")
             }
+        }
+        .fullScreenCover(item: $model.simulatorRequest) { request in
+            ThemeSimulatorScreen(request: request, onClose: { model.closeSimulator() })
         }
     }
 }

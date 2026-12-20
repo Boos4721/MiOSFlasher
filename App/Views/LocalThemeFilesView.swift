@@ -176,6 +176,7 @@ struct LocalThemeFileCard: View {
     let validating: Bool
     let onOneTap: () -> Void
     let onUpload: () -> Void
+    let onSimulate: () -> Void
     let onValidate: () -> Void
     let onRename: () -> Void
     let onShare: () -> Void
@@ -281,8 +282,16 @@ struct LocalThemeFileCard: View {
                           accessibilityLabel: "手动上传并启用 \(entry.displayName)") {
                     onUpload()
                 }
+                AppButton(title: "模拟预览",
+                          icon: "play.rectangle",
+                          tone: .neutral,
+                          compact: true,
+                          expand: false,
+                          accessibilityLabel: "离线模拟预览 \(entry.displayName)") {
+                    onSimulate()
+                }
             }
-            Text("一键启用：切回内置槽位 → 上传 → 激活新槽位 → 刷新目录确认。左滑或 ⋯ 更多操作。")
+            Text("一键启用：切回内置槽位 → 上传 → 激活新槽位 → 刷新目录确认。模拟预览完全离线，不会连接车辆。")
                 .font(.caption2)
                 .foregroundColor(Palette.muted)
                 .fixedSize(horizontal: false, vertical: true)
@@ -316,6 +325,12 @@ struct LocalThemeFileCard: View {
                 Label("手动上传并启用", systemImage: "arrow.up.circle.fill")
             }
             .disabled(uploadBlocked)
+
+            Button {
+                onSimulate()
+            } label: {
+                Label("模拟预览", systemImage: "play.rectangle")
+            }
 
             Button {
                 onValidate()

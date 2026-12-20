@@ -266,6 +266,8 @@ final class AppModel: ObservableObject {
     /// App 沙盒 Documents（含 Inbox）里的 .ntm 主题文件（后台校验后发布）。
     @Published var localThemeFiles: [ThemeFileEntry] = []
     @Published var localThemeFilesLoading = false
+    /// 离线主题模拟器请求：非 nil 时弹出全屏模拟器（不触碰车辆/网络）。
+    @Published var simulatorRequest: ThemeSimulatorRequest?
     /// 导入结果提示：非 nil 时界面上弹窗，避免「点了没反应」看不出失败原因。
     @Published var notice: String?
 
@@ -1720,6 +1722,59 @@ final class AppModel: ObservableObject {
         startThemeOneTap(source: .file(entry))
     }
 
+    /// 离线模拟预览本机 .ntm 文件：原样读取字节，由内置 VM 解析；无效包显示明确错误。
+    func openSimulator(file entry: ThemeFileEntry) {
+        let url = entry.url
+        let name = entry.displayName
+        let fileName = entry.fileName
+        log("打开主题模拟器: \(fileName)（离线预览）")
+        Task {
+            let outcome = await Task.detached(priority: .userInitiated) { () -> (Data?, String?) in
+                do {
+                    return (try Data(contentsOf: url), nil)
+                } catch {
+                    return (nil, error.localizedDescription)
+                }
+            }.value
+            self.simulatorRequest = ThemeSimulatorRequest(
+                themeName: name,
+                data: outcome.0,
+                failureMessage: outcome.0 == nil ? "无法读取主题文件: \(outcome.1 ?? "未知错误")" : nil
+            )
+        }
+    }
+
+    /// 离线模拟预览内置主题：从 App 包读取 .ntm 资源。
+    func openSimulator(builtinTheme theme: BuiltinTheme) {
+        log("打开主题模拟器: \(theme.fileLabel)（离线预览）")
+        guard let url = AppModel.bundledURL(theme.rawValue, "ntm") else {
+            simulatorRequest = ThemeSimulatorRequest(
+                themeName: theme.title,
+                data: nil,
+                failureMessage: "内置 \(theme.title) 主题缺失，无法预览。请改用本地 .ntm 主题文件。"
+            )
+            return
+        }
+        Task {
+            let outcome = await Task.detached(priority: .userInitiated) { () -> (Data?, String?) in
+                do {
+                    return (try Data(contentsOf: url), nil)
+                } catch {
+                    return (nil, error.localizedDescription)
+                }
+            }.value
+            self.simulatorRequest = ThemeSimulatorRequest(
+                themeName: theme.fileLabel,
+                data: outcome.0,
+                failureMessage: outcome.0 == nil ? "无法读取内置主题: \(outcome.1 ?? "未知错误")" : nil
+            )
+        }
+    }
+
+    func closeSimulator() {
+        simulatorRequest = nil
+    }
+
     private func startThemeOneTap(source: ThemeUploadSource) {
         let host = tftIP.trimmingCharacters(in: .whitespaces)
         guard !host.isEmpty, !themeBusy else { return }
@@ -1760,7 +1815,6 @@ final class AppModel: ObservableObject {
             }
             self.log("一键启用开始: \(loaded.info.displayLabel) | \(loaded.info.size) B | CRC \(loaded.info.crcLabel)")
             let data = loaded.data
-            let label = loaded.label
             let outcome = await Task.detached(priority: .userInitiated) { () -> (ThemeOneTapOutcome, MthClient.Catalog?) in
                 do {
                     let package = try NtmPackage.validate(data)

@@ -45,6 +45,29 @@ enum UIDemo {
         #endif
     }
 
+    /// 模拟器初始状态（截图用），仅 DEBUG 生效。
+    static var simulatorInitialState: ThemeSimulatorState {
+        var state = ThemeSimulatorState.cockpitDefault
+        #if DEBUG
+        switch ProcessInfo.processInfo.environment["MIOS_UI_DEMO_SIM_STATE"] {
+        case "night":
+            state.weatherFlag = 0
+            state.weatherType = 12
+        case "call":
+            state.incomingCall = true
+        case "navi":
+            state.naviMode = true
+        case "volume":
+            state.volumePercent = 70
+            state.volumeTrigger = 3
+            state.volumeDirection = 1
+        default:
+            break
+        }
+        #endif
+        return state
+    }
+
     @MainActor
     static func applyIfNeeded(to model: AppModel) {
         #if DEBUG
@@ -104,6 +127,15 @@ enum UIDemo {
             break
         }
         model.log("[UI Demo] 已注入展示数据（仅 DEBUG 构建）")
+
+        if let sim = ProcessInfo.processInfo.environment["MIOS_UI_DEMO_OPEN_SIMULATOR"], !sim.isEmpty {
+            switch sim {
+            case "bmw": model.openSimulator(builtinTheme: .bmw)
+            case "ktm": model.openSimulator(builtinTheme: .ktm)
+            case "local": if let entry = model.localThemeFiles.first { model.openSimulator(file: entry) }
+            default: model.openSimulator(builtinTheme: .eva)
+            }
+        }
         #endif
     }
 

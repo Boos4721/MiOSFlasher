@@ -1,0 +1,618 @@
+import SwiftUI
+import WebKit
+import MiOSFlasherCore
+
+struct ThemeSimulatorScreen: View {
+    let request: ThemeSimulatorRequest
+    let onClose: () -> Void
+
+    @StateObject private var engine = ThemeSimulatorEngine()
+    @State private var state = UIDemo.simulatorInitialState
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
+
+    private static let weatherNames = [
+        "关闭", "晴", "多云", "阴", "阵雪", "雾", "扬沙", "霾", "雷阵雨",
+        "冰雹", "雨夹雪", "小雨", "中雨", "大雨", "暴雨", "小雪", "大雪", "冻雨"
+    ]
+
+    var body: some View {
+        ZStack {
+            Palette.bg.ignoresSafeArea()
+            VStack(spacing: 0) {
+                topBar
+                GeometryReader { geo in
+                    let landscape = geo.size.width > geo.size.height
+                    if landscape {
+                        HStack(alignment: .top, spacing: 0) {
+                            canvasPane
+                                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 8)
+                            Rectangle()
+                                .fill(Palette.border)
+                                .frame(width: 1)
+                            controlsPane
+                                .frame(width: min(360, max(280, geo.size.width * 0.40)))
+                        }
+                    } else {
+                        VStack(spacing: 0) {
+                            canvasPane
+                                .padding(.horizontal, Layout.screenPadding)
+                                .padding(.top, 8)
+                            controlsPane
+                        }
+                    }
+                }
+            }
+        }
+        .onAppear {
+            engine.setPlaying(state.animationPlaying)
+            engine.apply(state)
+            if let data = request.data {
+                engine.loadTheme(data: data, title: request.themeName)
+            } else if let message = request.failureMessage {
+                engine.setExternalError(message)
+            } else {
+                engine.setExternalError("无法读取主题数据。")
+            }
+        }
+        .onChange(of: state) { newState in
+            engine.apply(newState)
+        }
+    }
+
+    // MARK: Top bar
+
+    private var topBar: some View {
+        VStack(spacing: 0) {
+            HStack(alignment: .center, spacing: 10) {
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: 6) {
+                        Text("主题模拟器")
+                            .font(.headline)
+                            .foregroundColor(Palette.text)
+                        StatusBadge(text: "离线", icon: "wifi.slash", color: Palette.toneB)
+                    }
+                    Text(subtitle)
+                        .font(.system(.caption2, design: .monospaced))
+                        .foregroundColor(Palette.textSecondary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                }
+                Spacer(minLength: 4)
+                Button {
+                    togglePlaying()
+                } label: {
+                    Image(systemName: state.animationPlaying ? "pause.fill" : "play.fill")
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundColor(Palette.toneA)
+                        .frame(width: 38, height: 38)
+                        .background(Circle().fill(Palette.toneA.opacity(0.14)))
+                        .overlay(Circle().stroke(Palette.toneA.opacity(0.35), lineWidth: 1))
+                }
+                .buttonStyle(PressableButtonStyle())
+                .accessibilityLabel(state.animationPlaying ? "暂停动画" : "播放动画")
+
+                Button(action: onClose) {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 13, weight: .bold))
+                        .foregroundColor(Palette.textSecondary)
+                        .frame(width: 38, height: 38)
+                        .background(Circle().fill(Palette.surfaceInset))
+                        .overlay(Circle().stroke(Palette.border, lineWidth: 1))
+                }
+                .buttonStyle(PressableButtonStyle())
+                .accessibilityLabel("关闭模拟器")
+            }
+            .padding(.horizontal, Layout.screenPadding)
+            .padding(.vertical, 10)
+            DualToneRule(opacity: 0.7)
+        }
+    }
+
+    private var subtitle: String {
+        if let info = engine.themeInfo {
+            let title = info.title.isEmpty ? request.themeName : info.title
+            let slug = info.slug.isEmpty ? "" : " · \(info.slug)"
+            return "\(title)\(slug) · \(FileSizeText.format(info.size))"
+        }
+        return request.themeName
+    }
+
+    // MARK: Canvas
+
+    private var canvasPane: some View {
+        ZStack {
+            Color.black
+            GeometryReader { proxy in
+                SimulatorWebView(engine: engine)
+                    .frame(width: proxy.size.width, height: proxy.size.height)
+            }
+            if engine.isLoading {
+                VStack(spacing: 8) {
+                    ProgressView()
+                        .progressViewStyle(CircularProgressViewStyle(tint: Palette.toneA))
+                    Text("正在载入主题包…")
+                        .font(.footnote)
+                        .foregroundColor(.white.opacity(0.85))
+                }
+                .padding(16)
+                .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.black.opacity(0.72)))
+            }
+            if let error = engine.errorMessage {
+                VStack(spacing: 10) {
+                    MessageBanner(tone: .error, message: error, title: "模拟器无法预览")
+                    AppButton(title: "重新载入", icon: "arrow.clockwise", tone: .neutral, compact: true, expand: false) {
+                        engine.retry()
+                        if let data = request.data {
+                            engine.loadTheme(data: data, title: request.themeName)
+                        } else if let message = request.failureMessage {
+                            engine.setExternalError(message)
+                        }
+                    }
+                }
+                .padding(14)
+                .background(
+                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        .fill(Palette.surface.opacity(0.96))
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        .stroke(Palette.border, lineWidth: 1)
+                )
+                .padding(14)
+            }
+        }
+        .aspectRatio(ThemeSimulatorEngine.canvasWidth / ThemeSimulatorEngine.canvasHeight, contentMode: .fit)
+        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .stroke(Palette.border, lineWidth: 1)
+        )
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("854 × 480 主题模拟画面")
+    }
+
+    // MARK: Controls
+
+    private var controlsPane: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 10) {
+                drivingCard
+                lightsCard
+                musicCard
+                weatherCard
+                popupCard
+                footerHint
+            }
+            .padding(.horizontal, Layout.screenPadding)
+            .padding(.top, 10)
+            .padding(.bottom, 24)
+        }
+        .background(Palette.bg)
+    }
+
+    private var drivingCard: some View {
+        SimulatorControlCard(title: "行驶状态", icon: "speedometer", tint: Palette.toneA) {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack {
+                    Text("车速")
+                        .font(.footnote.weight(.semibold))
+                        .foregroundColor(Palette.text)
+                    Spacer()
+                    Text("\(Int(effectiveSpeed.rounded())) km/h")
+                        .font(.system(.footnote, design: .monospaced).weight(.semibold))
+                        .foregroundColor(Palette.toneA)
+                }
+                Slider(value: $state.speedKmh, in: 0...120, step: 1)
+                    .tint(Palette.toneA)
+                    .accessibilityLabel("车速")
+                if state.gear == .p || state.gear == .h {
+                    Text("P 档 / H 档（坡道驻车）下车速固定为 0。")
+                        .font(.caption2)
+                        .foregroundColor(Palette.muted)
+                } else if state.gear == .r {
+                    Text("倒车状态（EXT198）下车速限制在 0–8 km/h。")
+                        .font(.caption2)
+                        .foregroundColor(Palette.muted)
+                }
+
+                Text("档位")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundColor(Palette.text)
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 6) {
+                        ForEach(ThemeSimulatorGear.allCases) { gear in
+                            SimulatorChip(title: gear.title,
+                                          isOn: state.gear == gear,
+                                          color: Palette.toneA) {
+                                selectGear(gear)
+                            }
+                        }
+                    }
+                }
+
+                HStack {
+                    Text("电量")
+                        .font(.footnote.weight(.semibold))
+                        .foregroundColor(Palette.text)
+                    Spacer()
+                    Text("\(Int(state.batteryPercent.rounded()))%")
+                        .font(.system(.footnote, design: .monospaced).weight(.semibold))
+                        .foregroundColor(Palette.green)
+                }
+                Slider(value: $state.batteryPercent, in: 0...100, step: 1)
+                    .tint(Palette.green)
+                    .accessibilityLabel("电量百分比")
+                SimulatorChip(title: state.charging ? "充电中：开" : "充电中：关",
+                              icon: "bolt.fill",
+                              isOn: state.charging,
+                              color: Palette.green) {
+                    state.charging.toggle()
+                }
+            }
+        }
+    }
+
+    private var lightsCard: some View {
+        SimulatorControlCard(title: "灯光与信号", icon: "light.max", tint: Palette.amber) {
+            VStack(alignment: .leading, spacing: 8) {
+                AdaptiveActionRow {
+                    SimulatorChip(title: "左转", icon: "arrow.left", isOn: state.turnLeft, color: Palette.amber) {
+                        toggleLeft()
+                    }
+                    SimulatorChip(title: "右转", icon: "arrow.right", isOn: state.turnRight, color: Palette.amber) {
+                        toggleRight()
+                    }
+                }
+                AdaptiveActionRow {
+                    SimulatorChip(title: "双闪", icon: "exclamationmark.triangle.fill", isOn: state.hazard, color: Palette.red) {
+                        toggleHazard()
+                    }
+                    SimulatorChip(title: "远光灯", icon: "headlight.high.beam.fill", isOn: state.beamOn, color: Palette.toneB) {
+                        state.beamOn.toggle()
+                    }
+                }
+                if state.hazard {
+                    Text("双闪优先于单侧转向灯（EXT136–138 音量 HUD 不受影响）。")
+                        .font(.caption2)
+                        .foregroundColor(Palette.muted)
+                }
+            }
+        }
+    }
+
+    private var musicCard: some View {
+        SimulatorControlCard(title: "音乐与音量", icon: "music.note", tint: Palette.toneB) {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: 10) {
+                    ZStack {
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .fill(
+                                LinearGradient(colors: [Palette.toneA.opacity(0.85), Palette.toneB.opacity(0.75)],
+                                               startPoint: .topLeading,
+                                               endPoint: .bottomTrailing)
+                            )
+                        Image(systemName: state.musicPlaying ? "music.note" : "pause.fill")
+                            .font(.system(size: 18, weight: .semibold))
+                            .foregroundColor(.white)
+                    }
+                    .frame(width: 48, height: 48)
+                    .accessibilityHidden(true)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(state.musicPlaying ? "正在播放" : "已暂停")
+                            .font(.footnote.weight(.semibold))
+                            .foregroundColor(Palette.text)
+                        Text("封面占位 · 曲目信息由主题内置文案渲染")
+                            .font(.caption2)
+                            .foregroundColor(Palette.textSecondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    Spacer(minLength: 0)
+                }
+                SimulatorChip(title: state.musicPlaying ? "音乐播放：开" : "音乐播放：关",
+                              icon: "playpause.fill",
+                              isOn: state.musicPlaying,
+                              color: Palette.toneB) {
+                    state.musicPlaying.toggle()
+                }
+
+                HStack {
+                    Text("音量")
+                        .font(.footnote.weight(.semibold))
+                        .foregroundColor(Palette.text)
+                    Spacer()
+                    Text("\(Int(state.volumePercent.rounded()))%")
+                        .font(.system(.footnote, design: .monospaced).weight(.semibold))
+                        .foregroundColor(Palette.toneB)
+                }
+                Slider(value: $state.volumePercent, in: 0...100, step: 1)
+                    .tint(Palette.toneB)
+                    .accessibilityLabel("音量")
+                AdaptiveActionRow {
+                    AppButton(title: "音量 + HUD", icon: "speaker.wave.3.fill", tone: .secondary, compact: true, expand: true) {
+                        triggerVolume(direction: 1)
+                    }
+                    AppButton(title: "音量 - HUD", icon: "speaker.wave.1.fill", tone: .secondary, compact: true, expand: true) {
+                        triggerVolume(direction: 0)
+                    }
+                }
+                Text("触发 EXT137 计数递增，主题在仪表 / 音乐 / 设置页左上滑出音量 HUD。")
+                    .font(.caption2)
+                    .foregroundColor(Palette.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
+    private var weatherCard: some View {
+        SimulatorControlCard(title: "天气与日夜", icon: "cloud.sun.fill", tint: Palette.toneB) {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack {
+                    Text("天气类型（EXT280）")
+                        .font(.footnote.weight(.semibold))
+                        .foregroundColor(Palette.text)
+                    Spacer()
+                    Menu {
+                        ForEach(0..<ThemeSimulatorScreen.weatherNames.count, id: \.self) { index in
+                            Button {
+                                state.weatherType = index
+                            } label: {
+                                if state.weatherType == index {
+                                    Label("\(index) · \(ThemeSimulatorScreen.weatherNames[index])", systemImage: "checkmark")
+                                } else {
+                                    Text("\(index) · \(ThemeSimulatorScreen.weatherNames[index])")
+                                }
+                            }
+                        }
+                    } label: {
+                        HStack(spacing: 4) {
+                            Text("\(state.weatherType) · \(ThemeSimulatorScreen.weatherNames[min(max(state.weatherType, 0), ThemeSimulatorScreen.weatherNames.count - 1)])")
+                                .font(.caption.weight(.semibold))
+                            Image(systemName: "chevron.down")
+                                .font(.caption2.weight(.semibold))
+                        }
+                        .foregroundColor(Palette.toneB)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 6)
+                        .background(Capsule().fill(Palette.toneB.opacity(0.12)))
+                        .overlay(Capsule().stroke(Palette.toneB.opacity(0.35), lineWidth: 1))
+                    }
+                    .accessibilityLabel("天气类型")
+                }
+                Toggle(isOn: dayModeBinding) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("白天模式（EXT281）")
+                            .font(.footnote.weight(.semibold))
+                            .foregroundColor(Palette.text)
+                        Text(state.weatherFlag == 1 ? "当前：白天配色" : "当前：夜间配色")
+                            .font(.caption2)
+                            .foregroundColor(Palette.textSecondary)
+                    }
+                }
+                .tint(Palette.toneB)
+                .accessibilityLabel("白天模式 EXT281")
+            }
+        }
+    }
+
+    private var popupCard: some View {
+        SimulatorControlCard(title: "弹窗与导航", icon: "rectangle.on.rectangle", tint: Palette.toneA) {
+            VStack(alignment: .leading, spacing: 8) {
+                Toggle(isOn: $state.naviMode) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("导航模式（PROG_MODAL_NAVI）")
+                            .font(.footnote.weight(.semibold))
+                            .foregroundColor(Palette.text)
+                        Text("叠加导航弹窗，检验遮罩与返回逻辑。")
+                            .font(.caption2)
+                            .foregroundColor(Palette.textSecondary)
+                    }
+                }
+                .tint(Palette.toneA)
+                .accessibilityLabel("导航模式")
+                SimulatorChip(title: state.incomingCall ? "结束来电弹窗" : "模拟来电弹窗",
+                              icon: state.incomingCall ? "phone.down.fill" : "phone.arrow.down.left",
+                              isOn: state.incomingCall,
+                              color: Palette.green) {
+                    state.incomingCall.toggle()
+                }
+                Text("来电弹窗仅在主题声明 FLAG_HAS_POPUP 且包含 POPUP 程序时显示。")
+                    .font(.caption2)
+                    .foregroundColor(Palette.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
+    private var footerHint: some View {
+        Text("854 × 480 画布按比例缩放 · 离线 WKWebView 运行 NTM 字节码 VM · 不会连接车辆或网络")
+            .font(.caption2)
+            .foregroundColor(Palette.muted)
+            .multilineTextAlignment(.center)
+            .frame(maxWidth: .infinity)
+            .fixedSize(horizontal: false, vertical: true)
+    }
+
+    // MARK: State helpers
+
+    private var effectiveSpeed: Double {
+        switch state.gear {
+        case .p, .h: return 0
+        case .r: return min(max(0, state.speedKmh), 8)
+        default: return max(0, state.speedKmh)
+        }
+    }
+
+    private var dayModeBinding: Binding<Bool> {
+        Binding(get: { state.weatherFlag == 1 },
+                set: { state.weatherFlag = $0 ? 1 : 0 })
+    }
+
+    private func togglePlaying() {
+        state.animationPlaying.toggle()
+        engine.setPlaying(state.animationPlaying)
+    }
+
+    private func selectGear(_ gear: ThemeSimulatorGear) {
+        state.gear = gear
+        if gear == .p || gear == .h {
+            state.speedKmh = 0
+        } else if gear == .r && state.speedKmh > 8 {
+            state.speedKmh = 8
+        }
+    }
+
+    private func toggleLeft() {
+        state.turnLeft.toggle()
+        if state.turnLeft { state.turnRight = false }
+    }
+
+    private func toggleRight() {
+        state.turnRight.toggle()
+        if state.turnRight { state.turnLeft = false }
+    }
+
+    private func toggleHazard() {
+        state.hazard.toggle()
+        if state.hazard {
+            state.turnLeft = false
+            state.turnRight = false
+        }
+    }
+
+    private func triggerVolume(direction: Int) {
+        state.volumeDirection = direction
+        state.volumeTrigger += 1
+        if !state.animationPlaying {
+            state.animationPlaying = true
+            engine.setPlaying(true)
+        }
+    }
+}
+
+// MARK: - WebView wrapper
+
+@MainActor
+final class SimulatorWebContainer: UIView {
+    private let engine: ThemeSimulatorEngine
+
+    init(engine: ThemeSimulatorEngine) {
+        self.engine = engine
+        super.init(frame: .zero)
+        backgroundColor = .black
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        if window != nil {
+            attachIfNeeded()
+        } else if engine.webView.superview === self {
+            engine.webView.removeFromSuperview()
+        }
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        guard window != nil else { return }
+        attachIfNeeded()
+        engine.webView.frame = bounds
+    }
+
+    private func attachIfNeeded() {
+        let webView = engine.webView
+        if webView.superview !== self {
+            webView.removeFromSuperview()
+            webView.translatesAutoresizingMaskIntoConstraints = true
+            webView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+            addSubview(webView)
+        }
+    }
+}
+
+struct SimulatorWebView: UIViewRepresentable {
+    let engine: ThemeSimulatorEngine
+
+    func makeUIView(context: Context) -> SimulatorWebContainer {
+        SimulatorWebContainer(engine: engine)
+    }
+
+    func updateUIView(_ uiView: SimulatorWebContainer, context: Context) {}
+}
+
+// MARK: - Small controls
+
+private struct SimulatorControlCard<Content: View>: View {
+    let title: String
+    let icon: String
+    var tint: Color = Palette.toneA
+    @ViewBuilder let content: () -> Content
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 6) {
+                Image(systemName: icon)
+                    .font(.caption.weight(.semibold))
+                    .foregroundColor(tint)
+                Text(title)
+                    .font(.footnote.weight(.semibold))
+                    .foregroundColor(Palette.text)
+                Spacer(minLength: 0)
+            }
+            content()
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            RoundedRectangle(cornerRadius: Layout.innerRadius + 2, style: .continuous)
+                .fill(Palette.surface)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: Layout.innerRadius + 2, style: .continuous)
+                .stroke(Palette.border, lineWidth: 1)
+        )
+    }
+}
+
+private struct SimulatorChip: View {
+    let title: String
+    var icon: String? = nil
+    let isOn: Bool
+    var color: Color = Palette.toneA
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 5) {
+                if let icon = icon {
+                    Image(systemName: icon)
+                        .font(.caption2.weight(.semibold))
+                }
+                Text(title)
+                    .font(.caption.weight(.semibold))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.85)
+            }
+            .foregroundColor(isOn ? Palette.onFill : Palette.text)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 8)
+            .frame(maxWidth: .infinity, minHeight: 36)
+            .background(
+                RoundedRectangle(cornerRadius: Layout.innerRadius, style: .continuous)
+                    .fill(isOn ? color : Palette.surfaceInset)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: Layout.innerRadius, style: .continuous)
+                    .stroke(isOn ? color : Palette.border, lineWidth: 1)
+            )
+            .contentShape(RoundedRectangle(cornerRadius: Layout.innerRadius, style: .continuous))
+        }
+        .buttonStyle(PressableButtonStyle())
+        .accessibilityLabel(title)
+        .accessibilityAddTraits(isOn ? .isSelected : [])
+    }
+}

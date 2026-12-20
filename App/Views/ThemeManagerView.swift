@@ -336,6 +336,7 @@ struct ThemeManagerView: View {
                                            validating: validatingFileID == entry.path,
                                            onOneTap: { model.enableThemeOneTap(file: entry) },
                                            onUpload: { model.uploadThemeFile(entry) },
+                                           onSimulate: { model.openSimulator(file: entry) },
                                            onValidate: { validateThemeFile(entry) },
                                            onRename: { renameTarget = entry },
                                            onShare: { fileSheet = .share(entry) },

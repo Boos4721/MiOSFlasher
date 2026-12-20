@@ -1,0 +1,240 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>NTM Simulator</title>
+<style>
+  html, body { margin: 0; width: 100%; height: 100%; background: #000; overflow: hidden; }
+  #wrap { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; background: #000; }
+  #screen { width: 100%; height: 100%; display: block; background: #000; object-fit: contain; }
+  #fallback {
+    display: none; position: fixed; inset: 0; box-sizing: border-box;
+    padding: 24px; color: #ffb4a8; background: #1a0b0b;
+    font: 600 16px -apple-system, "PingFang SC", sans-serif;
+    white-space: pre-wrap; word-break: break-word;
+    align-items: center; justify-content: center; text-align: center;
+  }
+</style>
+</head>
+<body>
+<div id="wrap"><canvas id="screen" width="854" height="480"></canvas></div>
+<div id="fallback" role="alert"></div>
+<script src="vm.js" onerror="window.__ntmVmLoadFailed = true"></script>
+<script>
+(function () {
+  'use strict';
+
+  var post = function (payload) {
+    try {
+      if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.simulator) {
+        window.webkit.messageHandlers.simulator.postMessage(payload);
+      }
+    } catch (e) { /* host not attached */ }
+  };
+
+  var fallback = document.getElementById('fallback');
+  var showError = function (message) {
+    fallback.textContent = '模拟器错误：' + message;
+    fallback.style.display = 'flex';
+  };
+  var clearError = function () {
+    fallback.textContent = '';
+    fallback.style.display = 'none';
+  };
+
+  if (window.__ntmVmLoadFailed || !window.NTMVM) {
+    showError('内置 VM 脚本 vm.js 加载失败，请重新安装应用。');
+    post({ type: 'error', message: '内置 VM 脚本 vm.js 加载失败' });
+    window.NTMSim = {
+      loadThemeBase64: function () { return JSON.stringify({ ok: false, error: 'VM 脚本未加载' }); },
+      applyState: function () { return 'error'; },
+      setPlaying: function () { return 'error'; },
+      captureFrame: function () { return ''; },
+      snapshotDataURL: function () { return ''; }
+    };
+    post({ type: 'ready', ok: false });
+    return;
+  }
+
+  var NTMVM = window.NTMVM;
+  var NtmPackage = NTMVM.NtmPackage;
+  var NtmVM = NTMVM.NtmVM;
+  var CanvasGfx = NTMVM.CanvasGfx;
+
+  var canvas = document.getElementById('screen');
+  var gfx = new CanvasGfx(canvas);
+  var captureCanvas = document.createElement('canvas');
+  captureCanvas.width = 854;
+  captureCanvas.height = 480;
+  var captureGfx = new CanvasGfx(captureCanvas);
+
+  var pkg = null;
+  var vm = null;
+  var lastTelem = null;
+  var lastOpts = { dock: 2, pop: 0, modal: null, cardAnim: 1, standby: false };
+  var playing = true;
+  var elapsed = 0;
+  var lastFrameMs = 0;
+  var lastError = '';
+  var failed = false;
+
+  var reportError = function (message) {
+    var text = String(message || '未知错误');
+    if (failed && text === lastError) { return; }
+    failed = true;
+    lastError = text;
+    showError(text);
+    post({ type: 'error', message: text });
+  };
+
+  var decodeBase64 = function (b64) {
+    var bin = atob(b64);
+    var out = new Uint8Array(bin.length);
+    for (var i = 0; i < bin.length; i++) { out[i] = bin.charCodeAt(i); }
+    return out;
+  };
+
+  var parseJSON = function (text, fallbackValue) {
+    try { return JSON.parse(text); } catch (e) { return fallbackValue; }
+  };
+
+  var renderNow = function (telem, opts, dt) {
+    if (!vm) { return; }
+    vm.renderFrame(telem, dt, opts);
+  };
+
+  var loop = function (nowMs) {
+    window.requestAnimationFrame(loop);
+    if (!vm || !lastTelem || !playing || failed) { lastFrameMs = nowMs; return; }
+    var dt = lastFrameMs > 0 ? (nowMs - lastFrameMs) / 1000 : (1 / 30);
+    lastFrameMs = nowMs;
+    if (!(dt > 0)) { return; }
+    if (dt > 0.05) { dt = 0.05; }
+    elapsed += dt;
+    var telem = Object.assign({}, lastTelem);
+    telem.time_s = (Number(lastTelem.time_s) || 0) + elapsed;
+    try {
+      renderNow(telem, lastOpts, dt);
+    } catch (e) {
+      reportError('渲染失败: ' + (e && e.message ? e.message : e));
+    }
+  };
+
+  var api = {
+    loadThemeBase64: function (b64) {
+      clearError();
+      failed = false;
+      lastError = '';
+      pkg = null; vm = null; elapsed = 0; lastFrameMs = 0;
+      try {
+        if (typeof b64 !== 'string' || !b64.length) { throw new Error('空主题数据'); }
+        var blob = decodeBase64(b64);
+        var parsed = new NtmPackage(blob);
+        vm = new NtmVM(parsed, gfx);
+        pkg = parsed;
+        var info = {
+          ok: true,
+          title: parsed.title || '',
+          slug: parsed.slug || '',
+          size: blob.length,
+          flags: parsed.flags || 0
+        };
+        if (lastTelem) {
+          api.setPlaying(playing);
+          try { renderNow(lastTelem, lastOpts, 1 / 30); } catch (e2) { reportError('渲染失败: ' + (e2 && e2.message ? e2.message : e2)); }
+        }
+        post({ type: 'loaded', title: info.title, slug: info.slug, size: info.size, flags: info.flags });
+        return JSON.stringify(info);
+      } catch (e) {
+        var msg = (e && e.message) ? e.message : String(e);
+        pkg = null; vm = null;
+        showError('无法解析主题包：' + msg);
+        post({ type: 'error', message: '主题包解析失败：' + msg });
+        return JSON.stringify({ ok: false, error: msg });
+      }
+    },
+
+    unloadTheme: function () {
+      pkg = null; vm = null; lastTelem = null; lastError = ''; failed = false;
+      clearError();
+      return 'ok';
+    },
+
+    applyState: function (telemJSON, optsJSON) {
+      if (failed) { return 'error'; }
+      try {
+        var parsed = parseJSON(telemJSON, null);
+        if (!parsed || typeof parsed !== 'object') { return 'bad-telemetry'; }
+        lastTelem = parsed;
+        var opts = parseJSON(optsJSON, null);
+        lastOpts = (opts && typeof opts === 'object') ? opts : { dock: 2, pop: 0, modal: null, cardAnim: 1, standby: false };
+        if (!vm) { return 'no-theme'; }
+        renderNow(lastTelem, lastOpts, 1 / 30);
+        return 'ok';
+      } catch (e) {
+        reportError('更新状态失败: ' + (e && e.message ? e.message : e));
+        return 'error';
+      }
+    },
+
+    setPlaying: function (value) {
+      playing = !!value;
+      elapsed = 0;
+      lastFrameMs = 0;
+      if (!playing && vm && lastTelem && !failed) {
+        try { renderNow(lastTelem, lastOpts, 1 / 30); } catch (e) {
+          reportError('渲染失败: ' + (e && e.message ? e.message : e));
+        }
+      }
+      return playing ? 'playing' : 'paused';
+    },
+
+    captureFrame: function (telemJSON, frames, dt, optsJSON) {
+      try {
+        if (!pkg) { return ''; }
+        var telem = parseJSON(telemJSON, null);
+        if (!telem || typeof telem !== 'object') { return ''; }
+        var opts = parseJSON(optsJSON, null) || { dock: 2, pop: 0, modal: null, cardAnim: 1, standby: false };
+        var count = Math.max(1, Math.min(120, Math.floor(Number(frames) || 6)));
+        var step = (typeof dt === 'number' && dt > 0) ? Math.min(0.1, dt) : (1 / 30);
+        var t = Object.assign({}, telem);
+        var localVM = new NtmVM(pkg, captureGfx);
+        for (var i = 0; i < count; i++) {
+          localVM.renderFrame(t, step, opts);
+          t.time_s = (Number(t.time_s) || 0) + step;
+        }
+        return captureCanvas.toDataURL('image/png');
+      } catch (e) {
+        post({ type: 'error', message: '帧捕获失败: ' + (e && e.message ? e.message : e) });
+        return '';
+      }
+    },
+
+    snapshotDataURL: function () {
+      try {
+        if (!vm) { return ''; }
+        return canvas.toDataURL('image/png');
+      } catch (e) {
+        return '';
+      }
+    },
+
+    debugInfo: function () {
+      return JSON.stringify({
+        hasPackage: !!pkg,
+        playing: playing,
+        lastOps: vm ? vm.lastOps : 0,
+        failed: failed,
+        error: lastError
+      });
+    }
+  };
+
+  window.NTMSim = api;
+  window.requestAnimationFrame(loop);
+  post({ type: 'ready', ok: true });
+})();
+</script>
+</body>
+</html>
