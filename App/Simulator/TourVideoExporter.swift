@@ -19,6 +19,15 @@ final class TourVideoExporter: ObservableObject {
     private var cancelled = false
     private var tempURL: URL?
 
+    #if DEBUG
+    /// 仅 DEBUG 截图演示：直接展示导出完成状态（不实际编码视频）。
+    func applyDemoOutput(url: URL) {
+        outputURL = url
+        isExporting = false
+        errorMessage = nil
+    }
+    #endif
+
     func cancel() {
         cancelled = true
         progress?.cancel()

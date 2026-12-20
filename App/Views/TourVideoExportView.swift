@@ -15,6 +15,12 @@ struct TourVideoExportView: View {
     @StateObject private var exporter = TourVideoExporter()
     @State private var includeCaptions = true
     @State private var shareItem: TourExportShareItem?
+    @State private var savingToPhotos = false
+    @State private var savedToPhotos = false
+    @State private var saveToast: String?
+    @State private var saveToastIsError = false
+    @State private var saveToastTask: Task<Void, Never>?
+    @State private var photoAlert: PhotoSaveAlert?
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
@@ -53,6 +59,23 @@ struct TourVideoExportView: View {
         }
         .sheet(item: $shareItem) { item in
             ShareSheet(items: [item.url])
+        }
+        .photoSaveAlert($photoAlert)
+        .onAppear {
+            #if DEBUG
+            if let demo = UIDemo.tourExportDemo {
+                let url = FileManager.default.temporaryDirectory
+                    .appendingPathComponent("MiOSFlasher-Tour-demo.mp4")
+                if !FileManager.default.fileExists(atPath: url.path) {
+                    FileManager.default.createFile(atPath: url.path, contents: Data([0, 0, 0, 0]))
+                }
+                exporter.applyDemoOutput(url: url)
+                if demo == "saved" {
+                    savedToPhotos = true
+                    showSaveToast("已保存到相册")
+                }
+            }
+            #endif
         }
     }
 
@@ -148,17 +171,32 @@ struct TourVideoExportView: View {
         VStack(alignment: .leading, spacing: 10) {
             MessageBanner(tone: .success, message: "导出完成：\(url.lastPathComponent)", title: "巡览视频已生成")
             AdaptiveActionRow {
-                AppButton(title: "分享 / 保存", icon: "square.and.arrow.up", tone: .accent, filled: true, compact: true, expand: true) {
+                AppButton(title: savedToPhotos ? "已保存到相册" : "保存到相册",
+                          icon: savedToPhotos ? "checkmark.circle.fill" : "photo.badge.arrow.down",
+                          tone: .accent,
+                          filled: true,
+                          compact: true,
+                          expand: true,
+                          disabled: savingToPhotos,
+                          accessibilityLabel: "将导出的视频保存到相册") {
+                    saveVideoToPhotos(url)
+                }
+                AppButton(title: "分享 / 保存", icon: "square.and.arrow.up", tone: .secondary, compact: true, expand: true) {
                     shareItem = TourExportShareItem(url: url)
                 }
-                AppButton(title: "重新导出", icon: "arrow.clockwise", tone: .secondary, compact: true, expand: false) {
+                AppButton(title: "重新导出", icon: "arrow.clockwise", tone: .neutral, compact: true, expand: false) {
                     exporter.cleanupTempFile()
+                    savedToPhotos = false
                     exporter.export(themeData: themeData,
                                     themeTitle: themeName,
                                     includeCaptions: includeCaptions)
                 }
             }
-            Text("临时文件在关闭面板或开始下一次导出时自动清理；请先通过分享面板保存到「文件」或相册。")
+            if let saveToast = saveToast {
+                PhotoSaveToast(text: saveToast, isError: saveToastIsError)
+                    .accessibilityIdentifier("tour-export-save-toast")
+            }
+            Text("「保存到相册」仅申请添加权限（不会读取相册内容）；临时文件在关闭面板或开始下一次导出时自动清理。")
                 .font(.caption2)
                 .foregroundColor(Palette.muted)
                 .fixedSize(horizontal: false, vertical: true)
@@ -167,6 +205,36 @@ struct TourVideoExportView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(RoundedRectangle(cornerRadius: Layout.cardRadius, style: .continuous).fill(Palette.surface))
         .overlay(RoundedRectangle(cornerRadius: Layout.cardRadius, style: .continuous).stroke(Palette.border, lineWidth: 1))
+        .accessibilityIdentifier("tour-export-done")
+    }
+
+    private func saveVideoToPhotos(_ url: URL) {
+        guard !savingToPhotos else { return }
+        savingToPhotos = true
+        Task {
+            defer { savingToPhotos = false }
+            do {
+                try await PhotoLibrarySaver.saveVideo(at: url)
+                savedToPhotos = true
+                showSaveToast("已保存到相册")
+            } catch PhotoLibrarySaveError.permissionDenied {
+                photoAlert = PhotoSaveAlert(kind: .permissionDenied)
+            } catch {
+                let message = (error as? PhotoLibrarySaveError)?.message ?? "保存失败：\(error.localizedDescription)"
+                showSaveToast(message, error: true)
+            }
+        }
+    }
+
+    private func showSaveToast(_ text: String, error: Bool = false) {
+        saveToast = text
+        saveToastIsError = error
+        saveToastTask?.cancel()
+        saveToastTask = Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 2_400_000_000)
+            guard !Task.isCancelled else { return }
+            saveToast = nil
+        }
     }
 
     private func close() {
