@@ -3,7 +3,7 @@
 **九号 TFT 2.5.15「米系」仪表固件 / NTM 主题刷写器（iOS 版）**
 
 [![Build IPA](https://github.com/Boos4721/MiOSFlasher/actions/workflows/build-ipa.yml/badge.svg)](https://github.com/Boos4721/MiOSFlasher/actions/workflows/build-ipa.yml)
-![Platform](https://img.shields.io/badge/platform-iOS%2017%2B-lightgrey)
+![Platform](https://img.shields.io/badge/platform-iOS%2015%2B-lightgrey)
 ![Swift](https://img.shields.io/badge/Swift-6-orange)
 ![Upstream](https://img.shields.io/badge/upstream%20firmware-v1.6.1-blue)
 
