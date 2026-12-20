@@ -61,7 +61,7 @@ enum ThemeCompareLoader {
     static func load(_ source: ThemeCompareSource) -> ThemeCompareLoaded {
         switch source {
         case .builtin(let theme):
-            guard let url = AppModel.bundledURL(theme.rawValue, "ntm") else {
+            guard let url = AppModel.effectiveBuiltinThemeURL(for: theme) else {
                 return ThemeCompareLoaded(name: theme.title, data: nil,
                                           failure: "内置 \(theme.title) 主题缺失，无法对比。")
             }

@@ -53,7 +53,8 @@
 - **日夜主题**：跟随系统 / 浅色 / 深色三档，EVA 橙 + NERV 青双色体系。
 - **日志可导出**：脱敏后的日志一键导出为 `.txt` 分享，方便反馈问题（含刷前体检逐项结论）。
 - **自动同步上游**：CI 每天检查上游固件新版，自动同步固件与主题、跑全量测试、发布新 Release（见「自动同步」）。
-- **应用内更新检查（build31 + build32 完整性加固）**：启动时自动检查 GitHub Releases（默认开启，24 小时节流），发现新版本弹出更新提示（下载更新 / 稍后 / 忽略此版本）；支持强制更新标记；优先读取 Release 资产 `update.json` 清单（含两个 IPA 的 SHA-256、minBuild、forceUpdate），缺失/无效时回退 GitHub API digest；下载线路可选（GitHub / gh-proxy.com 默认 / github.tbap.top / ghm.078465.xyz / cdn.gh-proxy.org）并自动回退；清单或 API 摘要校验不一致硬拒绝并提示切换线路，无摘要时弹出「无法校验完整性」要求二次确认，绝不静默跳过；保存在 `Documents/Updates`，IPA 需自签安装（见「应用内更新检查」）。
+- **应用内更新检查（build31 + build32 完整性加固 + build35 启动自动检查）**：每次启动自动检查 GitHub Releases（受设置「自动检查更新」开关控制，已移除 24 小时节流；检查失败静默不弹窗），发现新版本弹出更新提示（下载更新 / 稍后 / 忽略此版本）；支持强制更新标记；优先读取 Release 资产 `update.json` 清单（含两个 IPA 的 SHA-256、minBuild、forceUpdate），缺失/无效时回退 GitHub API digest；下载线路可选（GitHub / gh-proxy.com 默认 / github.tbap.top / ghm.078465.xyz / cdn.gh-proxy.org）并自动回退；清单或 API 摘要校验不一致硬拒绝并提示切换线路，无摘要时弹出「无法校验完整性」要求二次确认，绝不静默跳过；保存在 `Documents/Updates`，IPA 需自签安装（见「应用内更新检查」）。
+- **内置主题自动更新（build35）**：App 启动时自动检查 `builtin-themes/pure_minimal.json` 清单（与 App 更新共用开关与下载线路回退），SHA-256 与当前生效主题不同即视为有更新；主题卡显示「内置 v… / 已更新 v…」与「更新可用」徽标，点击即下载并显示进度；下载后强制校验大小 + SHA-256 + CRC32 与 NTM 包结构（不匹配硬拒绝），保存到沙盒 `BundledThemeUpdates/<name>.ntm` + 元数据；内置副本保留为回退，主题卡/模拟器/一键启用/上传优先使用已更新副本；可按版本忽略主题更新（见「内置主题自动更新」）。
 
 ---
 
@@ -292,7 +293,7 @@ Release 说明里会标注该版本对应的上游固件版本与资产 SHA-256�
 - 发布 JSON 中的偏好资产为 `MiOSFlasher-<上游版本>-build<N>-adhoc-hotspot.ipa`（找不到精确名称时回退匹配同 build 的 `…-adhoc-hotspot.ipa`）；`browser_download_url` 只在与约定地址完全一致时才采纳，`digest`（`sha256:<hex>`）用于下载后校验。
 - 比较规则：最新 build `N` 大于当前 `CFBundleVersion` 即视为有更新。
 - 成功结果缓存 7 天（UserDefaults，含版本、摘要、标签与原始发布说明）；检查失败时显示缓存版本状态。
-- 自动检查默认开启，成功检查后 24 小时内不重复自动检查（持久化上次检查时间）；手动「检查更新」不受节流限制。
+- 自动检查默认开启，**每次启动都会检查**（已移除 24 小时节流；仅受「自动检查更新」开关控制）；自动检查失败保持静默、不弹窗，手动「检查更新」不受限制。
 
 ### `update.json` 清单（build32）
 
@@ -366,6 +367,41 @@ min-build: 32
 - 「忽略此版本」持久化被忽略的 build，之后同一 build 不再提示；更高 build 发布后照常提示。
 - 强制更新：仅「下载更新 / 稍后」，无「忽略此版本」且不可滑动关闭；下次启动再次检查并提示。
 - 手动检查已是最新时在「关于与更新」卡片显示「当前版本已是最新」；检查失败时显示失败原因或缓存版本。
+
+---
+
+## 🎨 内置主题自动更新（build35）
+
+内置自制主题（当前为 `pure_minimal`，`pure_island` 为预留槽位，随包文件存在后自动激活）可在不发布新版 App 的情况下通过仓库 `main` 分支清单更新。逻辑在 Core（`BundledThemeUpdate.swift`），网络与界面在 App（`App/Net/BundledThemeUpdateSupport.swift`、`App/Views/BundledThemeUpdateViews.swift`）。
+
+### 清单格式（`builtin-themes/<name>.json`）
+
+```json
+{
+  "name": "pure_minimal",
+  "title": "简约 · pure_minimal",
+  "version": "20261221-684000",
+  "size": 684000,
+  "sha256": "b3295581a4044c3e0271011d4b422da701b6a088084e84127a8111d0191b1505",
+  "crc32": "0xee4e4f7d",
+  "url": "https://raw.githubusercontent.com/Boos4721/MiOSFlasher/main/builtin-themes/pure_minimal.ntm"
+}
+```
+
+- 清单固定地址 `https://raw.githubusercontent.com/Boos4721/MiOSFlasher/main/builtin-themes/<name>.json`，通过 App 下载线路（首选线路 → 其余线路按定义顺序，代理规则同应用更新）拉取并回退；`url` 必须与固定 `main` 分支主题包地址完全一致，否则整份清单拒绝。
+- 有更新判定：清单 `sha256` 与当前生效主题（沙盒更新优先，其次内置副本）的 SHA-256 不同。
+- 下载 `.ntm` 同样走线路回退；下载完成后强制校验 **大小 + SHA-256**（不一致硬拒绝并尝试下一线路）、**CRC32** 与 **NTM 包结构**；全部通过才写入沙盒 `Application Support/MiOSFlasher/BundledThemeUpdates/<name>.ntm` 与 `<name>.json` 元数据。沙盒副本损坏/元数据损坏时自动回退内置副本。
+- 主题解析（主题卡大小与版本、模拟器/演示视频/体检/A-B 对比/遥测回放/分享，一键启用与手动上传）均优先使用校验通过的沙盒更新副本。
+- 主题卡显示 `内置 v<version>` 或 `已更新 v<version>`；发现更新时显示「更新可用」徽标，点击即下载并显示进度；「日志 → 关于与更新」中应用更新卡片旁提供「检查主题更新」入口。
+- 启动时自动检查（与「应用更新」共用「自动检查更新」开关；每次启动检查，失败静默不弹窗）；发现更新弹出主题更新提示（立即更新 / 稍后 / 忽略此版本）。「忽略此版本」按主题分别持久化：同一版本不再提示，更高版本仍会提示。
+
+### 发布内置主题更新
+
+1. 替换 `builtin-themes/pure_minimal.ntm`；
+2. 更新 `builtin-themes/pure_minimal.json` 的 `version`（约定 `<yyyyMMdd>-<size>`）、`size`、`sha256`、`crc32`（`url` 保持固定 `main` 分支地址）；
+3. 同步更新 `builtin-themes/builtin-themes.json` 索引中对应条目的 `version` / `size` / `sha256` / `crc32`；
+4. 在 `Packages/MiOSFlasherCore` 运行 `swift test`：一致性测试会校验清单与仓库内 `.ntm` 的 size/SHA-256/CRC32 逐项匹配，不匹配会直接失败（CI 同样执行）；
+5. 提交到 `main` 分支。App 下次启动（或手动「检查主题更新」）即可通过清单发现并下载更新，无需重新发版 App。
 
 ---
 

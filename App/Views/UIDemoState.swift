@@ -13,7 +13,10 @@ enum UIDemo {
         case "logs": return .logs
         default:
             let state = env["MIOS_UI_DEMO_STATE"] ?? ""
-            if state.hasPrefix("update_about") || state.hasPrefix("update_up_to_date") || state.hasPrefix("update_settings") {
+            if state == "theme_update_about" { return .logs }
+            if state.hasPrefix("theme_update") { return .themes }
+            if state.hasPrefix("update_about") || state.hasPrefix("update_up_to_date")
+                || state.hasPrefix("update_settings") || state == "launch_update_prompt" {
                 return .logs
             }
             return .flash
@@ -29,7 +32,9 @@ enum UIDemo {
         let env = ProcessInfo.processInfo.environment
         if env["MIOS_UI_DEMO_LOG_SECTION"] == "about" { return .about }
         let state = env["MIOS_UI_DEMO_STATE"] ?? ""
-        if state.hasPrefix("update_about") || state.hasPrefix("update_up_to_date") || state.hasPrefix("update_settings") {
+        if state == "theme_update_about" { return .about }
+        if state.hasPrefix("update_about") || state.hasPrefix("update_up_to_date")
+            || state.hasPrefix("update_settings") || state == "launch_update_prompt" {
             return .about
         }
         #endif
@@ -57,8 +62,11 @@ enum UIDemo {
 
     static var initialThemeScrollAnchor: String? {
         #if DEBUG
-        let anchor = ProcessInfo.processInfo.environment["MIOS_UI_DEMO_THEME_ANCHOR"]
-        return (anchor?.isEmpty ?? true) ? nil : anchor
+        if let anchor = ProcessInfo.processInfo.environment["MIOS_UI_DEMO_THEME_ANCHOR"] {
+            return anchor.isEmpty ? nil : anchor
+        }
+        let state = ProcessInfo.processInfo.environment["MIOS_UI_DEMO_STATE"] ?? ""
+        return state.hasPrefix("theme_update") && state != "theme_update_about" ? "theme-builtin" : nil
         #else
         return nil
         #endif
@@ -510,7 +518,7 @@ enum UIDemo {
             model.applyDemoFlashGuard("resumed_failed")
         case "input_inject":
             if let theme = AppModel.availableBuiltinThemes.first,
-               let url = AppModel.bundledURL(theme.rawValue, "ntm"),
+               let url = AppModel.effectiveBuiltinThemeURL(for: theme),
                let data = try? Data(contentsOf: url) {
                 model.simulatorRequest = ThemeSimulatorRequest(themeName: theme.title,
                                                                data: data,
@@ -518,7 +526,7 @@ enum UIDemo {
             }
         case "gesture_hint":
             if let theme = AppModel.availableBuiltinThemes.first,
-               let url = AppModel.bundledURL(theme.rawValue, "ntm"),
+               let url = AppModel.effectiveBuiltinThemeURL(for: theme),
                let data = try? Data(contentsOf: url) {
                 model.simulatorRequest = ThemeSimulatorRequest(themeName: theme.title,
                                                                data: data,
@@ -526,7 +534,7 @@ enum UIDemo {
             }
         case "tour_export":
             if let theme = AppModel.availableBuiltinThemes.first,
-               let url = AppModel.bundledURL(theme.rawValue, "ntm"),
+               let url = AppModel.effectiveBuiltinThemeURL(for: theme),
                let data = try? Data(contentsOf: url) {
                 model.tourExportRequest = TourExportRequest(themeName: theme.title, data: data)
             }
@@ -608,7 +616,7 @@ enum UIDemo {
             model.shareSheetRequest = .scan
         case "theme_share_preview":
             let data = AppModel.availableBuiltinThemes.first
-                .flatMap { AppModel.bundledURL($0.rawValue, "ntm") }
+                .flatMap { AppModel.effectiveBuiltinThemeURL(for: $0) }
                 .flatMap { try? Data(contentsOf: $0) }
             if let data = data,
                let url = URL(string: "https://example.com/eva_system01.ntm"),
@@ -626,7 +634,7 @@ enum UIDemo {
             model.refreshTelemetryRecordings()
             if let recording = model.telemetryRecordings.first(where: { $0.isSynthetic }),
                let theme = AppModel.availableBuiltinThemes.first,
-               let url = AppModel.bundledURL(theme.rawValue, "ntm"),
+               let url = AppModel.effectiveBuiltinThemeURL(for: theme),
                let data = try? Data(contentsOf: url) {
                 model.simulatorRequest = ThemeSimulatorRequest(themeName: theme.title,
                                                                data: data,
@@ -638,7 +646,7 @@ enum UIDemo {
             }
         case "copilot":
             if let theme = AppModel.availableBuiltinThemes.first,
-               let url = AppModel.bundledURL(theme.rawValue, "ntm"),
+               let url = AppModel.effectiveBuiltinThemeURL(for: theme),
                let data = try? Data(contentsOf: url) {
                 model.simulatorRequest = ThemeSimulatorRequest(themeName: theme.title,
                                                                data: data,
@@ -653,8 +661,11 @@ enum UIDemo {
                                                                data: nil,
                                                                failureMessage: nil)
         case "update_available", "update_force", "update_route", "update_downloading",
-             "update_up_to_date", "update_about", "update_settings":
+             "update_up_to_date", "update_about", "update_settings", "launch_update_prompt":
             model.applyDemoAppUpdate(ProcessInfo.processInfo.environment["MIOS_UI_DEMO_STATE"] ?? "")
+        case "theme_update_badge", "theme_update_prompt", "theme_update_progress",
+             "theme_update_updated", "theme_update_about":
+            model.applyDemoBundledThemeUpdate(ProcessInfo.processInfo.environment["MIOS_UI_DEMO_STATE"] ?? "")
         case "preflash_green":
             model.applyDemoVehicleHealthCheck("green")
         case "preflash_yellow":
@@ -706,8 +717,8 @@ enum UIDemo {
             let themes = AppModel.availableBuiltinThemes
             let themeA = themes.first ?? .eva
             let themeB = themes.first(where: { $0 != themeA }) ?? .bmw
-            let dataA = AppModel.bundledURL(themeA.rawValue, "ntm").flatMap { try? Data(contentsOf: $0) }
-            let dataB = AppModel.bundledURL(themeB.rawValue, "ntm").flatMap { try? Data(contentsOf: $0) }
+            let dataA = AppModel.effectiveBuiltinThemeURL(for: themeA).flatMap { try? Data(contentsOf: $0) }
+            let dataB = AppModel.effectiveBuiltinThemeURL(for: themeB).flatMap { try? Data(contentsOf: $0) }
             model.simulatorRequest = ThemeSimulatorRequest(
                 themeName: themeA.title,
                 data: dataA,
@@ -729,7 +740,7 @@ enum UIDemo {
 
     @MainActor private static func demoShareAsset(_ model: AppModel) -> ThemeShareAsset? {
         guard let theme = AppModel.availableBuiltinThemes.first,
-              let url = AppModel.bundledURL(theme.rawValue, "ntm"),
+              let url = AppModel.effectiveBuiltinThemeURL(for: theme),
               let data = try? Data(contentsOf: url) else { return nil }
         return model.makeShareAsset(themeName: theme.title,
                                     fileName: "\(theme.rawValue).ntm",

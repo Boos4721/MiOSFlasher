@@ -34,16 +34,15 @@ extension AppModel {
 
     // MARK: - Check
 
-    /// 启动时自动检查（默认开启，24 小时节流）。手动检查不受节流限制。
+    /// 启动时自动检查：每次启动都检查（已移除 24 小时节流），
+    /// 仅受「自动检查更新」开关控制；手动检查不受限制。
     func autoCheckAppUpdateIfNeeded() {
         #if DEBUG
         if ProcessInfo.processInfo.environment["MIOS_UI_DEMO"] == "1" { return }
         #endif
         guard appUpdateState != .checking else { return }
-        // 强制更新被「稍后」后，下次启动必须再次提示（不受 24 小时节流限制）。
-        let cachedForced = appUpdateStore.cachedInfo().map { $0.isForceUpdate(currentBuild: AppModel.appBuild) } ?? false
-        guard appUpdateStore.shouldAutoCheck() || cachedForced else { return }
-        log("\(Self.appUpdateTag) \(cachedForced ? "缓存的强制更新仍在生效" : "距上次检查已超过 24 小时")，自动检查更新")
+        guard LaunchUpdatePolicy.shouldAutoCheck(autoCheckEnabled: appUpdateStore.autoCheckEnabled) else { return }
+        log("\(Self.appUpdateTag) 启动自动检查更新（每次启动）")
         Task { await checkForAppUpdate(manual: false) }
     }
 
@@ -55,7 +54,7 @@ extension AppModel {
                                                         preferredRoute: appUpdateRoute)
         switch outcome {
         case .success(let info):
-            // 只有成功检查才推进 24 小时节流；完全失败时下次启动会重试。
+            // 记录上次成功检查时间（用于界面展示）；每次启动仍会重新检查。
             appUpdateStore.markChecked()
             appUpdateLastCheckAt = appUpdateStore.lastCheckAt
             appUpdateStore.saveCache(info)
@@ -78,15 +77,19 @@ extension AppModel {
             case .none: digestNote = " · 未提供摘要，下载后需二次确认"
             }
             log("\(Self.appUpdateTag) 最新版本 \(info.displayVersion)（tag \(info.tag)）· 当前 build \(AppModel.appBuild)" + digestNote)
-            presentAppUpdatePromptIfNeeded(info: info, policy: policy, force: manual)
+            presentAppUpdatePromptIfNeeded(info: info, policy: policy, force: manual, automatic: !manual)
         case .failure(let message):
             if let cached = appUpdateStore.cachedInfo() {
                 let forced = cached.isForceUpdate(currentBuild: AppModel.appBuild)
                 appUpdateState = .cached(cached, forced: forced)
                 log("[WARN] \(Self.appUpdateTag) 检查失败（\(message)），使用缓存版本 \(cached.displayVersion)")
-                presentAppUpdatePromptIfNeeded(info: cached,
-                                               policy: appUpdateStore.promptPolicy(for: cached, currentBuild: AppModel.appBuild),
-                                               force: manual)
+                if LaunchUpdatePolicy.shouldSurfaceFailure(manual: manual) {
+                    presentAppUpdatePromptIfNeeded(info: cached,
+                                                   policy: appUpdateStore.promptPolicy(for: cached, currentBuild: AppModel.appBuild),
+                                                   force: manual)
+                } else {
+                    log("\(Self.appUpdateTag) 自动检查失败已静默处理（不弹窗）")
+                }
             } else {
                 appUpdateState = .failed(message)
                 log("[WARN] \(Self.appUpdateTag) 检查失败: \(message)")
@@ -94,12 +97,15 @@ extension AppModel {
         }
     }
 
-    private func presentAppUpdatePromptIfNeeded(info: AppUpdateInfo, policy: AppUpdatePromptPolicy, force: Bool = false) {
+    private func presentAppUpdatePromptIfNeeded(info: AppUpdateInfo,
+                                                policy: AppUpdatePromptPolicy,
+                                                force: Bool = false,
+                                                automatic: Bool = false) {
         guard policy != .none else { return }
         guard force || !appUpdatePromptedBuilds.contains(info.versionCode) else { return }
         appUpdatePromptedBuilds.insert(info.versionCode)
         resetInactiveAppUpdateDownload()
-        appUpdatePrompt = AppUpdatePromptRequest(info: info, forced: policy == .forced)
+        appUpdatePrompt = AppUpdatePromptRequest(info: info, forced: policy == .forced, automatic: automatic)
         log("\(Self.appUpdateTag) 弹出更新提示: \(info.displayVersion)" + (policy == .forced ? "（强制更新 min-build: \(info.minimumBuild)）" : ""))
     }
 
@@ -272,6 +278,10 @@ extension AppModel {
         case "update_available":
             appUpdateState = .available(optionalInfo, forced: false)
             appUpdatePrompt = AppUpdatePromptRequest(info: optionalInfo, forced: false)
+        case "launch_update_prompt":
+            // 启动自动检查命中新版本的演示状态（与 update_available 相同，但标注「启动自动检查」）。
+            appUpdateState = .available(optionalInfo, forced: false)
+            appUpdatePrompt = AppUpdatePromptRequest(info: optionalInfo, forced: false, automatic: true)
         case "update_force":
             appUpdateState = .available(forcedInfo, forced: true)
             appUpdatePrompt = AppUpdatePromptRequest(info: forcedInfo, forced: true)
@@ -303,6 +313,14 @@ struct AppUpdatePromptRequest: Identifiable, Equatable {
     let id = UUID()
     let info: AppUpdateInfo
     let forced: Bool
+    /// 启动自动检查触发（界面标注「启动自动检查」）。
+    var automatic: Bool = false
+
+    init(info: AppUpdateInfo, forced: Bool, automatic: Bool = false) {
+        self.info = info
+        self.forced = forced
+        self.automatic = automatic
+    }
 }
 
 enum AppUpdateState: Equatable {

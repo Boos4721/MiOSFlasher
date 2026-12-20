@@ -221,7 +221,7 @@ extension AppModel {
 
     /// 从内置主题打开分享面板（读取内置资源字节并计算 SHA-256）。
     func openThemeShare(builtinTheme theme: BuiltinTheme) {
-        guard let url = AppModel.bundledURL(theme.rawValue, "ntm") else {
+        guard let url = AppModel.effectiveBuiltinThemeURL(for: theme) else {
             notice = "内置 \(theme.title) 主题缺失，无法分享。"
             return
         }

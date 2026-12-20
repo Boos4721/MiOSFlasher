@@ -18,7 +18,7 @@ struct AppUpdateSheet: View {
                     if model.appUpdateDownload.isOpen {
                         AppUpdateDownloadView(info: prompt.info, forced: prompt.forced)
                     } else {
-                        AppUpdatePromptView(info: prompt.info, forced: prompt.forced)
+                        AppUpdatePromptView(info: prompt.info, forced: prompt.forced, automatic: prompt.automatic)
                     }
                 }
                 .padding(Layout.screenPadding)
@@ -41,10 +41,15 @@ struct AppUpdatePromptView: View {
     @EnvironmentObject private var model: AppModel
     let info: AppUpdateInfo
     let forced: Bool
+    var automatic: Bool = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             header
+            if automatic {
+                StatusBadge(text: "启动自动检查", icon: "arrow.clockwise", color: Palette.toneB)
+                    .accessibilityIdentifier("update-launch-badge")
+            }
             versionCard
             if !info.notesSummary.isEmpty {
                 notesCard
@@ -553,7 +558,7 @@ struct AppUpdateCard: View {
     }
 
     private var autoCheckSummary: String {
-        let base = "默认开启，启动时最多每 24 小时检查一次"
+        let base = "默认开启，每次启动自动检查应用与内置主题更新"
         guard let last = model.appUpdateLastCheckAt else { return base + " · 尚未检查" }
         return base + " · 上次 " + Self.dateText(last)
     }

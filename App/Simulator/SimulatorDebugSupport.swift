@@ -36,7 +36,7 @@ final class SimulatorDebugCapture {
         let themeURL: URL?
         if spec.hasPrefix("builtin:") {
             let name = String(spec.dropFirst("builtin:".count))
-            themeURL = AppModel.bundledURL(name, "ntm")
+            themeURL = AppModel.effectiveBundledThemeURL(name: name)
         } else if spec.hasPrefix("doc:") {
             let name = String(spec.dropFirst("doc:".count))
             themeURL = docs.appendingPathComponent(name)

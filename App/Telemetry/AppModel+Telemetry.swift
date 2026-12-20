@@ -210,7 +210,7 @@ extension AppModel {
 
     func openSimulatorReplay(recording: TelemetryRecording,
                              builtinTheme theme: BuiltinTheme) {
-        guard let url = AppModel.bundledURL(theme.rawValue, "ntm") else {
+        guard let url = AppModel.effectiveBuiltinThemeURL(for: theme) else {
             notice = "内置 \(theme.title) 主题缺失，无法回放。"
             return
         }
@@ -242,7 +242,7 @@ extension AppModel {
         case .builtin(let builtin):
             Task {
                 let data = await Task.detached(priority: .userInitiated) {
-                    AppModel.bundledURL(builtin.rawValue, "ntm").flatMap { try? Data(contentsOf: $0) }
+                    AppModel.effectiveBuiltinThemeURL(for: builtin).flatMap { try? Data(contentsOf: $0) }
                 }.value
                 self.simulatorRequest = ThemeSimulatorRequest(
                     themeName: builtin.title,

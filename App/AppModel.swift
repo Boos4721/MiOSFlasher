@@ -91,6 +91,7 @@ struct FirmwareAsset: Sendable {
 
 enum BuiltinTheme: String, CaseIterable, Identifiable, Sendable {
     case minimal = "pure_minimal"
+    case island = "pure_island"
     case eva = "eva_system01"
     case bmw = "bmw_id8"
     case ktm = "ktm_track_big"
@@ -100,6 +101,7 @@ enum BuiltinTheme: String, CaseIterable, Identifiable, Sendable {
     var title: String {
         switch self {
         case .minimal: return "简约 · pure_minimal"
+        case .island: return "岛屿 · pure_island"
         case .eva: return "EVA 战术蜂窝"
         case .bmw: return "BMW iDrive 8"
         case .ktm: return "KTM 赛道·大数字"
@@ -355,6 +357,16 @@ final class AppModel: ObservableObject {
     var appUpdateDownloadTask: Task<Void, Never>?
     var appUpdatePromptedBuilds: Set<Int> = []
 
+    // MARK: Bundled theme updates (build35)
+    @Published var bundledThemeUpdateStates: [String: BundledThemeUpdateState] = [:]
+    @Published var bundledThemeUpdatePrompt: BundledThemeUpdatePromptRequest?
+    @Published var bundledThemeUpdateChecking = false
+    @Published var bundledThemeUpdateLastCheckAt: Date?
+    @Published var bundledThemeUpdatedRecords: [String: BundledThemeStoredRecord] = [:]
+    let bundledThemeUpdatePreferences = BundledThemeUpdatePreferences()
+    var bundledThemeUpdateTask: Task<Void, Never>?
+    var bundledThemeUpdatePromptedVersions: Set<String> = []
+
     // MARK: internals
     private let session = VehicleSession()
     private let keyStore = PairingKeyStore()
@@ -430,21 +442,76 @@ final class AppModel: ObservableObject {
     }
     /// 随 App 内置的自制主题清单（builtin-themes/builtin-themes.json），
     /// 与上游 assets.json 分开维护：上游清单管固件与上游主题，本清单管自制内置主题。
-    nonisolated static let builtinThemesManifest: [String: Int] = {
+    /// 清单同时记录内置版本、SHA-256 与 CRC32，供主题卡显示与发布一致性测试使用。
+    struct BuiltinThemeIndexInfo: Sendable {
+        let name: String
+        let title: String?
+        let version: String?
+        let size: Int
+        let sha256: String?
+        let crc32: String?
+        let manifest: String?
+    }
+
+    nonisolated static let builtinThemesIndex: [String: BuiltinThemeIndexInfo] = {
         guard let url = bundledURL("builtin-themes", "json"),
               let data = try? Data(contentsOf: url),
               let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let themes = root["themes"] as? [[String: Any]] else { return [:] }
-        var sizes: [String: Int] = [:]
+        var entries: [String: BuiltinThemeIndexInfo] = [:]
         for theme in themes {
-            if let name = theme["name"] as? String, let size = theme["size"] as? Int {
-                sizes[name] = size
-            }
+            guard let name = theme["name"] as? String, let size = theme["size"] as? Int else { continue }
+            entries[name] = BuiltinThemeIndexInfo(name: name,
+                                                  title: theme["title"] as? String,
+                                                  version: theme["version"] as? String,
+                                                  size: size,
+                                                  sha256: theme["sha256"] as? String,
+                                                  crc32: theme["crc32"] as? String,
+                                                  manifest: theme["manifest"] as? String)
         }
-        return sizes
+        return entries
     }()
+    nonisolated static let builtinThemesManifest: [String: Int] = builtinThemesIndex.mapValues(\.size)
+
+    /// 内置主题更新沙盒存储（Application Support/MiOSFlasher/BundledThemeUpdates）。
+    nonisolated static let bundledThemeUpdateStore = BundledThemeUpdateStore()
+
+    /// 当前生效的内置主题 URL：校验通过的沙盒更新优先，内置副本回退。
+    nonisolated static func effectiveBuiltinThemeURL(for theme: BuiltinTheme) -> URL? {
+        effectiveBundledThemeURL(name: theme.rawValue)
+    }
+
+    nonisolated static func effectiveBundledThemeURL(name: String) -> URL? {
+        if let updated = bundledThemeUpdateStore.validStoredURL(for: name) { return updated }
+        return bundledURL(name, "ntm")
+    }
+
+    /// 解析当前生效副本（沙盒更新或内置）及 SHA-256，用于更新比较。
+    nonisolated static func resolveBundledTheme(name: String) -> BundledThemeResolution? {
+        bundledThemeUpdateStore.resolve(name: name, bundledURL: bundledURL(name, "ntm"))
+    }
+
+    nonisolated static func bundledThemeVersion(for theme: BuiltinTheme) -> String? {
+        bundledThemeVersion(forName: theme.rawValue)
+    }
+
+    nonisolated static func bundledThemeVersion(forName name: String) -> String? {
+        builtinThemesIndex["\(name).ntm"]?.version
+    }
+
+    /// 代码中登记的可更新内置主题：pure_minimal 当前生效；
+    /// pure_island 为预留槽位，只有其内置文件存在时才激活。
+    nonisolated static var updatableBundledThemes: [BundledThemeCatalogEntry] {
+        BundledThemeCatalog.updatableThemes { fileName in
+            let base = (fileName as NSString).deletingPathExtension
+            return bundledURL(base, "ntm") != nil
+        }
+    }
 
     nonisolated static func hasBundledTheme(_ theme: BuiltinTheme) -> Bool {
+        // 沙盒更新副本已通过大小/SHA-256/CRC32/NTM 包结构校验，直接视为可用；
+        // 即使新版本大小与内置索引不同也不影响可用性。
+        if bundledThemeUpdateStore.validStoredURL(for: theme.rawValue) != nil { return true }
         guard let url = bundledURL(theme.rawValue, "ntm") else { return false }
         if bundledAssetsManifest?.asset(named: "\(theme.rawValue).ntm") != nil {
             return true
@@ -508,6 +575,7 @@ final class AppModel: ObservableObject {
         autoConnectRememberedVehicle = vehicleMemory.autoConnectEnabled
         autoJoinHotspotAfterRead = hotspotPreferences.autoJoinEnabled
         loadAppUpdatePreferences()
+        loadBundledThemeUpdatePreferences()
         shareHistory = shareHistoryStore.load()
         log("miosflasher iOS v\(AppModel.appVersion) 初始化完成")
         if AppModel.bundledAssetsManifest == nil {
@@ -523,7 +591,13 @@ final class AppModel: ObservableObject {
             log("未内置主题包，请在「导入 .ntm」或 Documents 目录导入主题")
         } else {
             for theme in AppModel.availableBuiltinThemes {
-                log("内置主题: \(theme.rawValue).ntm (\(theme.title))")
+                if let record = bundledThemeUpdatedRecords[theme.rawValue] {
+                    log("内置主题: \(theme.rawValue).ntm (\(theme.title)) · 已更新 v\(record.version)")
+                } else if let version = AppModel.bundledThemeVersion(for: theme) {
+                    log("内置主题: \(theme.rawValue).ntm (\(theme.title)) · 内置 v\(version)")
+                } else {
+                    log("内置主题: \(theme.rawValue).ntm (\(theme.title))")
+                }
             }
         }
     }
@@ -2294,7 +2368,7 @@ final class AppModel: ObservableObject {
     /// 在离线模拟器中打开内置主题：从 App 包读取 .ntm 资源。
     func openSimulator(builtinTheme theme: BuiltinTheme, autoPlayTour: Bool = false) {
         log("打开主题模拟器: \(theme.fileLabel)（\(autoPlayTour ? "演示视频" : "手动模拟")）")
-        guard let url = AppModel.bundledURL(theme.rawValue, "ntm") else {
+        guard let url = AppModel.effectiveBuiltinThemeURL(for: theme) else {
             simulatorRequest = ThemeSimulatorRequest(
                 themeName: theme.title,
                 data: nil,
@@ -2328,7 +2402,7 @@ final class AppModel: ObservableObject {
 
     /// 一键体检内置主题（只读，永不修改/刷写/启用）。
     func runHealthCheck(builtinTheme theme: BuiltinTheme) {
-        guard let url = AppModel.bundledURL(theme.rawValue, "ntm") else {
+        guard let url = AppModel.effectiveBuiltinThemeURL(for: theme) else {
             healthCheckRequest = ThemeHealthCheckRequest(themeName: theme.title,
                                                          data: nil,
                                                          failureMessage: "内置 \(theme.title) 主题缺失，无法体检。")
@@ -2361,7 +2435,7 @@ final class AppModel: ObservableObject {
     // MARK: - Tour MP4 export (F7)
 
     func exportTourVideo(builtinTheme theme: BuiltinTheme) {
-        guard let url = AppModel.bundledURL(theme.rawValue, "ntm") else {
+        guard let url = AppModel.effectiveBuiltinThemeURL(for: theme) else {
             notice = "内置 \(theme.title) 主题缺失，无法导出演示视频。"
             return
         }
@@ -2499,7 +2573,7 @@ final class AppModel: ObservableObject {
             let label: String
             switch source {
             case .builtin(let theme):
-                guard let url = bundledURL(theme.rawValue, "ntm") else {
+                guard let url = effectiveBuiltinThemeURL(for: theme) else {
                     throw NinebotError.validation("内置 \(theme.title) 主题缺失，请改用本地主题导入")
                 }
                 data = [UInt8](try Data(contentsOf: url))
