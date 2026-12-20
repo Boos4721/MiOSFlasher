@@ -330,6 +330,17 @@ final class AppModel: ObservableObject {
     /// 导入结果提示：非 nil 时界面上弹窗，避免「点了没反应」看不出失败原因。
     @Published var notice: String?
 
+    // MARK: App update check (build31)
+    @Published var appUpdateState: AppUpdateState = .idle
+    @Published var appUpdatePrompt: AppUpdatePromptRequest?
+    @Published var appUpdateDownload: AppUpdateDownloadState = .idle
+    @Published var appUpdateAutoCheck = true
+    @Published var appUpdateRoute: AppDownloadRoute = .default
+    @Published var appUpdateLastCheckAt: Date?
+    let appUpdateStore = AppUpdateStore()
+    var appUpdateDownloadTask: Task<Void, Never>?
+    var appUpdatePromptedBuilds: Set<Int> = []
+
     // MARK: Build-folder hot reload (F2)
     @Published var watchFolderName: String?
     @Published var watchedThemes: [WatchedThemeEntry] = []
@@ -472,6 +483,7 @@ final class AppModel: ObservableObject {
         rememberedVehicleSerial = vehicleMemory.rememberedSerial
         autoConnectRememberedVehicle = vehicleMemory.autoConnectEnabled
         autoJoinHotspotAfterRead = hotspotPreferences.autoJoinEnabled
+        loadAppUpdatePreferences()
         log("miosflasher iOS v\(AppModel.appVersion) 初始化完成")
         if AppModel.bundledAssetsManifest == nil {
             log("[WARN] 未找到 assets.json：内置固件/主题视为未内置，请重新生成工程或本地导入")
@@ -553,6 +565,11 @@ final class AppModel: ObservableObject {
         Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "?"
     }
 
+    /// App 构建号（Info.plist CFBundleVersion），更新比较以它为准。
+    nonisolated static var appBuild: Int {
+        Int(Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "") ?? 0
+    }
+
     /// 上游固件版本标签（如上游 release 名），从 assets.json 派生，禁止硬编码版本号。
     nonisolated static var firmwareReleaseLabel: String {
         bundledAssetsManifest?.upstream.release ?? "（版本未知）"
@@ -563,6 +580,8 @@ final class AppModel: ObservableObject {
         let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "?"
         return "build \(version)"
     }
+
+    var appBuildNumber: Int { AppModel.appBuild }
 
     /// 扫描 App 自己的 Documents（含 Inbox）目录，列出可直接导入的 .bin / .ntm。
     /// Info.plist 里 UIFileSharingEnabled = true，所以用户可以在

@@ -11,7 +11,7 @@ public struct ParsedReleaseTag: Equatable, Sendable {
         self.build = build
     }
 
-    /// 规范化 tag，如 `v1.6.2-build31`。
+    /// 规范化 tag，形如 `v<upstream>-build<N>`。
     public var canonicalTag: String { "v\(versionName)-build\(build)" }
 
     public var assetName: String {

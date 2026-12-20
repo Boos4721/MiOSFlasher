@@ -47,6 +47,7 @@ struct ContentView: View {
             #if DEBUG
             SimulatorDebugCapture.shared.runIfRequested()
             #endif
+            model.autoCheckAppUpdateIfNeeded()
         }
         .alert("导入结果",
                isPresented: Binding(get: { model.notice != nil },
@@ -101,6 +102,9 @@ struct ContentView: View {
         }
         .sheet(item: $model.shareSheetRequest) { mode in
             ThemeShareSheet(mode: mode)
+        }
+        .sheet(item: $model.appUpdatePrompt) { prompt in
+            AppUpdateSheet(prompt: prompt)
         }
     }
 

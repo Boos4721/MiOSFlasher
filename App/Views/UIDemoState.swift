@@ -7,13 +7,41 @@ import MiOSFlasherCore
 enum UIDemo {
     static var initialTab: AppTab {
         #if DEBUG
-        switch ProcessInfo.processInfo.environment["MIOS_UI_DEMO_TAB"] {
+        let env = ProcessInfo.processInfo.environment
+        switch env["MIOS_UI_DEMO_TAB"] {
         case "themes": return .themes
         case "logs": return .logs
-        default: return .flash
+        default:
+            let state = env["MIOS_UI_DEMO_STATE"] ?? ""
+            if state.hasPrefix("update_about") || state.hasPrefix("update_up_to_date") || state.hasPrefix("update_settings") {
+                return .logs
+            }
+            return .flash
         }
         #else
         return .flash
+        #endif
+    }
+
+    /// 日志页分区：默认「运行日志」，`MIOS_UI_DEMO_LOG_SECTION=about` 或更新类演示状态打开「关于与更新」。
+    static var initialLogSection: LogSection {
+        #if DEBUG
+        let env = ProcessInfo.processInfo.environment
+        if env["MIOS_UI_DEMO_LOG_SECTION"] == "about" { return .about }
+        let state = env["MIOS_UI_DEMO_STATE"] ?? ""
+        if state.hasPrefix("update_about") || state.hasPrefix("update_up_to_date") || state.hasPrefix("update_settings") {
+            return .about
+        }
+        #endif
+        return .logs
+    }
+
+    /// 应用更新演示：设置面板展开（仅 DEBUG）。
+    static var updateSettingsExpanded: Bool {
+        #if DEBUG
+        ProcessInfo.processInfo.environment["MIOS_UI_DEMO_STATE"] == "update_settings"
+        #else
+        false
         #endif
     }
 
@@ -535,6 +563,9 @@ enum UIDemo {
             model.healthCheckRequest = ThemeHealthCheckRequest(themeName: "EVA 战术蜂窝",
                                                                data: nil,
                                                                failureMessage: nil)
+        case "update_available", "update_force", "update_route", "update_downloading",
+             "update_up_to_date", "update_about", "update_settings":
+            model.applyDemoAppUpdate(ProcessInfo.processInfo.environment["MIOS_UI_DEMO_STATE"] ?? "")
         case "preflash_green":
             model.applyDemoVehicleHealthCheck("green")
         case "preflash_yellow":

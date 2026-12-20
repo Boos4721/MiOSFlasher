@@ -8,17 +8,32 @@ private struct LogExportItem: Identifiable {
     let url: URL
 }
 
+enum LogSection: String, CaseIterable, Identifiable {
+    case logs
+    case about
+
+    var id: String { rawValue }
+    var title: String { self == .logs ? "运行日志" : "关于与更新" }
+}
+
 struct LogScreen: View {
     @EnvironmentObject private var model: AppModel
     @State private var exportItem: LogExportItem?
+    @State private var section: LogSection = UIDemo.initialLogSection
 
     var body: some View {
         ZStack {
             Palette.bg.ignoresSafeArea()
             VStack(spacing: 12) {
-                header
-                logPanel
-                footer
+                sectionPicker
+                switch section {
+                case .logs:
+                    header
+                    logPanel
+                    footer
+                case .about:
+                    aboutContent
+                }
             }
             .padding(.horizontal, Layout.screenPadding)
             .padding(.top, 12)
@@ -27,6 +42,28 @@ struct LogScreen: View {
         .sheet(item: $exportItem) { item in
             ShareSheet(items: [item.url])
         }
+    }
+
+    private var sectionPicker: some View {
+        Picker("日志页分区", selection: $section) {
+            ForEach(LogSection.allCases) { item in
+                Text(item.title).tag(item)
+            }
+        }
+        .pickerStyle(.segmented)
+        .accessibilityIdentifier("log-section-picker")
+    }
+
+    private var aboutContent: some View {
+        ScrollView {
+            VStack(spacing: 12) {
+                AppUpdateCard()
+                footer
+                    .padding(.top, 4)
+            }
+            .padding(.bottom, 8)
+        }
+        .accessibilityIdentifier("about-scroll")
     }
 
     private var header: some View {
