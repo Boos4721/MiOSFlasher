@@ -16,6 +16,7 @@ public enum PreviewTourScene: Int, CaseIterable, Equatable, Sendable {
     case musicPage
     case batteryPage
     case phonePage
+    case nightMode
     case returnCruise
 
     public var title: String {
@@ -34,6 +35,7 @@ public enum PreviewTourScene: Int, CaseIterable, Equatable, Sendable {
         case .musicPage: return "音乐页"
         case .batteryPage: return "电量页"
         case .phonePage: return "电话页"
+        case .nightMode: return "夜间模式"
         case .returnCruise: return "回到驾驶舱"
         }
     }
@@ -276,6 +278,20 @@ public struct PreviewTour: Equatable, Sendable {
             } else {
                 state.callState = 2
                 state.callElapsedSeconds = t - 1.5
+            }
+        case .nightMode:
+            state.gear = .d
+            state.speedKmh = 42
+            // 白天 → 夜间 → 回到白天：展示 EXT281 昼夜配色切换。
+            if t < 1.0 {
+                state.weatherFlag = 1
+                state.weatherType = 1
+            } else if t < 2.0 {
+                state.weatherFlag = 0
+                state.weatherType = 1
+            } else {
+                state.weatherFlag = 1
+                state.weatherType = 1
             }
         case .returnCruise:
             state.gear = .d

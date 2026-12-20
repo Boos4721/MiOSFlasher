@@ -3,12 +3,13 @@ import XCTest
 
 final class TourVideoExportTests: XCTestCase {
     func testFrameCountAndDurationMath() {
-        // 15 scenes × 3 s = 45 s; 30 fps => 1350 frames.
+        // 16 scenes (incl. N1 night mode) × 3 s = 48 s; 30 fps => 1440 frames.
         let plan = TourVideoPlan()
         XCTAssertEqual(plan.sceneCount, PreviewTourScene.allCases.count)
+        XCTAssertEqual(plan.sceneCount, 16)
         XCTAssertEqual(plan.sceneDuration, 3.0, accuracy: 0.0001)
-        XCTAssertEqual(plan.frameCount, 1350)
-        XCTAssertEqual(plan.duration, 45.0, accuracy: 0.0001)
+        XCTAssertEqual(plan.frameCount, 1440)
+        XCTAssertEqual(plan.duration, 48.0, accuracy: 0.0001)
         XCTAssertEqual(plan.fps, 30)
         XCTAssertEqual(plan.frameInterval, 1.0 / 30.0, accuracy: 0.000001)
         XCTAssertEqual(plan.duration, Double(plan.frameCount) / Double(plan.fps), accuracy: 0.000001)
@@ -34,11 +35,12 @@ final class TourVideoExportTests: XCTestCase {
     }
 
     func testCaptionsFollowSceneTitleAndToggle() {
-        let withCaptions = TourVideoPlan(sceneCount: 15, sceneDuration: 3.0, fps: 30, includeCaptions: true)
+        let withCaptions = TourVideoPlan(sceneCount: 16, sceneDuration: 3.0, fps: 30, includeCaptions: true)
         XCTAssertEqual(withCaptions.caption(forFrame: 0), "驾驶舱巡航")
         XCTAssertEqual(withCaptions.caption(forFrame: 90), "全屏加速")
-        XCTAssertEqual(withCaptions.caption(forFrame: 1349), "回到驾驶舱")
-        let noCaptions = TourVideoPlan(sceneCount: 15, sceneDuration: 3.0, fps: 30, includeCaptions: false)
+        XCTAssertEqual(withCaptions.caption(forFrame: 1260), "夜间模式")
+        XCTAssertEqual(withCaptions.caption(forFrame: 1439), "回到驾驶舱")
+        let noCaptions = TourVideoPlan(sceneCount: 16, sceneDuration: 3.0, fps: 30, includeCaptions: false)
         XCTAssertNil(noCaptions.caption(forFrame: 0))
         XCTAssertNil(noCaptions.caption(forFrame: 90))
     }

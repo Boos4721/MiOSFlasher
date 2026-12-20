@@ -72,6 +72,7 @@ enum UIDemo {
         case "musicPage": scene = .musicPage
         case "batteryPage": scene = .batteryPage
         case "phonePage": scene = .phonePage
+        case "nightMode": scene = .nightMode
         case "returnCruise": scene = .returnCruise
         default: scene = nil
         }
@@ -133,14 +134,45 @@ enum UIDemo {
     }
     #endif
 
+    /// N1：模拟器打开时的 EXT281 日夜会话。默认跟随手机本地时间
+    /// （19:00–07:00 夜间），DEBUG 可用 MIOS_UI_DEMO_DAYNIGHT=night/day 固定演示。
+    static var simulatorDayNightSession: DayNightSession {
+        #if DEBUG
+        let env = ProcessInfo.processInfo.environment
+        switch env["MIOS_UI_DEMO_DAYNIGHT"] {
+        case "night": return DayNightSession(flag: 0, userOverrode: false)
+        case "day": return DayNightSession(flag: 1, userOverrode: false)
+        default: break
+        }
+        #endif
+        return DayNightSession()
+    }
+
+    /// N1: 截图演示状态（night / boost_night）直接指定 EXT281，视作用户已选择，
+    /// 避免打开模拟器后被时间默认值覆盖。
+    static var simulatorPinsUserDayNight: Bool {
+        #if DEBUG
+        let state = ProcessInfo.processInfo.environment["MIOS_UI_DEMO_SIM_STATE"]
+        return state == "night" || state == "boost_night"
+        #else
+        return false
+        #endif
+    }
+
     /// 模拟器初始状态（截图用），仅 DEBUG 生效。
     static var simulatorInitialState: ThemeSimulatorState {
         var state = ThemeSimulatorState.cockpitDefault
+        state.weatherFlag = simulatorDayNightSession.flag
         #if DEBUG
         switch ProcessInfo.processInfo.environment["MIOS_UI_DEMO_SIM_STATE"] {
         case "night":
             state.weatherFlag = 0
             state.weatherType = 12
+        case "boost_night":
+            state.weatherFlag = 0
+            state.weatherType = 12
+            state.gear = .x2
+            state.speedKmh = 94
         case "call":
             state.incomingCall = true
         case "navi":

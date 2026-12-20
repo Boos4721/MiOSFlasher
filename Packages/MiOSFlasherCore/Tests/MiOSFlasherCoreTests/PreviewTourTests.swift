@@ -9,9 +9,9 @@ final class PreviewTourTests: XCTestCase {
         XCTAssertEqual(scenes.map(\.title), [
             "驾驶舱巡航", "全屏加速", "换挡", "倒车", "充电",
             "来电响铃", "通话中", "音量 HUD", "转向/双闪", "导航投屏",
-            "设置页", "音乐页", "电量页", "电话页", "回到驾驶舱"
+            "设置页", "音乐页", "电量页", "电话页", "夜间模式", "回到驾驶舱"
         ])
-        XCTAssertEqual(scenes.map(\.rawValue), Array(0..<15))
+        XCTAssertEqual(scenes.map(\.rawValue), Array(0..<16))
         for scene in scenes {
             XCTAssertGreaterThanOrEqual(scene.duration, 2.5, "\(scene) duration too short")
             XCTAssertLessThanOrEqual(scene.duration, 3.0, "\(scene) duration too long")
@@ -323,7 +323,7 @@ final class PreviewTourTests: XCTestCase {
         tour.start(at: .navigation)
         XCTAssertEqual(tour.currentScene, .navigation)
         XCTAssertEqual(tour.currentState?.dockPage, .navigation)
-        let expected: [PreviewTourScene] = [.settingsPage, .musicPage, .batteryPage, .phonePage, .returnCruise]
+        let expected: [PreviewTourScene] = [.settingsPage, .musicPage, .batteryPage, .phonePage, .nightMode, .returnCruise]
         for scene in expected {
             tour.tick(dt: 3.0)
             XCTAssertEqual(tour.currentScene, scene)
@@ -448,5 +448,22 @@ final class PreviewTourTests: XCTestCase {
         XCTAssertEqual(tour.sceneElapsed, 1.9, accuracy: 0.0001)
         XCTAssertTrue(resumed.settings.editing)
         XCTAssertEqual(resumed.settings.value(forRow: 1), 2)
+    }
+
+    func testNightModeSceneFlipsExt281DayNightAndBack() {
+        var tour = PreviewTour(baseState: base)
+        tour.start(at: .nightMode)
+        let first = tour.currentState!
+        XCTAssertEqual(first.weatherFlag, 1, "scene starts in daytime")
+        XCTAssertEqual(ThemeSimulatorBridge.telemetry(for: first).weatherFlag, 1)
+        XCTAssertEqual(first.gear, .d)
+        let night = tour.tick(dt: 1.2)!
+        XCTAssertEqual(night.weatherFlag, 0, "middle of scene flips EXT281 to night")
+        XCTAssertEqual(ThemeSimulatorBridge.telemetry(for: night).weatherFlag, 0)
+        let back = tour.tick(dt: 1.2)!
+        XCTAssertEqual(back.weatherFlag, 1, "scene returns to daytime before the next scene")
+        XCTAssertEqual(tour.currentScene, .nightMode)
+        tour.tick(dt: 1.0)
+        XCTAssertEqual(tour.currentScene, .returnCruise)
     }
 }

@@ -12,6 +12,7 @@ struct ThemeSimulatorScreen: View {
     @State private var hotReloadToast: String?
     @State private var hotReloadToastTask: Task<Void, Never>?
     @State private var state = UIDemo.simulatorInitialState
+    @State private var dayNight = UIDemo.simulatorDayNightSession
     @State private var tour = PreviewTour(baseState: UIDemo.simulatorInitialState)
     @State private var tourTicker = Timer.publish(every: PreviewTour.tickInterval, on: .main, in: .common).autoconnect()
     @State private var popAnimating = false
@@ -96,6 +97,7 @@ struct ThemeSimulatorScreen: View {
             }
         }
         .onAppear {
+            syncDayNightOnOpen()
             engine.setPlaying(state.animationPlaying)
             engine.apply(state)
             loadRequestTheme()
@@ -144,6 +146,7 @@ struct ThemeSimulatorScreen: View {
             }
             tickGestureSmoothing()
             tickMusicClock()
+            tickDayNight()
         }
         .onReceive(replayTicker) { _ in
             tickReplay()
@@ -1385,13 +1388,18 @@ struct ThemeSimulatorScreen: View {
                         Text("白天模式（EXT281）")
                             .font(.footnote.weight(.semibold))
                             .foregroundColor(Palette.text)
-                        Text(state.weatherFlag == 1 ? "当前：白天配色" : "当前：夜间配色")
-                            .font(.caption2)
-                            .foregroundColor(Palette.textSecondary)
+                        HStack(spacing: 6) {
+                            Text(DayNightMode.paletteLabel(flag: state.weatherFlag))
+                                .font(.caption2)
+                                .foregroundColor(Palette.textSecondary)
+                            Text(dayNight.userOverrode ? "已手动选择" : "跟随本地时间 · 19:00–07:00 夜间")
+                                .font(.caption2.weight(.semibold))
+                                .foregroundColor(Palette.toneB)
+                        }
                     }
                 }
                 .tint(Palette.toneB)
-                .accessibilityLabel("白天模式 EXT281")
+                .accessibilityLabel("白天模式 EXT281，\(DayNightMode.paletteLabel(flag: state.weatherFlag))")
             }
         }
     }
@@ -1708,7 +1716,41 @@ struct ThemeSimulatorScreen: View {
 
     private var dayModeBinding: Binding<Bool> {
         Binding(get: { state.weatherFlag == 1 },
-                set: { state.weatherFlag = $0 ? 1 : 0 })
+                set: { setUserDayNight(isDay: $0) })
+    }
+
+    // MARK: Day/night default (N1)
+
+    /// 打开模拟器：EXT281 默认跟随手机本地时间（19:00–07:00 夜间），
+    /// 之后用户手动切换则保持到本次模拟器关闭。
+    private func syncDayNightOnOpen() {
+        if UIDemo.simulatorPinsUserDayNight {
+            dayNight = DayNightSession(flag: state.weatherFlag, userOverrode: true)
+            return
+        }
+        let session = UIDemo.simulatorDayNightSession
+        dayNight = session
+        if state.weatherFlag != session.flag {
+            state.weatherFlag = session.flag
+        }
+    }
+
+    private func setUserDayNight(isDay: Bool) {
+        dayNight.setUserFlag(isDay ? 1 : 0)
+        state.weatherFlag = isDay ? 1 : 0
+    }
+
+    /// 未手动切换且不在巡览/回放/暂停场景中时，随时间窗口刷新默认值。
+    private func tickDayNight() {
+        guard !dayNight.userOverrode, tour.status == .inactive, !replayActive else { return }
+        var next = dayNight
+        next.refreshForTime(date: Date())
+        if next != dayNight {
+            dayNight = next
+        }
+        if state.weatherFlag != next.flag {
+            state.weatherFlag = next.flag
+        }
     }
 
     private func togglePlaying() {
