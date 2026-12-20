@@ -57,6 +57,15 @@ public struct ThemeSimulatorState: Equatable, Sendable {
     public var speedKmh: Double
     public var gear: ThemeSimulatorGear
     public var batteryPercent: Double
+    /// Odometer reading fed to NR_ODO via the bridge payload.
+    public var odoKm: Double
+    /// Trip distance fed to NR_TRIP via the bridge payload.
+    public var tripKm: Double
+    /// Battery pack voltage (V) when known; nil omits `bat_volt_v` from the payload.
+    public var batVoltV: Double?
+    /// Wall-clock hour/minute shown on the dashboard (0...23 / 0...59).
+    public var clockHour: Int
+    public var clockMinute: Int
     public var charging: Bool
     public var turnLeft: Bool
     public var turnRight: Bool
@@ -112,10 +121,18 @@ public struct ThemeSimulatorState: Equatable, Sendable {
     public var bootSkip: Int
     /// 单调递增的设置编辑确认脉冲令牌（0→1 至少一帧→0 的 set_edit 脉冲）。
     public var settingsEditPulse: Int
+    /// READY 手动覆盖：nil = 随档位（P/H 关、骑行档开）；非 nil = 用户手动指定，
+    /// 换档时由 UI 清除覆盖回到随档位。经 bridge 下发 NR_READY。
+    public var readyOverride: Bool?
 
     public init(speedKmh: Double = 0,
                 gear: ThemeSimulatorGear = .p,
                 batteryPercent: Double = 76,
+                odoKm: Double = 23720,
+                tripKm: Double = 25.5,
+                batVoltV: Double? = nil,
+                clockHour: Int = 15,
+                clockMinute: Int = 7,
                 charging: Bool = false,
                 turnLeft: Bool = false,
                 turnRight: Bool = false,
@@ -149,10 +166,16 @@ public struct ThemeSimulatorState: Equatable, Sendable {
                 powerState: ThemeSimulatorPowerState = .on,
                 bootRequest: Int = 0,
                 bootSkip: Int = 0,
-                settingsEditPulse: Int = 0) {
+                settingsEditPulse: Int = 0,
+                readyOverride: Bool? = nil) {
         self.speedKmh = speedKmh
         self.gear = gear
         self.batteryPercent = batteryPercent
+        self.odoKm = odoKm
+        self.tripKm = tripKm
+        self.batVoltV = batVoltV
+        self.clockHour = clockHour
+        self.clockMinute = clockMinute
         self.charging = charging
         self.turnLeft = turnLeft
         self.turnRight = turnRight
@@ -187,6 +210,16 @@ public struct ThemeSimulatorState: Equatable, Sendable {
         self.bootRequest = bootRequest
         self.bootSkip = bootSkip
         self.settingsEditPulse = settingsEditPulse
+        self.readyOverride = readyOverride
+    }
+
+    /// 生效的 READY：手动覆盖优先，否则随档位（P/H 关，其余开）。
+    public var effectiveReady: Bool {
+        if let readyOverride { return readyOverride }
+        switch gear {
+        case .p, .h: return false
+        case .r, .a, .e, .c, .d, .f, .s, .x1, .x2: return true
+        }
     }
 
     /// 生效的充电状态：关机不充电；待机充电恒为充电；开机跟随充电开关。
@@ -222,6 +255,8 @@ public struct ThemeSimulatorTelemetry: Equatable, Sendable {
     public let powerW: Double
     public let peakPwrW: Double
     public let batPct: Double
+    /// Battery pack voltage (V); encoded as `bat_volt_v` only when non-nil.
+    public let batVoltV: Double?
     public let rangeKm: Double
     public let nosPct: Double
     public let gearId: Int
@@ -296,6 +331,7 @@ extension ThemeSimulatorTelemetry: Encodable {
         case powerW = "power_w"
         case peakPwrW = "peak_pwr_w"
         case batPct = "bat_pct"
+        case batVoltV = "bat_volt_v"
         case rangeKm = "range_km"
         case nosPct = "nos_pct"
         case gearId = "gear_id"
@@ -487,34 +523,41 @@ public enum ThemeSimulatorBridge {
 
     public static func telemetry(for state: ThemeSimulatorState) -> ThemeSimulatorTelemetry {
         let gearId = state.gear.gearId
-        let ready: Double
+        // READY：默认随档位（P/H 关、骑行档开），用户可手动覆盖（readyOverride）。
+        let ready: Double = state.effectiveReady ? 1 : 0
         let hill: Double
         let reverseState: Int
         switch state.gear {
         case .p:
-            ready = 0; hill = 0; reverseState = 0
+            hill = 0; reverseState = 0
         case .h:
-            ready = 0; hill = 1; reverseState = 0
+            hill = 1; reverseState = 0
         case .r:
-            // Reverse via EXT198: GEAR_ID stays D (3), READY=1, EXT198=1.
-            ready = 1; hill = 0; reverseState = 1
+            // Reverse via EXT198: GEAR_ID stays D (3), EXT198=1.
+            hill = 0; reverseState = 1
         case .a, .e, .c, .f, .d, .s, .x1, .x2:
-            ready = 1; hill = 0; reverseState = 0
+            hill = 0; reverseState = 0
         }
         let speed: Double
-        switch state.gear {
-        case .p, .h:
+        if !state.effectiveReady {
+            // 未 READY 时车辆不可骑行：车速与功率归零（主题 READY 指示熄灭）。
             speed = 0
-        case .r:
-            speed = Swift.min(Swift.max(0, state.speedKmh), 8)
-        default:
-            speed = Swift.max(0, state.speedKmh)
+        } else {
+            switch state.gear {
+            case .p, .h:
+                speed = 0
+            case .r:
+                speed = Swift.min(Swift.max(0, state.speedKmh), 8)
+            default:
+                speed = Swift.max(0, state.speedKmh)
+            }
         }
-        // Per-gear power semantics: A neutral (0), E low power, C/D normal,
+        // Per-gear power semantics: A assist crawl (low), E low power, C/D normal,
         // F/S high power, X1/X2 nitro (extra boost); R is a low-speed crawl.
         let powerFactor: Double
         switch state.gear {
-        case .p, .h, .a: powerFactor = 0
+        case .p, .h: powerFactor = 0
+        case .a: powerFactor = 0.25
         case .e: powerFactor = 0.55
         case .r: powerFactor = 0.5
         case .c, .d: powerFactor = 1.0
@@ -554,6 +597,7 @@ public enum ThemeSimulatorBridge {
             powerW: power,
             peakPwrW: Swift.max(power, 0),
             batPct: bat,
+            batVoltV: state.batVoltV,
             rangeKm: bat * 0.54,
             nosPct: state.gear == .x1 || state.gear == .x2 ? 100 : 80,
             gearId: gearId,
@@ -565,13 +609,13 @@ public enum ThemeSimulatorBridge {
             fTpTemp: 28,
             rTpTemp: 30,
             ambTemp: 18,
-            odoKm: 23720,
-            tripKm: 25.5,
+            odoKm: state.odoKm,
+            tripKm: state.tripKm,
             tripSec: 2546,
             avgKmh: 31,
             maxKmh: 58,
-            hour: 15,
-            minute: 7,
+            hour: state.clockHour,
+            minute: state.clockMinute,
             btConn: 1,
             musicConn: 1,
             musicPlay: state.musicPlaying ? 1 : 0,

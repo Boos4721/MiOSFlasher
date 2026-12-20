@@ -40,7 +40,8 @@ final class ThemeSimulatorBridgeTests: XCTestCase {
 
         let a = ThemeSimulatorBridge.telemetry(for: make(.a))
         XCTAssertEqual(a.gearId, 1); XCTAssertEqual(a.ready, 1); XCTAssertEqual(a.speed, 30)
-        XCTAssertEqual(a.powerW, 0, "A neutral has no drive power")
+        // build35：A 为助力推行，30 km/h 时辅助功率 = 基础功率 × 0.25
+        XCTAssertEqual(a.powerW, 423.75, accuracy: 0.001, "A assist crawl power")
         XCTAssertEqual(a.nitroAct, 0)
 
         let e = ThemeSimulatorBridge.telemetry(for: make(.e))
@@ -512,5 +513,98 @@ final class ThemeSimulatorBridgeTests: XCTestCase {
         let clampedLow = ThemeSimulatorBridge.telemetry(for: state)
         XCTAssertEqual(clampedLow.musicProg, 0)
         XCTAssertEqual(clampedLow.musicRatio, 0, accuracy: 0.0001)
+    }
+
+    /// build35：C/F 档位全通路——选择器发送固件 GEAR_ID 3/4，
+    /// 回放解析接受 C/F 字母，A 档为助力推行（有低速辅助功率，非空挡）。
+    func testCFGearMappingAndAssistPower() {
+        XCTAssertEqual(ThemeSimulatorGear.c.gearId, 3)
+        XCTAssertEqual(ThemeSimulatorGear.f.gearId, 4)
+        XCTAssertEqual(TelemetryReplayInterpolator.parseGear("C"), .c)
+        XCTAssertEqual(TelemetryReplayInterpolator.parseGear("F"), .f)
+        XCTAssertEqual(TelemetryReplayInterpolator.parseGear("c"), .c)
+
+        var assist = ThemeSimulatorState.cockpitDefault
+        assist.gear = .a
+        assist.speedKmh = 5
+        let assistTelemetry = ThemeSimulatorBridge.telemetry(for: assist)
+        XCTAssertEqual(assistTelemetry.gearId, 1)
+        XCTAssertGreaterThan(assistTelemetry.powerW, 0, "A 档助力推行应有辅助功率")
+
+        var coast = ThemeSimulatorState.cockpitDefault
+        coast.gear = .c
+        coast.speedKmh = 42
+        XCTAssertEqual(ThemeSimulatorBridge.telemetry(for: coast).gearId, 3)
+        var furious = ThemeSimulatorState.cockpitDefault
+        furious.gear = .f
+        furious.speedKmh = 64
+        let furiousTelemetry = ThemeSimulatorBridge.telemetry(for: furious)
+        XCTAssertEqual(furiousTelemetry.gearId, 4)
+        XCTAssertGreaterThan(furiousTelemetry.powerW,
+                             ThemeSimulatorBridge.telemetry(for: coast).powerW)
+    }
+
+    /// build35：READY 默认随档位（P/H 关、骑行档开），手动覆盖优先，
+    /// 未 READY 时车速与功率归零；H 档可覆盖为 READY（坡道驻车就绪态）。
+    func testReadyDefaultsOverrideAndClamp() {
+        var state = ThemeSimulatorState.cockpitDefault // D 档
+        XCTAssertTrue(state.effectiveReady)
+        XCTAssertEqual(ThemeSimulatorBridge.telemetry(for: state).ready, 1)
+
+        state.gear = .p
+        XCTAssertFalse(state.effectiveReady)
+        XCTAssertEqual(ThemeSimulatorBridge.telemetry(for: state).ready, 0)
+
+        state.gear = .d
+        state.readyOverride = false
+        let notReady = ThemeSimulatorBridge.telemetry(for: state)
+        XCTAssertEqual(notReady.ready, 0)
+        XCTAssertEqual(notReady.speed, 0)
+        XCTAssertEqual(notReady.powerW, 0)
+
+        state.gear = .h
+        state.readyOverride = true
+        let hillReady = ThemeSimulatorBridge.telemetry(for: state)
+        XCTAssertEqual(hillReady.ready, 1)
+        XCTAssertEqual(hillReady.hillHold, 1)
+        XCTAssertEqual(hillReady.gearId, 0)
+    }
+
+    /// build35：桥接载荷的 odo/trip/bat_volt_v/时钟来自 state，默认值保持旧行为，
+    /// batVoltV 为 nil 时不输出 bat_volt_v 键。
+    func testBridgePayloadCarriesOdoTripVoltageAndClockFromState() {
+        var state = ThemeSimulatorState.cockpitDefault
+        state.odoKm = 12345.6
+        state.tripKm = 78.9
+        state.batVoltV = 52.4
+        state.clockHour = 9
+        state.clockMinute = 41
+        let telemetry = ThemeSimulatorBridge.telemetry(for: state)
+        XCTAssertEqual(telemetry.odoKm, 12345.6, accuracy: 0.001)
+        XCTAssertEqual(telemetry.tripKm, 78.9, accuracy: 0.001)
+        XCTAssertEqual(telemetry.batVoltV ?? -1, 52.4, accuracy: 0.001)
+        XCTAssertEqual(telemetry.hour, 9)
+        XCTAssertEqual(telemetry.minute, 41)
+
+        let decoded = decode(ThemeSimulatorBridge.encodeTelemetry(telemetry))
+        XCTAssertEqual((decoded["odo_km"] as? NSNumber)?.doubleValue ?? -1, 12345.6, accuracy: 0.001)
+        XCTAssertEqual((decoded["trip_km"] as? NSNumber)?.doubleValue ?? -1, 78.9, accuracy: 0.001)
+        XCTAssertEqual((decoded["bat_volt_v"] as? NSNumber)?.doubleValue ?? -1, 52.4, accuracy: 0.001)
+        XCTAssertEqual(decoded["hour"] as? Int, 9)
+        XCTAssertEqual(decoded["minute"] as? Int, 41)
+
+        let defaultState = ThemeSimulatorState.cockpitDefault
+        let defaultTelemetry = ThemeSimulatorBridge.telemetry(for: defaultState)
+        XCTAssertEqual(defaultTelemetry.odoKm, 23720)
+        XCTAssertEqual(defaultTelemetry.tripKm, 25.5)
+        XCTAssertNil(defaultTelemetry.batVoltV)
+        XCTAssertEqual(defaultTelemetry.hour, 15)
+        XCTAssertEqual(defaultTelemetry.minute, 7)
+        let defaultDecoded = decode(ThemeSimulatorBridge.encodeTelemetry(defaultTelemetry))
+        XCTAssertNil(defaultDecoded["bat_volt_v"], "nil voltage is omitted from the payload")
+        XCTAssertEqual((defaultDecoded["odo_km"] as? NSNumber)?.doubleValue ?? -1, 23720, accuracy: 0.001)
+        XCTAssertEqual((defaultDecoded["trip_km"] as? NSNumber)?.doubleValue ?? -1, 25.5, accuracy: 0.001)
+        XCTAssertEqual(defaultDecoded["hour"] as? Int, 15)
+        XCTAssertEqual(defaultDecoded["minute"] as? Int, 7)
     }
 }

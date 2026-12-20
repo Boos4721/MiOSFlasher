@@ -9,6 +9,9 @@ public struct TelemetrySample: Codable, Equatable, Sendable {
     public var t: Double
     public var speedKmh: Double?
     public var gear: String?
+    /// Raw firmware NR_GEAR_ID (0=P/H,1=A,2=E,3=D,4=S,5=X1,6=X2); nil when unknown.
+    /// Optional for backward compatibility with recordings written before this field existed.
+    public var gearCode: Int?
     public var batteryPercent: Double?
     public var turnLeft: Bool?
     public var turnRight: Bool?
@@ -26,6 +29,7 @@ public struct TelemetrySample: Codable, Equatable, Sendable {
     public init(t: Double,
                 speedKmh: Double? = nil,
                 gear: String? = nil,
+                gearCode: Int? = nil,
                 batteryPercent: Double? = nil,
                 turnLeft: Bool? = nil,
                 turnRight: Bool? = nil,
@@ -41,6 +45,7 @@ public struct TelemetrySample: Codable, Equatable, Sendable {
         self.t = t
         self.speedKmh = speedKmh
         self.gear = gear
+        self.gearCode = gearCode
         self.batteryPercent = batteryPercent
         self.turnLeft = turnLeft
         self.turnRight = turnRight
@@ -91,6 +96,9 @@ public struct TelemetryGPSTrack: Codable, Equatable, Sendable {
             let a = sorted[index - 1], b = sorted[index]
             if time >= a.t && time <= b.t {
                 let span = b.t - a.t
+                // GPS gaps larger than 10 s hold the last known position instead
+                // of fabricating a straight line across the missing segment.
+                if span > 10 { return (a.latitude, a.longitude) }
                 let f = span > 0 ? (time - a.t) / span : 0
                 return (a.latitude + (b.latitude - a.latitude) * f,
                         a.longitude + (b.longitude - a.longitude) * f)
@@ -127,10 +135,21 @@ public struct TelemetryRegisterCandidate: Equatable, Sendable, Codable {
         case u8
         case u16le
         case i16le
+        case u32le
         /// Single bit at `bitIndex` of byte 0.
         case bit
-        /// Gear code table (0=P,1=N,3=D,5=X1,6=X2; EXT198-style reverse handled by host).
+        /// Firmware NR_GEAR_ID (0=P/H,1=A,2=E,3=D,4=S,5=X1,6=X2).
+        /// R is EXT198 reverse_state, not a gear id; host maps it separately.
         case gearCode
+
+        /// Minimum payload length required to decode this type.
+        public var requiredBytes: Int {
+            switch self {
+            case .u8, .bit, .gearCode: return 1
+            case .u16le, .i16le: return 2
+            case .u32le: return 4
+            }
+        }
     }
 
     public let field: Field
@@ -166,6 +185,9 @@ public struct TelemetryRegisterCandidate: Equatable, Sendable, Codable {
 
     /// Probe response key: board + register + field (bit candidates share a register).
     public var key: String { "\(board)\(register):\(field.rawValue)" }
+
+    /// Minimum response length this candidate needs to decode.
+    public var requiredBytes: Int { decode.requiredBytes }
 }
 
 public enum TelemetryRegisterTable {
@@ -173,12 +195,16 @@ public enum TelemetryRegisterTable {
     /// `NinebotFrame.boardDis` (1) / `boardTft` (35); addresses are best-effort
     /// candidates — the probe result manifest is the source of truth per vehicle.
     public static let candidates: [TelemetryRegisterCandidate] = [
+        // Evidence: NinebotDebug BFGRegister.charge — BMS module 0x10, register 0x02
+        // returns battery percentage as u8. Probed first; heuristic DIS candidates
+        // below remain as fallbacks (first responder per field still wins).
+        .init(field: .batteryPercent, board: "BMS", boardAddress: 0x10, register: 0x02, length: 1, decode: .u8, scale: 1),
         .init(field: .speedKmh, board: "DIS", boardAddress: 1, register: 0x35, length: 2, decode: .u16le, scale: 0.1),
         .init(field: .gear, board: "DIS", boardAddress: 1, register: 0x36, length: 1, decode: .gearCode),
         .init(field: .batteryPercent, board: "DIS", boardAddress: 1, register: 0x37, length: 1, decode: .u8, scale: 1),
         .init(field: .voltageV, board: "DIS", boardAddress: 1, register: 0x38, length: 2, decode: .u16le, scale: 0.01),
         .init(field: .motorTempC, board: "DIS", boardAddress: 1, register: 0x3A, length: 1, decode: .u8, offset: -40),
-        .init(field: .odometerKm, board: "DIS", boardAddress: 1, register: 0x40, length: 4, decode: .u16le, scale: 0.1),
+        .init(field: .odometerKm, board: "DIS", boardAddress: 1, register: 0x40, length: 4, decode: .u32le, scale: 0.1),
         .init(field: .tripKm, board: "DIS", boardAddress: 1, register: 0x42, length: 2, decode: .u16le, scale: 0.01),
         .init(field: .charging, board: "DIS", boardAddress: 1, register: 0x44, length: 1, decode: .bit, bitIndex: 0),
         .init(field: .turnLeft, board: "DIS", boardAddress: 1, register: 0x44, length: 1, decode: .bit, bitIndex: 1),
@@ -240,7 +266,10 @@ public enum TelemetryRegisterProbe {
         var missing: [TelemetryRegisterCandidate.Field] = []
         var seenFields: Set<TelemetryRegisterCandidate.Field> = []
         for candidate in candidates {
-            guard let raw = responses[candidate.key], let bytes = raw, !bytes.isEmpty else {
+            // A response shorter than the decode needs counts as missing, not verified.
+            guard let raw = responses[candidate.key],
+                  let bytes = raw,
+                  bytes.count >= candidate.requiredBytes else {
                 if !seenFields.contains(candidate.field) {
                     seenFields.insert(candidate.field)
                     missing.append(candidate.field)
@@ -264,33 +293,30 @@ public enum TelemetryRegisterProbe {
 
     /// Decode one candidate's raw bytes into the field value.
     public static func decode(candidate: TelemetryRegisterCandidate, bytes: [UInt8]) -> Double? {
-        guard !bytes.isEmpty else { return nil }
+        guard bytes.count >= candidate.requiredBytes else { return nil }
         switch candidate.decode {
         case .u8:
             let raw = Double(bytes[0])
             return raw * candidate.scale + candidate.offset
         case .u16le:
-            guard bytes.count >= 2 else { return nil }
             let raw = Double(UInt16(bytes[0]) | (UInt16(bytes[1]) << 8))
             return raw * candidate.scale + candidate.offset
         case .i16le:
-            guard bytes.count >= 2 else { return nil }
             let raw = Int16(bitPattern: UInt16(bytes[0]) | (UInt16(bytes[1]) << 8))
             return Double(raw) * candidate.scale + candidate.offset
+        case .u32le:
+            let value = UInt32(bytes[0])
+                | (UInt32(bytes[1]) << 8)
+                | (UInt32(bytes[2]) << 16)
+                | (UInt32(bytes[3]) << 24)
+            return Double(value) * candidate.scale + candidate.offset
         case .bit:
             let index = candidate.bitIndex ?? 0
             guard index >= 0, index < 8 else { return nil }
             return ((bytes[0] >> UInt8(index)) & 1) == 1 ? 1 : 0
         case .gearCode:
-            switch bytes[0] {
-            case 0: return 0 // P
-            case 1: return 1 // N
-            case 3: return 3 // D
-            case 5: return 5 // X1
-            case 6: return 6 // X2
-            case 2: return 7 // R (encoded as 7 in the gear table)
-            default: return nil
-            }
+            let code = bytes[0]
+            return (0...6).contains(code) ? Double(code) : nil
         }
     }
 
@@ -298,11 +324,12 @@ public enum TelemetryRegisterProbe {
         guard let code = code else { return nil }
         switch Int(code.rounded()) {
         case 0: return "P"
-        case 1: return "N"
+        case 1: return "A"
+        case 2: return "E"
         case 3: return "D"
+        case 4: return "S"
         case 5: return "X1"
         case 6: return "X2"
-        case 7: return "R"
         default: return nil
         }
     }
@@ -314,9 +341,14 @@ public enum TelemetryRegisterProbe {
             guard let v = values[field] else { return nil }
             return v >= 0.5
         }
+        let gearCode: Int? = values[.gear].flatMap { value in
+            let rounded = Int(value.rounded())
+            return (0...6).contains(rounded) ? rounded : nil
+        }
         return TelemetrySample(t: t,
                                speedKmh: values[.speedKmh],
                                gear: gearName(code: values[.gear]),
+                               gearCode: gearCode,
                                batteryPercent: values[.batteryPercent],
                                turnLeft: isOn(.turnLeft),
                                turnRight: isOn(.turnRight),
@@ -327,6 +359,102 @@ public enum TelemetryRegisterProbe {
                                motorTempC: values[.motorTempC],
                                odometerKm: values[.odometerKm],
                                tripKm: values[.tripKm])
+    }
+}
+
+/// One physical register read covering all candidates sharing
+/// (boardAddress, register, length) — e.g. the five bit fields on DIS 0x44.
+public struct TelemetryRegisterReadGroup: Equatable, Sendable {
+    public let boardAddress: UInt8
+    public let register: UInt8
+    public let length: Int
+    public var candidates: [TelemetryRegisterCandidate]
+
+    public init(boardAddress: UInt8,
+                register: UInt8,
+                length: Int,
+                candidates: [TelemetryRegisterCandidate]) {
+        self.boardAddress = boardAddress
+        self.register = register
+        self.length = length
+        self.candidates = candidates
+    }
+}
+
+extension TelemetryRegisterProbe {
+    /// Group candidates by physical read (boardAddress, register, length),
+    /// preserving first-seen group and candidate order.
+    public static func readGroups(_ candidates: [TelemetryRegisterCandidate] = TelemetryRegisterTable.candidates)
+        -> [TelemetryRegisterReadGroup] {
+        var groups: [TelemetryRegisterReadGroup] = []
+        var indexByKey: [String: Int] = [:]
+        for candidate in candidates {
+            let key = "\(candidate.boardAddress):\(candidate.register):\(candidate.length)"
+            if let index = indexByKey[key] {
+                groups[index].candidates.append(candidate)
+            } else {
+                indexByKey[key] = groups.count
+                groups.append(TelemetryRegisterReadGroup(boardAddress: candidate.boardAddress,
+                                                         register: candidate.register,
+                                                         length: candidate.length,
+                                                         candidates: [candidate]))
+            }
+        }
+        return groups
+    }
+
+    /// Decode every candidate of one group from a single read payload.
+    public static func values(fromGroupBytes bytes: [UInt8],
+                              group: TelemetryRegisterReadGroup)
+        -> [TelemetryRegisterCandidate.Field: Double] {
+        var values: [TelemetryRegisterCandidate.Field: Double] = [:]
+        for candidate in group.candidates {
+            if let value = decode(candidate: candidate, bytes: bytes) {
+                values[candidate.field] = value
+            }
+        }
+        return values
+    }
+}
+
+/// Pure deadline scheduler for the telemetry poll loop.
+/// Deadlines are `start + index * interval`; a stalled loop resyncs to the
+/// next aligned deadline instead of bursting catch-up polls.
+public struct TelemetryPollSchedule: Equatable, Sendable {
+    public let start: Date
+    public let interval: TimeInterval
+    public private(set) var pollIndex: Int
+
+    public init(start: Date, interval: TimeInterval, pollIndex: Int = 0) {
+        self.start = start
+        self.interval = max(0, interval)
+        self.pollIndex = max(0, pollIndex)
+    }
+
+    /// Deadline for the current poll index.
+    public var nextDeadline: Date {
+        start.addingTimeInterval(Double(pollIndex) * interval)
+    }
+
+    /// If the loop is behind by more than one interval, resync pollIndex to
+    /// ceil(elapsed / interval). Returns the (possibly resynced) poll index.
+    @discardableResult
+    public mutating func resync(now: Date) -> Int {
+        guard interval > 0 else { return pollIndex }
+        let elapsed = now.timeIntervalSince(start)
+        if elapsed - Double(pollIndex) * interval > interval {
+            pollIndex = max(0, Int(ceil(elapsed / interval)))
+        }
+        return pollIndex
+    }
+
+    /// Sleep duration until the next deadline, then advance to the following poll.
+    public mutating func nextSleep(now: Date = Date()) -> TimeInterval {
+        guard interval > 0 else { return 0 }
+        let index = resync(now: now)
+        let deadline = start.addingTimeInterval(Double(index) * interval)
+        pollIndex = index + 1
+        return max(0, deadline.timeIntervalSince(now))
     }
 }
 
@@ -373,6 +501,8 @@ public struct TelemetryRecording: Codable, Identifiable, Equatable, Sendable {
     }
 
     public var verifiedFields: [TelemetryRegisterCandidate.Field] { manifest.map(\.field) }
+    /// Samples ordered by timestamp for replay interpolation.
+    public var sortedSamples: [TelemetrySample] { samples.sorted { $0.t < $1.t } }
     public var hasSpeed: Bool { verifiedFields.contains(.speedKmh) || samples.contains { $0.speedKmh != nil } }
     public var hasGPS: Bool { !(gpsTrack?.points.isEmpty ?? true) }
 
@@ -382,7 +512,7 @@ public struct TelemetryRecording: Codable, Identifiable, Equatable, Sendable {
 
     public func encodeJSON() throws -> Data {
         let encoder = JSONEncoder()
-        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        encoder.outputFormatting = [.sortedKeys]
         encoder.dateEncodingStrategy = .iso8601
         return try encoder.encode(self)
     }
@@ -449,7 +579,11 @@ public struct TelemetryReplayClock: Equatable, Sendable {
     /// end is reached without loop, playback pauses at the end.
     @discardableResult
     public mutating func tick(dt: Double) -> Bool {
-        guard isPlaying, dt.isFinite, dt > 0, duration > 0 else { return isPlaying }
+        guard duration > 0 else {
+            isPlaying = false
+            return false
+        }
+        guard isPlaying, dt.isFinite, dt > 0 else { return isPlaying }
         time += dt * speedMultiplier
         if time >= duration {
             if loop {
@@ -471,7 +605,17 @@ public struct TelemetryReplayClock: Equatable, Sendable {
 public enum TelemetryReplayInterpolator {
     /// Interpolate the sample at recording time `t` (linear between samples).
     public static func sample(in recording: TelemetryRecording, at time: Double) -> TelemetrySample? {
-        let sorted = recording.samples.sorted { $0.t < $1.t }
+        sample(sortedSamples: recording.sortedSamples,
+               at: time,
+               sampleIntervalSeconds: recording.sampleIntervalSeconds)
+    }
+
+    /// Interpolate over pre-sorted samples. Segments longer than
+    /// `max(2.0, 5 * sampleIntervalSeconds)` hold sample `a` (step) instead of
+    /// inventing linear motion across a recording gap.
+    public static func sample(sortedSamples sorted: [TelemetrySample],
+                              at time: Double,
+                              sampleIntervalSeconds: Double = 0.2) -> TelemetrySample? {
         guard let first = sorted.first else { return nil }
         if time <= first.t { return first }
         guard let last = sorted.last else { return first }
@@ -484,11 +628,17 @@ public enum TelemetryReplayInterpolator {
         }
         let a = sorted[lo], b = sorted[hi]
         let span = b.t - a.t
+        if span > max(2.0, 5 * sampleIntervalSeconds) {
+            var held = a
+            held.t = time
+            return held
+        }
         let f = span > 0 ? (time - a.t) / span : 0
         return TelemetrySample(
             t: time,
             speedKmh: lerp(a.speedKmh, b.speedKmh, f),
             gear: f < 0.5 ? a.gear : b.gear,
+            gearCode: f < 0.5 ? a.gearCode : b.gearCode,
             batteryPercent: lerp(a.batteryPercent, b.batteryPercent, f),
             turnLeft: f < 0.5 ? (a.turnLeft ?? b.turnLeft) : (b.turnLeft ?? a.turnLeft),
             turnRight: f < 0.5 ? (a.turnRight ?? b.turnRight) : (b.turnRight ?? a.turnRight),
@@ -519,14 +669,37 @@ public enum TelemetryReplayInterpolator {
                              base: ThemeSimulatorState = .cockpitDefault) -> ThemeSimulatorState {
         var state = base
         if let speed = sample.speedKmh { state.speedKmh = Swift.max(0, speed) }
-        if let gear = sample.gear, let parsed = parseGear(gear) { state.gear = parsed }
+        // Prefer the numeric firmware gear code; fall back to the string label
+        // (legacy recordings: N -> A, R -> R, plus C/F labels).
+        if let code = sample.gearCode, let gear = gear(forCode: code) {
+            state.gear = gear
+        } else if let gear = sample.gear, let parsed = parseGear(gear) {
+            state.gear = parsed
+        }
         if let battery = sample.batteryPercent { state.batteryPercent = Swift.min(100, Swift.max(0, battery)) }
         if let charging = sample.charging { state.charging = charging }
         if let turnLeft = sample.turnLeft { state.turnLeft = turnLeft }
         if let turnRight = sample.turnRight { state.turnRight = turnRight }
         if let hazard = sample.hazard { state.hazard = hazard }
         if let beamOn = sample.beamOn { state.beamOn = beamOn }
+        if let odometer = sample.odometerKm { state.odoKm = odometer }
+        if let trip = sample.tripKm { state.tripKm = trip }
+        if let voltage = sample.voltageV { state.batVoltV = voltage }
         return state
+    }
+
+    /// Firmware NR_GEAR_ID -> simulator gear (0=P,1=A,2=E,3=D,4=S,5=X1,6=X2).
+    public static func gear(forCode code: Int) -> ThemeSimulatorGear? {
+        switch code {
+        case 0: return .p
+        case 1: return .a
+        case 2: return .e
+        case 3: return .d
+        case 4: return .s
+        case 5: return .x1
+        case 6: return .x2
+        default: return nil
+        }
     }
 
     public static func parseGear(_ text: String) -> ThemeSimulatorGear? {
@@ -536,7 +709,9 @@ public enum TelemetryReplayInterpolator {
         case "H": return .h
         case "A": return .a
         case "E": return .e
+        case "C": return .c
         case "D": return .d
+        case "F": return .f
         case "S": return .s
         case "X1": return .x1
         case "X2": return .x2
