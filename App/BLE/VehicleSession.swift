@@ -20,7 +20,7 @@ struct DiscoveredDevice: Identifiable, Equatable {
 ///
 /// All state lives on a private serial queue; delegate callbacks are delivered
 /// there by CoreBluetooth and every public method hops onto it.
-final class VehicleSession: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
+final class VehicleSession: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate, @unchecked Sendable {
     static let serviceNordic = CBUUID(string: "6E400001-B5A3-F393-E0A9-E50E24DCCA9E")
     static let txNordic = CBUUID(string: "6E400002-B5A3-F393-E0A9-E50E24DCCA9E")
     static let rxNordic = CBUUID(string: "6E400003-B5A3-F393-E0A9-E50E24DCCA9E")
@@ -66,11 +66,11 @@ final class VehicleSession: NSObject, CBCentralManagerDelegate, CBPeripheralDele
     private var devices: [UUID: DiscoveredDevice] = [:]
 
     private struct PendingRequest {
-        let predicate: ([UInt8]) -> Bool
+        let predicate: @Sendable ([UInt8]) -> Bool
         let initial: Bool
         let failSafeAuth: Bool
         let disconnectOnTimeout: Bool
-        let interim: (([UInt8]) -> Void)?
+        let interim: (@Sendable ([UInt8]) -> Void)?
         let continuation: CheckedContinuation<[UInt8], Error>
         var timeoutItem: DispatchWorkItem?
     }
@@ -81,8 +81,22 @@ final class VehicleSession: NSObject, CBCentralManagerDelegate, CBPeripheralDele
     private var connectContinuation: CheckedContinuation<Void, Error>?
     private var connectWatchdog: DispatchWorkItem?
 
-    var isAuthenticated = false
+    private(set) var isAuthenticated = false
     private(set) var identity: VehicleIdentity?
+
+    /// 在私有串行队列上执行状态读写并返回结果，确保 encryption/counter/
+    /// highestReceived/peripheral 等字段永远只在 `queue` 上被访问。
+    private func onQueue<T: Sendable>(_ body: @escaping @Sendable () throws -> T) async throws -> T {
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<T, Error>) in
+            queue.async {
+                do {
+                    continuation.resume(returning: try body())
+                } catch {
+                    continuation.resume(throwing: error)
+                }
+            }
+        }
+    }
 
     // MARK: - Lifecycle
 
@@ -260,10 +274,11 @@ final class VehicleSession: NSObject, CBCentralManagerDelegate, CBPeripheralDele
                     try self.sendInitial(Hex.decode("5AA5003E045B00"))
                 }
                 onLog?("[0x5B] 第 \(attempt) 次应答 \(frame.count) B: \(Hex.encode(frame))")
+                let name = try await onQueue { self.deviceName }
                 let made = try VehicleIdentity.make(savedKeyOnVehicle: frame[6] != 0,
                                                     authParameter: Array(frame[7..<23]),
                                                     responseFrame: frame,
-                                                    deviceName: self.deviceName)
+                                                    deviceName: name)
                 onLog?("SN=\(made.identity.serial) 来源=\(made.source) savedKey=\(made.identity.savedKeyOnVehicle)")
                 return made.identity
             } catch {
@@ -281,40 +296,55 @@ final class VehicleSession: NSObject, CBCentralManagerDelegate, CBPeripheralDele
         guard identity.savedKeyOnVehicle else {
             throw NinebotError.transport("车辆未保存 BLE 密钥，请先点击「临时配对」")
         }
-        guard let encryption = encryption else { throw NinebotError.transport("加密通道未初始化") }
-        onStatus?("正在使用本机已存密钥认证...")
-        try encryption.establish(password16: key, auth16: identity.authParameter)
-        counter = 2
-        highestReceived = -1
+        try await onQueue {
+            guard let encryption = self.encryption else { throw NinebotError.transport("加密通道未初始化") }
+            self.onStatus?("正在使用本机已存密钥认证...")
+            try encryption.establish(password16: key, auth16: identity.authParameter)
+            self.counter = 2
+            self.highestReceived = -1
+        }
         try await authenticate(identity: identity, isAutoLogin: true)
     }
 
     func pair(identity: VehicleIdentity) async throws -> [UInt8] {
-        guard let encryption = encryption else { throw NinebotError.transport("加密通道未初始化") }
         var secret = NinebotEncryption2.randomBytes(32)
-        counter = 2
-        highestReceived = -1
+        let pairingKey = Array(secret[0..<16])
 
-        if identity.savedKeyOnVehicle {
-            // 保留安卓原流程，用于重新配对已经存过密钥的车辆。
-            try encryption.establish(password16: Array(secret[0..<16]), auth16: identity.authParameter)
-            onStatus?("正在准备临时配对...")
-            onLog?("[PAIR] 车辆已有密钥记录，按原流程发送 3 次 0x5D 预认证")
-            for _ in 0..<3 {
-                try sendEncryptedNoWait(try NinebotFrame.buildPlain(dst: VehicleSession.authBoard,
-                                                                    cmd: 0x5D,
-                                                                    index: 0x00,
-                                                                    payload: identity.serialBytes))
-                try await sleep(milliseconds: 510)
+        try await onQueue {
+            guard let encryption = self.encryption else { throw NinebotError.transport("加密通道未初始化") }
+            self.counter = 2
+            self.highestReceived = -1
+            if identity.savedKeyOnVehicle {
+                // 保留安卓原流程，用于重新配对已经存过密钥的车辆。
+                try encryption.establish(password16: pairingKey, auth16: identity.authParameter)
+                self.onStatus?("正在准备临时配对...")
+                self.onLog?("[PAIR] 车辆已有密钥记录，按原流程发送 3 次 0x5D 预认证")
+            } else {
+                // 新车还没有这个随机密钥，先用它做 0x5D 会产生无效 MAC；部分新固件
+                // 会立刻断开 BLE。此时直接用蓝牙名派生的配对密钥发送 0x5C。
+                self.onLog?("[PAIR] 车辆未保存密钥，跳过 0x5D 预认证，直接发送 0x5C 配对请求")
             }
-        } else {
-            // 新车还没有这个随机密钥，先用它做 0x5D 会产生无效 MAC；部分新固件
-            // 会立刻断开 BLE。此时直接用蓝牙名派生的配对密钥发送 0x5C。
-            onLog?("[PAIR] 车辆未保存密钥，跳过 0x5D 预认证，直接发送 0x5C 配对请求")
         }
 
-        try encryption.establishPairing(auth16: identity.authParameter)
-        highestReceived = -1
+        if identity.savedKeyOnVehicle {
+            for _ in 0..<3 {
+                let frame = try NinebotFrame.buildPlain(dst: VehicleSession.authBoard,
+                                                        cmd: 0x5D,
+                                                        index: 0x00,
+                                                        payload: identity.serialBytes)
+                try await onQueue {
+                    try self.sendEncryptedNoWait(frame)
+                }
+                try await sleep(milliseconds: 510)
+            }
+        }
+
+        try await onQueue {
+            guard let encryption = self.encryption else { throw NinebotError.transport("加密通道未初始化") }
+            try encryption.establishPairing(auth16: identity.authParameter)
+            self.highestReceived = -1
+        }
+        let pairingSecret = secret
         let reply = try await perform(timeout: 60, initial: false, failSafeAuth: false, disconnectOnTimeout: true,
                                       predicate: { $0.count >= 7 && $0[3] == 4 && $0[5] == 92 && $0[6] != 0 },
                                       interim: { frame in
@@ -323,7 +353,7 @@ final class VehicleSession: NSObject, CBCentralManagerDelegate, CBPeripheralDele
                 self.onStatus?("请在实车车把按键上确认配对（60 秒内）...")
             }
         }) {
-            let plain = try NinebotFrame.buildPlain(dst: VehicleSession.authBoard, cmd: 0x5C, index: 0x00, payload: secret)
+            let plain = try NinebotFrame.buildPlain(dst: VehicleSession.authBoard, cmd: 0x5C, index: 0x00, payload: pairingSecret)
             try self.sendEncryptedRequest(plain)
             self.onStatus?("已发送配对请求，请按一下车把按键确认...")
         }
@@ -331,10 +361,13 @@ final class VehicleSession: NSObject, CBCentralManagerDelegate, CBPeripheralDele
         guard reply[6] == 1 else {
             throw NinebotError.rejected("车辆拒绝临时配对")
         }
-        let key = Array(secret[0..<16])
+        let key = pairingKey
         secret.removeAll()
-        try encryption.establish(password16: key, auth16: identity.authParameter)
-        highestReceived = -1
+        try await onQueue {
+            guard let encryption = self.encryption else { throw NinebotError.transport("加密通道未初始化") }
+            try encryption.establish(password16: key, auth16: identity.authParameter)
+            self.highestReceived = -1
+        }
         try await authenticate(identity: identity, isAutoLogin: false)
         return key
     }
@@ -355,19 +388,21 @@ final class VehicleSession: NSObject, CBCentralManagerDelegate, CBPeripheralDele
             let message = isAutoLogin ? "本机已存密钥已过期（MAC 不匹配）" : "车辆拒绝密钥认证"
             throw NinebotError.rejected(message)
         }
-        isAuthenticated = true
-        onAuthenticated?()
+        try await onQueue {
+            self.isAuthenticated = true
+            self.onAuthenticated?()
+        }
     }
 
     // MARK: - Register access
 
     func readRegister(board: UInt8, register: UInt8, length: Int, timeout: TimeInterval) async throws -> [UInt8] {
-        guard isAuthenticated else { throw NinebotError.transport("车辆尚未完成认证") }
         let frame = try await perform(timeout: timeout, initial: false, failSafeAuth: false,
                                       predicate: { frame in
             frame.count >= 7 && frame[3] == board && frame[4] == NinebotFrame.srcApp
                 && frame[5] == 4 && frame[6] == register
         }, interim: nil) {
+            guard self.isAuthenticated else { throw NinebotError.transport("车辆尚未完成认证") }
             try self.sendEncryptedRequest(try NinebotFrame.buildPlain(dst: board,
                                                                       cmd: 1,
                                                                       index: register,
@@ -377,12 +412,16 @@ final class VehicleSession: NSObject, CBCentralManagerDelegate, CBPeripheralDele
     }
 
     func writeRegisterNoResponse(board: UInt8, register: UInt8, data: [UInt8]) async throws {
-        guard isAuthenticated else { throw NinebotError.transport("车辆尚未完成认证") }
-        try sendEncryptedNoWait(try NinebotFrame.buildPlain(dst: board, cmd: 3, index: register, payload: data))
+        let plain = try NinebotFrame.buildPlain(dst: board, cmd: 3, index: register, payload: data)
+        try await onQueue {
+            guard self.isAuthenticated else { throw NinebotError.transport("车辆尚未完成认证") }
+            try self.sendEncryptedNoWait(plain)
+        }
     }
 
     func readTftWifiInfo() async throws -> TftWifiInfo {
-        guard isAuthenticated else { throw NinebotError.transport("请先完成蓝牙连接与认证") }
+        let allowed = try await onQueue { self.isAuthenticated }
+        guard allowed else { throw NinebotError.transport("请先完成蓝牙连接与认证") }
         let ssid = NinebotText.trimNullAscii(try await readRegister(board: NinebotFrame.boardTft, register: 227, length: 16, timeout: 3.5))
         var password = ""
         if let raw = try? await readRegister(board: NinebotFrame.boardTft, register: 235, length: 8, timeout: 2.5) {
@@ -421,9 +460,9 @@ final class VehicleSession: NSObject, CBCentralManagerDelegate, CBPeripheralDele
                          initial: Bool,
                          failSafeAuth: Bool,
                          disconnectOnTimeout: Bool = false,
-                         predicate: @escaping ([UInt8]) -> Bool,
-                         interim: (([UInt8]) -> Void)?,
-                         send: @escaping () throws -> Void) async throws -> [UInt8] {
+                         predicate: @escaping @Sendable ([UInt8]) -> Bool,
+                         interim: (@Sendable ([UInt8]) -> Void)?,
+                         send: @escaping @Sendable () throws -> Void) async throws -> [UInt8] {
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<[UInt8], Error>) in
             queue.async {
                 guard self.pending == nil else {
