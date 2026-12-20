@@ -1,0 +1,404 @@
+import SwiftUI
+import MiOSFlasherCore
+
+// MARK: - Slot cards
+
+struct ThemeSlotCard: View {
+    let slot: MthClient.SlotInfo
+    let isActive: Bool
+    let busy: Bool
+    let onActivate: () -> Void
+    let onDelete: () -> Void
+
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(alignment: .top, spacing: 10) {
+                Text("#\(slot.slot)")
+                    .font(.system(.footnote, design: .monospaced).weight(.bold))
+                    .foregroundColor(isActive ? Palette.green : Palette.textSecondary)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 5)
+                    .background(
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .fill(isActive ? Palette.green.opacity(0.16) : Palette.surfaceInset)
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .stroke(isActive ? Palette.green.opacity(0.45) : Palette.border, lineWidth: 1)
+                    )
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                        Text(slot.title)
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundColor(Palette.text)
+                            .lineLimit(2)
+                            .fixedSize(horizontal: false, vertical: true)
+                        if isActive {
+                            StatusBadge(text: "当前", icon: "checkmark.circle.fill", color: Palette.green, filled: true)
+                                .layoutPriority(1)
+                        }
+                    }
+                    HStack(spacing: 6) {
+                        Text(slot.slug)
+                            .font(.system(.caption, design: .monospaced))
+                            .foregroundColor(Palette.textSecondary)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                        Text("·")
+                            .font(.caption)
+                            .foregroundColor(Palette.muted)
+                        Text(FileSizeText.format(slot.size))
+                            .font(.system(.caption, design: .monospaced))
+                            .foregroundColor(Palette.textSecondary)
+                            .lineLimit(1)
+                    }
+                }
+                Spacer(minLength: 0)
+            }
+
+            actionArea
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            ZStack {
+                RoundedRectangle(cornerRadius: Layout.slotRadius, style: .continuous)
+                    .fill(Palette.surface)
+                if isActive {
+                    RoundedRectangle(cornerRadius: Layout.slotRadius, style: .continuous)
+                        .fill(Palette.green.opacity(0.075))
+                }
+            }
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: Layout.slotRadius, style: .continuous)
+                .stroke(isActive ? Palette.green : Palette.border, lineWidth: isActive ? 1.8 : 1)
+        )
+        .accessibilityElement(children: .contain)
+    }
+
+    @ViewBuilder
+    private var actionArea: some View {
+        if dynamicTypeSize.isAccessibilitySize {
+            VStack(alignment: .leading, spacing: 8) {
+                if isActive {
+                    activePill
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                } else {
+                    activateButton(expand: true)
+                }
+                deleteButton(expand: true)
+            }
+        } else {
+            HStack(spacing: 8) {
+                if isActive {
+                    activePill
+                } else {
+                    activateButton(expand: false)
+                }
+                Spacer(minLength: 0)
+                deleteButton(expand: false)
+            }
+        }
+    }
+
+    private var activePill: some View {
+        HStack(spacing: 5) {
+            Image(systemName: "checkmark.circle.fill")
+                .font(.footnote.weight(.semibold))
+            Text("已启用")
+                .font(.footnote.weight(.semibold))
+        }
+        .foregroundColor(Palette.green)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .frame(minHeight: 38)
+        .background(
+            RoundedRectangle(cornerRadius: Layout.innerRadius, style: .continuous)
+                .fill(Palette.green.opacity(0.12))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: Layout.innerRadius, style: .continuous)
+                .stroke(Palette.green.opacity(0.35), lineWidth: 1)
+        )
+        .accessibilityLabel("槽位 \(slot.slot) 当前已启用")
+    }
+
+    private func activateButton(expand: Bool) -> some View {
+        AppButton(title: "启用", icon: "checkmark", tone: .accent, filled: true, compact: true, expand: expand,
+                  disabled: busy,
+                  accessibilityLabel: "启用槽位 \(slot.slot) \(slot.title)") {
+            onActivate()
+        }
+    }
+
+    private func deleteButton(expand: Bool) -> some View {
+        Button(action: onDelete) {
+            HStack(spacing: 5) {
+                Image(systemName: "trash")
+                    .font(.footnote.weight(.semibold))
+                Text("删除")
+                    .font(.footnote.weight(.semibold))
+            }
+            .foregroundColor(Palette.red)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+            .frame(maxWidth: expand ? .infinity : nil, minHeight: 38)
+            .background(
+                RoundedRectangle(cornerRadius: Layout.innerRadius, style: .continuous)
+                    .fill(Palette.red.opacity(0.10))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: Layout.innerRadius, style: .continuous)
+                    .stroke(Palette.red.opacity(0.30), lineWidth: 1)
+            )
+            .contentShape(RoundedRectangle(cornerRadius: Layout.innerRadius, style: .continuous))
+        }
+        .buttonStyle(PressableButtonStyle())
+        .disabled(busy)
+        .opacity(busy ? 0.42 : 1)
+        .accessibilityLabel("删除槽位 \(slot.slot) \(slot.title)")
+    }
+}
+
+struct BuiltinSlotCard: View {
+    let isActive: Bool
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 10) {
+            ZStack {
+                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                    .fill(isActive ? Palette.green.opacity(0.16) : Palette.surfaceInset)
+                Image(systemName: "shippingbox.fill")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundColor(isActive ? Palette.green : Palette.textSecondary)
+            }
+            .frame(width: 32, height: 32)
+            .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Text("内置默认主题")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundColor(Palette.text)
+                    if isActive {
+                        StatusBadge(text: "当前", icon: "checkmark.circle.fill", color: Palette.green, filled: true)
+                            .layoutPriority(1)
+                    }
+                }
+                Text("槽位 内置 · 系统自带，可在顶部一键切回")
+                    .font(.caption)
+                    .foregroundColor(Palette.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            ZStack {
+                RoundedRectangle(cornerRadius: Layout.slotRadius, style: .continuous)
+                    .fill(Palette.surface)
+                if isActive {
+                    RoundedRectangle(cornerRadius: Layout.slotRadius, style: .continuous)
+                        .fill(Palette.green.opacity(0.075))
+                }
+            }
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: Layout.slotRadius, style: .continuous)
+                .stroke(isActive ? Palette.green : Palette.border, lineWidth: isActive ? 1.8 : 1)
+        )
+    }
+}
+
+// MARK: - Builtin themes
+
+struct BuiltinThemeStyle {
+    let color: Color
+    let icon: String
+    let caption: String
+    let fileSize: Int?
+
+    init(theme: BuiltinTheme) {
+        switch theme {
+        case .eva:
+            color = Palette.eva
+            icon = "bolt.fill"
+            caption = "EVA 战术蜂窝 · 橙色高对比仪表"
+        case .bmw:
+            color = Palette.bmw
+            icon = "car.fill"
+            caption = "BMW iDrive 8 · 蓝色经典布局"
+        case .ktm:
+            color = Palette.ktm
+            icon = "flag.checkered"
+            caption = "KTM 赛道 · 大数字橙红风格"
+        }
+        fileSize = BuiltinThemeStyle.bundledSizes[theme]
+    }
+
+    private static let bundledSizes: [BuiltinTheme: Int] = {
+        var sizes: [BuiltinTheme: Int] = [:]
+        for theme in BuiltinTheme.allCases {
+            if let url = AppModel.bundledURL(theme.rawValue, "ntm"),
+               let values = try? url.resourceValues(forKeys: [.fileSizeKey]),
+               let size = values.fileSize {
+                sizes[theme] = size
+            }
+        }
+        return sizes
+    }()
+}
+
+struct BuiltinThemeCard: View {
+    @EnvironmentObject private var model: AppModel
+    let theme: BuiltinTheme
+    var hostReady: Bool = true
+
+    private var style: BuiltinThemeStyle { BuiltinThemeStyle(theme: theme) }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(alignment: .top, spacing: 12) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .fill(style.color.opacity(0.20))
+                    Image(systemName: style.icon)
+                        .font(.system(size: 18, weight: .semibold))
+                        .foregroundColor(style.color)
+                }
+                .frame(width: 42, height: 42)
+                .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(theme.title)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundColor(Palette.text)
+                    Text(fileLine)
+                        .font(.system(.caption, design: .monospaced))
+                        .foregroundColor(Palette.textSecondary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                    Text(style.caption)
+                        .font(.caption2)
+                        .foregroundColor(Palette.textSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: 0)
+            }
+            AppButton(title: "一键上传并启用",
+                      icon: "arrow.up.circle.fill",
+                      tint: style.color,
+                      filled: true,
+                      disabled: model.themeBusy || !hostReady,
+                      accessibilityLabel: "一键上传并启用 \(theme.title) 内置主题") {
+                model.uploadTheme(builtinTheme: theme)
+            }
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            ZStack {
+                RoundedRectangle(cornerRadius: Layout.slotRadius, style: .continuous)
+                    .fill(Palette.surface)
+                RoundedRectangle(cornerRadius: Layout.slotRadius, style: .continuous)
+                    .fill(style.color.opacity(0.09))
+            }
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: Layout.slotRadius, style: .continuous)
+                .stroke(style.color.opacity(0.42), lineWidth: 1)
+        )
+    }
+
+    private var fileLine: String {
+        if let size = style.fileSize {
+            return "\(theme.rawValue).ntm · \(FileSizeText.format(size))"
+        }
+        return "\(theme.rawValue).ntm"
+    }
+}
+
+// MARK: - Local theme
+
+struct LocalThemeCard: View {
+    @EnvironmentObject private var model: AppModel
+    @Binding var showThemePicker: Bool
+    var hostReady: Bool = true
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            AppButton(title: "选择本地 .ntm 主题包", icon: "folder", tone: .neutral) {
+                model.log("正在打开系统文件选择器…")
+                showThemePicker = true
+            }
+
+            if let name = model.importedThemeName {
+                InsetPanel {
+                    HStack(alignment: .center, spacing: 10) {
+                        Image(systemName: "doc.fill")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundColor(Palette.blue)
+                            .frame(width: 28, height: 28)
+                            .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Palette.blue.opacity(0.14)))
+                            .accessibilityHidden(true)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(name)
+                                .font(.system(.footnote, design: .monospaced).weight(.semibold))
+                                .foregroundColor(Palette.text)
+                                .lineLimit(2)
+                                .truncationMode(.middle)
+                            Text("已选择 · \(importedSizeText)")
+                                .font(.caption)
+                                .foregroundColor(Palette.textSecondary)
+                        }
+                        Spacer(minLength: 4)
+                        Image(systemName: "checkmark.circle.fill")
+                            .font(.subheadline)
+                            .foregroundColor(Palette.green)
+                            .accessibilityHidden(true)
+                    }
+                }
+            } else {
+                Text("尚未选择本地主题文件；选择后会在这里显示文件名与大小。")
+                    .font(.caption)
+                    .foregroundColor(Palette.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            AppButton(title: "上传并启用本地主题",
+                      icon: "square.and.arrow.up",
+                      tone: .success, filled: true,
+                      disabled: model.themeBusy || model.importedThemeData == nil || !hostReady,
+                      accessibilityLabel: localUploadLabel) {
+                model.uploadTheme()
+            }
+
+            LocalFileList(ext: "ntm", asTheme: true)
+
+            Text("· v1.6.1 已内置 EVA / BMW iDrive 8 / KTM 赛道三套主题，上传新版主题不会自动覆盖旧槽位，请先切回内置或删除旧槽位")
+                .font(.caption)
+                .foregroundColor(Palette.muted)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: Layout.slotRadius, style: .continuous).fill(Palette.surface))
+        .overlay(RoundedRectangle(cornerRadius: Layout.slotRadius, style: .continuous).stroke(Palette.border, lineWidth: 1))
+    }
+
+    private var importedSizeText: String {
+        if let count = model.importedThemeData?.count {
+            return FileSizeText.format(count)
+        }
+        return "未知大小"
+    }
+
+    private var localUploadLabel: String {
+        if let name = model.importedThemeName {
+            return "上传并启用本地主题 \(name)"
+        }
+        return "上传并启用本地主题"
+    }
+}

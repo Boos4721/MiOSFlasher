@@ -1,0 +1,443 @@
+import SwiftUI
+import UIKit
+import MiOSFlasherCore
+
+@MainActor
+extension AppModel {
+    /// 下拉刷新用：发起目录刷新并等待结束，让系统刷新指示器覆盖整个请求过程。
+    func refreshCatalogAndWait() async {
+        refreshCatalog()
+        let deadline = Date().addingTimeInterval(15)
+        while themeBusy && !Task.isCancelled && Date() < deadline {
+            try? await Task.sleep(nanoseconds: 100_000_000)
+        }
+    }
+}
+
+struct ThemeManagerView: View {
+    @EnvironmentObject private var model: AppModel
+    @Binding var showThemePicker: Bool
+    var onGoConnect: () -> Void = {}
+
+    @State private var searchText = ""
+    @State private var pendingDelete: MthClient.SlotInfo?
+
+    private var hasHost: Bool {
+        !model.tftIP.trimmingCharacters(in: .whitespaces).isEmpty
+    }
+
+    private var usedCount: Int {
+        model.catalog?.slots.filter { $0.used }.count ?? 0
+    }
+
+    private var filteredSlots: [MthClient.SlotInfo] {
+        guard let catalog = model.catalog else { return [] }
+        let used = catalog.slots.filter { $0.used }
+        let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !query.isEmpty else { return used }
+        return used.filter { slot in
+            slot.title.lowercased().contains(query)
+                || slot.slug.lowercased().contains(query)
+                || "#\(slot.slot)".contains(query)
+                || "槽位 \(slot.slot)".contains(query)
+        }
+    }
+
+    var body: some View {
+        ZStack {
+            Palette.bg.ignoresSafeArea()
+            VStack(spacing: 0) {
+                if model.catalog != nil {
+                    searchBar
+                }
+                listContent
+            }
+        }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            if model.themeBusy {
+                ThemeTransferBanner()
+            }
+        }
+        .confirmationDialog("删除槽位 #\(pendingDelete?.slot ?? 0) 的主题？",
+                            isPresented: Binding(get: { pendingDelete != nil },
+                                                 set: { if !$0 { pendingDelete = nil } }),
+                            titleVisibility: .visible) {
+            Button("删除", role: .destructive) {
+                if let slot = pendingDelete { model.deleteSlot(slot.slot) }
+                pendingDelete = nil
+            }
+            Button("取消", role: .cancel) { pendingDelete = nil }
+        } message: {
+            if let slot = pendingDelete {
+                Text("将删除「\(slot.title)」(\(slot.slug), \(FileSizeText.format(slot.size)))。此操作不可撤销；如正在使用该主题，请先切回内置默认主题。")
+            }
+        }
+        .sheet(isPresented: $showThemePicker) {
+            DocumentPicker(
+                onPick: { url in
+                    showThemePicker = false
+                    model.pickThemeFile(url: url)
+                },
+                onCancel: {
+                    showThemePicker = false
+                    model.log("已取消选择主题")
+                }
+            )
+        }
+    }
+
+    private var searchBar: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "magnifyingglass")
+                .font(.footnote.weight(.semibold))
+                .foregroundColor(Palette.textSecondary)
+            TextField("搜索主题名称、slug 或槽位", text: $searchText)
+                .font(.subheadline)
+                .foregroundColor(Palette.text)
+                .autocorrectionDisabled()
+                .textInputAutocapitalization(.never)
+                .submitLabel(.search)
+                .accessibilityLabel("搜索主题")
+            if !searchText.isEmpty {
+                Button {
+                    searchText = ""
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .font(.footnote)
+                        .foregroundColor(Palette.textSecondary)
+                        .frame(width: 32, height: 32)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(PressableButtonStyle())
+                .accessibilityLabel("清除搜索")
+            }
+        }
+        .padding(.leading, 12)
+        .padding(.trailing, searchText.isEmpty ? 12 : 4)
+        .padding(.vertical, 7)
+        .background(RoundedRectangle(cornerRadius: Layout.innerRadius, style: .continuous).fill(Palette.surface))
+        .overlay(RoundedRectangle(cornerRadius: Layout.innerRadius, style: .continuous).stroke(Palette.border, lineWidth: 1))
+        .padding(.horizontal, Layout.screenPadding)
+        .padding(.top, 10)
+        .padding(.bottom, 4)
+    }
+
+    private var emptyCatalogMessage: String {
+        if !hasHost {
+            return "请先在「刷机」页完成蓝牙连接，读取车机 Wi-Fi 参数并建立 Wi-Fi 通道，再回到这里刷新主题目录。"
+        }
+        return "当前目标 \(model.tftIP)。点击下方按钮读取车机已安装主题，或下拉刷新；请确认手机已加入车机热点。"
+    }
+
+    private var listContent: some View {
+        ScrollViewReader { proxy in
+            List {
+                ThemeOverviewCard(showThemePicker: $showThemePicker)
+                    .cardRow(top: 10, bottom: 5)
+
+                if model.catalog != nil || model.themeFailed {
+                    ThemeTransferCard()
+                        .cardRow()
+                        .id("theme-status")
+                }
+
+                if let catalog = model.catalog {
+                    ListSectionTitle(title: "已安装主题",
+                                     subtitle: "共 \(usedCount) 个外部主题 · 8 个槽位 · 左滑可启用或删除",
+                                     icon: "list.bullet.rectangle")
+                        .cardRow(top: 10, bottom: 2)
+
+                    BuiltinSlotCard(isActive: catalog.activeSlot == MthClient.builtinSlot)
+                        .cardRow()
+
+                    if filteredSlots.isEmpty {
+                        if searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                            EmptyStateCard(icon: "tray",
+                                           title: "还没有已安装的主题",
+                                           message: "车机 8 个槽位均为空。可从下方「一键内置主题」上传，或导入本地 .ntm 主题包。")
+                                .cardRow()
+                        } else {
+                            EmptyStateCard(icon: "magnifyingglass",
+                                           title: "没有匹配的主题",
+                                           message: "未找到包含「\(searchText)」的已安装主题，请更换关键词。")
+                                .cardRow()
+                        }
+                    } else {
+                        ForEach(filteredSlots) { slot in
+                            ThemeSlotCard(slot: slot,
+                                          isActive: catalog.activeSlot == slot.slot,
+                                          busy: model.themeBusy || !hasHost,
+                                          onActivate: { model.selectSlot(slot.slot) },
+                                          onDelete: { pendingDelete = slot })
+                                .cardRow()
+                                .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                                    Button(role: .destructive) {
+                                        pendingDelete = slot
+                                    } label: {
+                                        Label("删除", systemImage: "trash")
+                                    }
+                                    .disabled(model.themeBusy || !hasHost)
+                                    if catalog.activeSlot != slot.slot {
+                                        Button {
+                                            model.selectSlot(slot.slot)
+                                        } label: {
+                                            Label("启用", systemImage: "checkmark")
+                                        }
+                                        .tint(Palette.blue)
+                                        .disabled(model.themeBusy || !hasHost)
+                                    }
+                                }
+                        }
+                    }
+                } else if model.themeBusy {
+                    LoadingStateCard(title: "正在读取主题目录…",
+                                     message: "通过 UDP/TCP 16869 查询 /data/mios，请确认已加入车机热点。")
+                        .cardRow(top: 10, bottom: 5)
+                } else {
+                    EmptyStateCard(icon: "paintpalette",
+                                   title: "尚未读取主题目录",
+                                   message: emptyCatalogMessage,
+                                   tint: Palette.amber,
+                                   actionTitle: hasHost ? "读取目录" : "前往连接车机",
+                                   actionIcon: hasHost ? "arrow.clockwise" : "bolt.horizontal.circle",
+                                   actionDisabled: model.themeBusy,
+                                   action: hasHost ? { model.refreshCatalog() } : onGoConnect)
+                        .cardRow(top: 10, bottom: 5)
+                }
+
+                ListSectionTitle(title: "一键内置主题",
+                                 subtitle: "上传后自动写入空槽位并启用；不会覆盖已有旧槽位",
+                                 icon: "paintbrush.fill")
+                    .cardRow(top: 12, bottom: 2)
+                    .id("theme-builtin")
+
+                if AppModel.availableBuiltinThemes.isEmpty {
+                    EmptyStateCard(icon: "paintpalette",
+                                   title: "内置主题未提供",
+                                   message: "当前构建未内置 EVA / BMW / KTM 主题包，请使用本地 .ntm 导入。")
+                        .cardRow()
+                } else {
+                    ForEach(AppModel.availableBuiltinThemes) { theme in
+                        BuiltinThemeCard(theme: theme, hostReady: hasHost)
+                            .cardRow()
+                    }
+                }
+
+                ListSectionTitle(title: "本地主题包",
+                                 subtitle: "从系统文件选择器或本机文件导入 .ntm",
+                                 icon: "square.and.arrow.down")
+                    .cardRow(top: 12, bottom: 2)
+
+                LocalThemeCard(showThemePicker: $showThemePicker, hostReady: hasHost)
+                    .cardRow(bottom: 12)
+            }
+            .listStyle(.plain)
+            .transparentListBackground()
+            .background(Palette.bg)
+            .refreshable {
+                await model.refreshCatalogAndWait()
+            }
+            .onChange(of: model.themeFailed) { failed in
+                guard failed else { return }
+                withAnimation(.easeOut(duration: 0.2)) {
+                    proxy.scrollTo("theme-status", anchor: .top)
+                }
+            }
+            .onAppear {
+                if let anchor = UIDemo.initialThemeScrollAnchor {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+                        proxy.scrollTo(anchor, anchor: .top)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// MARK: - Overview
+
+struct ThemeOverviewCard: View {
+    @EnvironmentObject private var model: AppModel
+    @Binding var showThemePicker: Bool
+
+    private var hasHost: Bool {
+        !model.tftIP.trimmingCharacters(in: .whitespaces).isEmpty
+    }
+
+    private var activeLabel: String {
+        guard let catalog = model.catalog else { return "—" }
+        return catalog.activeSlot == MthClient.builtinSlot ? "内置" : "#\(catalog.activeSlot)"
+    }
+
+    private var usedCount: Int {
+        model.catalog?.slots.filter { $0.used }.count ?? 0
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(alignment: .top, spacing: 12) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .fill(Palette.amber.opacity(0.16))
+                    Image(systemName: "paintpalette.fill")
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundColor(Palette.amber)
+                }
+                .frame(width: 34, height: 34)
+                .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("主题管理")
+                        .font(.headline)
+                        .foregroundColor(Palette.text)
+                    Text("MTH1 / NTM1 · TCP 或 UDP 16869 · 8 槽位 · 单包上限 1 MB")
+                        .font(.footnote)
+                        .foregroundColor(Palette.textSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: 0)
+            }
+
+            if let catalog = model.catalog {
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack(spacing: 6) {
+                        StatusBadge(text: "激活: \(activeLabel)", icon: "checkmark.circle.fill", color: Palette.green)
+                        StatusBadge(text: "已用 \(usedCount)/8", icon: "square.grid.2x2", color: Palette.blue)
+                        Spacer(minLength: 0)
+                    }
+                    HStack(spacing: 6) {
+                        StatusBadge(text: "seq \(catalog.seq)", icon: "number", color: Palette.textSecondary)
+                        StatusBadge(text: "上限 \(catalog.maxThemeBytes / 1024) KB", icon: "internaldrive", color: Palette.textSecondary)
+                        Spacer(minLength: 0)
+                    }
+                }
+
+                AdaptiveActionRow {
+                    AppButton(title: model.themeBusy ? "通信中..." : "刷新目录",
+                              icon: "arrow.clockwise", tone: .accent, filled: true,
+                              disabled: model.themeBusy) {
+                        model.refreshCatalog()
+                    }
+                    AppButton(title: "导入 .ntm", icon: "square.and.arrow.down", tone: .neutral) {
+                        model.log("正在打开系统文件选择器…")
+                        showThemePicker = true
+                    }
+                }
+
+                AppButton(title: catalog.activeSlot == MthClient.builtinSlot ? "当前已是内置默认主题" : "切回内置默认主题",
+                          icon: "arrow.uturn.backward",
+                          tone: .warning,
+                          filled: catalog.activeSlot != MthClient.builtinSlot,
+                          disabled: model.themeBusy || catalog.activeSlot == MthClient.builtinSlot) {
+                    model.selectBuiltinTheme()
+                }
+            } else {
+                AdaptiveActionRow {
+                    AppButton(title: model.themeBusy ? "通信中..." : "刷新目录",
+                              icon: "arrow.clockwise", tone: .accent, filled: true,
+                              disabled: model.themeBusy || !hasHost) {
+                        model.refreshCatalog()
+                    }
+                    AppButton(title: "导入 .ntm", icon: "square.and.arrow.down", tone: .neutral) {
+                        model.log("正在打开系统文件选择器…")
+                        showThemePicker = true
+                    }
+                }
+            }
+        }
+        .padding(Layout.cardPadding)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: Layout.cardRadius, style: .continuous).fill(Palette.surface))
+        .overlay(RoundedRectangle(cornerRadius: Layout.cardRadius, style: .continuous).stroke(Palette.border, lineWidth: 1))
+    }
+}
+
+// MARK: - Transfer status
+
+struct ThemeTransferCard: View {
+    @EnvironmentObject private var model: AppModel
+
+    var body: some View {
+        Group {
+            if model.themeFailed {
+                MessageBanner(tone: .error, message: model.themeStage,
+                              title: "主题操作未完成", guidance: guidance)
+            } else if model.themeBusy {
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack(alignment: .top, spacing: 8) {
+                        ProgressView()
+                            .progressViewStyle(CircularProgressViewStyle(tint: Palette.blue))
+                            .scaleEffect(0.8)
+                        Text(model.themeStage)
+                            .font(.footnote.weight(.medium))
+                            .foregroundColor(Palette.text)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Spacer(minLength: 0)
+                    }
+                    ProgressView(value: min(max(model.themeProgress, 0), 1))
+                        .tint(Palette.blue)
+                    Text("\(Int((model.themeProgress * 100).rounded()))%")
+                        .font(.system(.caption2, design: .monospaced))
+                        .foregroundColor(Palette.textSecondary)
+                }
+                .padding(12)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(RoundedRectangle(cornerRadius: Layout.innerRadius, style: .continuous).fill(Palette.blue.opacity(0.09)))
+                .overlay(RoundedRectangle(cornerRadius: Layout.innerRadius, style: .continuous).stroke(Palette.blue.opacity(0.30), lineWidth: 1))
+            } else if model.themeProgress >= 1 && model.themeStage.contains("成功") {
+                MessageBanner(tone: .success, message: model.themeStage)
+            } else {
+                StatusRow(text: model.themeStage, color: Palette.blue, icon: "arrow.left.arrow.right")
+            }
+        }
+    }
+
+    private var guidance: String {
+        let stage = model.themeStage
+        if stage.contains("超过") || stage.contains("上限") {
+            return "下一步：请选择不超过车机单包上限的 .ntm 主题包后重试。"
+        }
+        if stage.contains("核验不一致") {
+            return "下一步：点「刷新目录」确认车机当前槽位与激活状态，再决定是否重新上传。"
+        }
+        if stage.contains("连接") || stage.contains("16869") || stage.contains("UDP") || stage.contains("TCP") {
+            return "下一步：确认已加入车机热点，并在「刷机」页点「测试连通」确认 IP/端口可达；若刚刷完固件，请重新读取 Wi-Fi 参数后再试。"
+        }
+        return "下一步：检查车机热点连接是否稳定后重试；详细错误可在「日志」页查看。"
+    }
+}
+
+struct ThemeTransferBanner: View {
+    @EnvironmentObject private var model: AppModel
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                ProgressView()
+                    .progressViewStyle(CircularProgressViewStyle(tint: Palette.blue))
+                    .scaleEffect(0.8)
+                Text(model.themeStage)
+                    .font(.footnote.weight(.medium))
+                    .foregroundColor(Palette.text)
+                    .lineLimit(2)
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 0)
+                Text("\(Int((model.themeProgress * 100).rounded()))%")
+                    .font(.system(.caption, design: .monospaced).weight(.semibold))
+                    .foregroundColor(Palette.blue)
+            }
+            ProgressView(value: min(max(model.themeProgress, 0), 1))
+                .tint(Palette.blue)
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Palette.surface))
+        .overlay(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .stroke(Palette.blue.opacity(0.40), lineWidth: 1)
+        )
+        .padding(.horizontal, Layout.screenPadding)
+        .padding(.top, 6)
+        .padding(.bottom, 8)
+        .accessibilityElement(children: .combine)
+    }
+}

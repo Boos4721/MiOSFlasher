@@ -1,0 +1,549 @@
+import SwiftUI
+import UIKit
+import MiOSFlasherCore
+
+// MARK: - Home (flash) tab
+
+struct FlashHomeView: View {
+    @EnvironmentObject private var model: AppModel
+    @State private var showFirmwarePicker = false
+    @State private var confirmFlash = false
+
+    var body: some View {
+        ZStack {
+            Palette.bg.ignoresSafeArea()
+            ScrollViewReader { proxy in
+                ScrollView {
+                    LazyVStack(spacing: Layout.sectionSpacing) {
+                        ConnectionCard()
+                        WifiCard()
+                        OtaCard(showFirmwarePicker: $showFirmwarePicker, confirmFlash: $confirmFlash)
+                            .id("ota")
+                    }
+                    .padding(.horizontal, Layout.screenPadding)
+                    .padding(.top, 14)
+                    .padding(.bottom, 28)
+                }
+                .onAppear {
+                    if let anchor = UIDemo.initialFlashScrollAnchor {
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+                            proxy.scrollTo(anchor, anchor: .top)
+                        }
+                    }
+                }
+            }
+        }
+        .confirmationDialog("确认开始刷机？刷写过程中请勿断开仪表电源。", isPresented: $confirmFlash, titleVisibility: .visible) {
+            Button("开始刷机", role: .destructive) { model.startFlash() }
+            Button("取消", role: .cancel) {}
+        }
+        .sheet(isPresented: $showFirmwarePicker) {
+            DocumentPicker(
+                onPick: { url in
+                    showFirmwarePicker = false
+                    model.pickFirmwareFile(url: url)
+                },
+                onCancel: {
+                    showFirmwarePicker = false
+                    model.log("已取消选择固件")
+                }
+            )
+        }
+    }
+}
+
+// MARK: - Card 1: BLE connection
+
+struct ConnectionCard: View {
+    @EnvironmentObject private var model: AppModel
+    @State private var confirmClearKeys = false
+
+    private var filtered: [DiscoveredDevice] {
+        model.showAllDevices ? model.devices : model.devices.filter { $0.looksLikeNinebot }
+    }
+
+    private var statusTone: Color {
+        if !model.bluetoothReady && model.identity == nil && !model.scanning && !model.busy {
+            return Palette.amber
+        }
+        return model.statusColor
+    }
+
+    var body: some View {
+        SectionCard(step: "1",
+                    icon: "dot.radiowaves.left.and.right",
+                    title: "连接车机",
+                    subtitle: "BLE + Encryption2 · 读取 SN、版本与车机 Wi-Fi 参数",
+                    tint: Palette.blue) {
+            AdaptiveActionRow {
+                AppButton(title: model.scanning ? "停止扫描" : "扫描车辆",
+                          icon: model.scanning ? "stop.circle" : "dot.radiowaves.left.and.right",
+                          tone: .accent, filled: true) {
+                    model.toggleScan()
+                }
+                AppButton(title: model.showAllDevices ? "仅显示九号" : "显示全部",
+                          icon: "line.3.horizontal.decrease.circle",
+                          tone: .neutral) {
+                    model.showAllDevices.toggle()
+                }
+            }
+
+            HStack(alignment: .top, spacing: 8) {
+                Circle()
+                    .fill(statusTone)
+                    .frame(width: 8, height: 8)
+                    .padding(.top, 5)
+                    .accessibilityHidden(true)
+                Text(model.statusText)
+                    .font(.footnote.weight(.medium))
+                    .foregroundColor(Palette.text)
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 9)
+            .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Palette.surfaceInset))
+            .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(Palette.border, lineWidth: 1))
+
+            if !filtered.isEmpty {
+                VStack(spacing: 8) {
+                    ForEach(filtered.prefix(14)) { device in
+                        DeviceRow(device: device, disabled: model.busy) {
+                            model.connect(device)
+                        }
+                    }
+                }
+            } else if model.scanning {
+                HStack(spacing: 10) {
+                    ProgressView()
+                        .progressViewStyle(CircularProgressViewStyle(tint: Palette.blue))
+                        .scaleEffect(0.8)
+                    Text("搜索中... 请确认仪表已上电并在手机蓝牙范围内")
+                        .font(.footnote)
+                        .foregroundColor(Palette.textSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 0)
+                }
+                .padding(12)
+                .background(RoundedRectangle(cornerRadius: Layout.innerRadius, style: .continuous).fill(Palette.surfaceInset))
+                .overlay(RoundedRectangle(cornerRadius: Layout.innerRadius, style: .continuous).stroke(Palette.border, lineWidth: 1))
+            }
+
+            if let identity = model.identity {
+                InsetPanel {
+                    VStack(alignment: .leading, spacing: 8) {
+                        KeyValueRow(key: "车辆 SN", value: identity.serial, copyable: true)
+                        KeyValueRow(key: "车型", value: identity.modelName ?? "未知")
+                        KeyValueRow(key: "车辆密钥",
+                                    value: identity.savedKeyOnVehicle ? "已保存 (可自动登录)" : "未保存 (需临时配对)",
+                                    valueColor: identity.savedKeyOnVehicle ? Palette.green : Palette.amber)
+                    }
+                }
+            }
+
+            InsetPanel {
+                KeyValueRow(key: "本机密钥",
+                            value: model.savedKeyCount == 0 ? "钥匙串中暂无车辆密钥" : "钥匙串已保存 \(model.savedKeyCount) 把车辆密钥",
+                            valueColor: model.savedKeyCount == 0 ? Palette.muted : Palette.green)
+            }
+
+            AdaptiveActionRow {
+                AppButton(title: model.busy && model.identity != nil ? "配对中..." : "临时配对",
+                          icon: "hand.tap",
+                          tone: .warning, filled: true,
+                          disabled: model.identity == nil || model.busy) {
+                    model.pair()
+                }
+                AppButton(title: "断开", icon: "xmark.circle", tone: .neutral,
+                          disabled: model.identity == nil && !model.busy) {
+                    model.disconnect()
+                }
+            }
+
+            AppButton(title: "清除本机配对密钥", icon: "trash", tone: .danger,
+                      disabled: model.savedKeyCount == 0) {
+                confirmClearKeys = true
+            }
+
+            Text(model.identity == nil
+                 ? "「临时配对」需先扫描并连接车辆：握手读到车辆 SN 后才可用（配对要用到车辆返回的 authParameter）。"
+                 : "配对需在 60 秒内按一下车把按键确认；成功后密钥写入本机钥匙串，下次连接自动登录。")
+                .font(.caption)
+                .foregroundColor(Palette.textSecondary)
+                .fixedSize(horizontal: false, vertical: true)
+
+            if model.authenticated {
+                InsetPanel {
+                    VStack(alignment: .leading, spacing: 8) {
+                        if let tft = model.tftVersionRaw {
+                            KeyValueRow(key: "TFT 版本", value: "\(NinebotVersion.format(tft)) (0x\(AppModel.hex4(tft)))")
+                        }
+                        if let dis = model.disVersionRaw {
+                            KeyValueRow(key: "DIS 版本", value: NinebotVersion.format(dis))
+                        }
+                        versionBanner
+                    }
+                }
+            }
+        }
+        .confirmationDialog("清除本机保存的全部配对密钥？清除后需要重新临时配对（按车把键）。",
+                            isPresented: $confirmClearKeys, titleVisibility: .visible) {
+            Button("清除 \(model.savedKeyCount) 把密钥", role: .destructive) { model.clearSavedKeys() }
+            Button("取消", role: .cancel) {}
+        }
+    }
+
+    private var versionBanner: some View {
+        let banner = model.versionBanner
+        let tone: BannerTone
+        if let raw = model.tftVersionRaw {
+            tone = raw == NinebotVersion.tft215Raw ? .success : .error
+        } else {
+            tone = .warning
+        }
+        return MessageBanner(tone: tone, message: banner.text)
+    }
+}
+
+private struct DeviceRow: View {
+    let device: DiscoveredDevice
+    let disabled: Bool
+    let onConnect: () -> Void
+
+    var body: some View {
+        HStack(spacing: 10) {
+            ZStack {
+                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                    .fill(Palette.blue.opacity(0.14))
+                Image(systemName: "bluetooth")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundColor(Palette.blue)
+            }
+            .frame(width: 32, height: 32)
+            .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(device.name.isEmpty ? "(无名称)" : device.name)
+                    .font(.system(.footnote, design: .monospaced).weight(.semibold))
+                    .foregroundColor(Palette.text)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                Text(device.modelName ?? "未识别车型")
+                    .font(.caption2)
+                    .foregroundColor(Palette.textSecondary)
+            }
+            Spacer(minLength: 4)
+            Text("\(device.rssi) dBm")
+                .font(.system(.caption2, design: .monospaced))
+                .foregroundColor(device.rssi > -70 ? Palette.green : Palette.textSecondary)
+                .lineLimit(1)
+                .layoutPriority(1)
+            AppButton(title: "连接", tone: .accent, filled: true, compact: true, expand: false,
+                      disabled: disabled,
+                      accessibilityLabel: "连接 \(device.name.isEmpty ? "无名称设备" : device.name)") {
+                onConnect()
+            }
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 8)
+        .background(RoundedRectangle(cornerRadius: Layout.innerRadius, style: .continuous).fill(Palette.surfaceInset))
+        .overlay(RoundedRectangle(cornerRadius: Layout.innerRadius, style: .continuous).stroke(Palette.border, lineWidth: 1))
+    }
+}
+
+// MARK: - Card 2: Wi-Fi channel
+
+struct WifiCard: View {
+    @EnvironmentObject private var model: AppModel
+
+    var body: some View {
+        SectionCard(step: "2",
+                    icon: "wifi",
+                    title: "车机 Wi-Fi 通道",
+                    subtitle: "TCP 16868 / 16869 · 读取参数、加入热点、测试连通",
+                    tint: Palette.green) {
+            AppButton(title: model.wifiBusy ? "读取中..." : "通过蓝牙读取车机 Wi-Fi 参数",
+                      icon: "wifi", tone: .accent, filled: true,
+                      disabled: !model.authenticated || model.wifiBusy) {
+                model.readWifiInfo()
+            }
+
+            if let info = model.wifiInfo {
+                InsetPanel(tint: Palette.green) {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Label("车机热点参数", systemImage: "wifi.router.fill")
+                            .font(.footnote.weight(.semibold))
+                            .foregroundColor(Palette.green)
+                        KeyValueRow(key: "车机 SSID", value: info.ssid.isEmpty ? "(空)" : info.ssid, copyable: true)
+                        KeyValueRow(key: "Wi-Fi 密码", value: info.password.isEmpty ? "(空)" : info.password, copyable: true)
+                        KeyValueRow(key: "IP / 端口", value: "\(info.ip):\(info.otaPort)", copyable: true)
+                    }
+                }
+                AppButton(title: "加入热点", icon: "wifi.router.fill",
+                          tone: .success, filled: true,
+                          disabled: model.wifiBusy) {
+                    model.joinHotspot()
+                }
+            }
+
+            HStack(alignment: .bottom, spacing: 10) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("目标 IP")
+                        .font(.caption2)
+                        .foregroundColor(Palette.textSecondary)
+                    TextField("192.168.1.1", text: $model.tftIP)
+                        .font(.system(.footnote, design: .monospaced))
+                        .keyboardType(.numbersAndPunctuation)
+                        .autocorrectionDisabled()
+                        .textInputAutocapitalization(.never)
+                        .foregroundColor(Palette.text)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 10)
+                        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Palette.surfaceInset))
+                        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(Palette.border, lineWidth: 1))
+                        .accessibilityLabel("目标 IP")
+                }
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("端口")
+                        .font(.caption2)
+                        .foregroundColor(Palette.textSecondary)
+                    TextField("16868", text: $model.tftPort)
+                        .font(.system(.footnote, design: .monospaced))
+                        .keyboardType(.numberPad)
+                        .foregroundColor(Palette.text)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 10)
+                        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Palette.surfaceInset))
+                        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(Palette.border, lineWidth: 1))
+                        .frame(width: 88)
+                        .accessibilityLabel("端口")
+                }
+            }
+
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 104), spacing: 8)], spacing: 8) {
+                QuickActionTile(title: "测试连通", icon: "antenna.radiowaves.left.and.right",
+                                disabled: model.wifiBusy) {
+                    model.testWifiChannel()
+                }
+                QuickActionTile(title: "打开 Wi-Fi 设置", icon: "wifi", disabled: false) {
+                    model.openWifiSettings()
+                }
+                QuickActionTile(title: "复制 SSID", icon: "doc.on.doc", disabled: model.wifiInfo == nil) {
+                    if let info = model.wifiInfo { UIPasteboard.general.string = info.ssid }
+                }
+                QuickActionTile(title: "复制密码", icon: "key.fill", disabled: model.wifiInfo == nil) {
+                    if let info = model.wifiInfo { UIPasteboard.general.string = info.password }
+                }
+                QuickActionTile(title: "权限设置", icon: "gearshape", disabled: false) {
+                    model.openAppSettings()
+                }
+            }
+
+            wifiStatusView
+
+            InsetPanel {
+                DisclosureGroup {
+                    VStack(alignment: .leading, spacing: 6) {
+                        stepRow(1, "上电仪表，等待热点出现（约 20 秒）")
+                        stepRow(2, "点「通过蓝牙读取车机 Wi-Fi 参数」拿到 SSID / 密码")
+                        stepRow(3, "点「加入热点」，系统弹窗选「加入」；App 会等待 Wi-Fi 关联并实测端口")
+                        stepRow(4, "若一直提示「没有 Wi-Fi 地址」：车机热点可能没在广播，到「设置 → 无线局域网」里看有没有该 SSID，没有就重新上电仪表")
+                        stepRow(5, "若已连接但端口不通：车机可能没开 OTA 服务，或「设置 → 本 App → 本地网络」被关（点「权限设置」检查）")
+                        stepRow(6, "点「测试连通」确认可达，之后即可刷固件或管理主题")
+                    }
+                    .padding(.top, 8)
+                } label: {
+                    Label("操作步骤（6 步）", systemImage: "list.number")
+                        .font(.footnote.weight(.semibold))
+                        .foregroundColor(Palette.amber)
+                }
+                .accentColor(Palette.amber)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var wifiStatusView: some View {
+        let status = model.wifiStatus
+        if status.contains("已就绪") {
+            MessageBanner(tone: .success, message: status)
+        } else if status.contains("失败") || status.contains("未连通") || status.contains("没有 Wi-Fi 地址") || status.contains("不可用") {
+            MessageBanner(tone: .error, message: status,
+                          guidance: "下一步：确认仪表已上电并广播热点，先点「测试连通」；若仍无法加入，点「复制密码」后在「打开 Wi-Fi 设置」中手动连接。")
+        } else {
+            StatusRow(text: status, color: Palette.blue, icon: "wifi")
+        }
+    }
+
+    private func stepRow(_ number: Int, _ text: String) -> some View {
+        HStack(alignment: .top, spacing: 8) {
+            Text("\(number)")
+                .font(.system(.caption2, design: .monospaced).weight(.bold))
+                .foregroundColor(Palette.amber)
+                .frame(width: 18, height: 18)
+                .background(Circle().fill(Palette.amber.opacity(0.16)))
+            Text(text)
+                .font(.caption)
+                .foregroundColor(Palette.textSecondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+}
+
+// MARK: - Card 3: firmware OTA
+
+struct OtaCard: View {
+    @EnvironmentObject private var model: AppModel
+    @Binding var showFirmwarePicker: Bool
+    @Binding var confirmFlash: Bool
+
+    private var choiceTitle: String {
+        switch model.firmwareChoice {
+        case .mios: return AppModel.miosAsset.resourceName
+        case .stock: return AppModel.stockAsset.resourceName
+        case .custom: return model.importedFirmwareName ?? "未选择文件"
+        }
+    }
+
+    var body: some View {
+        SectionCard(step: "3",
+                    icon: "arrow.down.circle.fill",
+                    title: "刷写 TFT 固件",
+                    subtitle: "Wi-Fi OTA · D2X5 包校验 + IAP BEGIN/WRITE/CRC/RESET · 128 B 分块 · 支持断点续传",
+                    tint: Palette.green) {
+            VStack(spacing: 8) {
+                ForEach(model.availableFirmwareChoices) { choice in
+                    FirmwareChoiceRow(choice: choice,
+                                      title: choice.title,
+                                      hint: sizeHint(choice),
+                                      selected: model.firmwareChoice == choice,
+                                      disabled: model.flashing) {
+                        model.firmwareChoice = choice
+                    }
+                }
+            }
+
+            AdaptiveActionRow {
+                AppButton(title: "导入本地固件", icon: "folder", tone: .neutral,
+                          disabled: model.flashing) {
+                    model.log("正在打开系统文件选择器…")
+                    showFirmwarePicker = true
+                }
+                AppButton(title: "校验固件包", icon: "checkmark.shield", tone: .accent,
+                          disabled: model.flashing) {
+                    model.inspectFirmware()
+                }
+            }
+
+            LocalFileList(ext: "bin", asTheme: false)
+
+            InsetPanel {
+                KeyValueRow(key: "当前包", value: choiceTitle)
+            }
+
+            FlashStatusPanel(stageText: model.flashStage,
+                             progress: model.flashProgress,
+                             flashing: model.flashing,
+                             failed: model.flashFailed,
+                             stats: model.flashStats)
+
+            AdaptiveActionRow {
+                AppButton(title: model.flashing ? "刷机中..." : "开始刷机",
+                          icon: "arrow.down.circle",
+                          tone: .success, filled: true,
+                          disabled: model.flashing || model.tftIP.isEmpty || model.busy) {
+                    confirmFlash = true
+                }
+                AppButton(title: "取消", icon: "stop.circle",
+                          tone: .danger, filled: model.flashing,
+                          disabled: !model.flashing) {
+                    model.cancelFlash()
+                }
+            }
+
+            InsetPanel {
+                VStack(alignment: .leading, spacing: 6) {
+                    Label("刷机须知", systemImage: "exclamationmark.triangle.fill")
+                        .font(.footnote.weight(.semibold))
+                        .foregroundColor(Palette.amber)
+                    warningRow("仅 TFT 版本 2.5.15 (0x025F) 可刷；版本不符请先用官方 App 升级")
+                    warningRow("刷写中保持仪表供电，切勿断电或远离热点")
+                    warningRow("完成后仪表自动重启并校验 A/B 分区（30–60 秒）")
+                    warningRow("回滚请选择「原厂 2.5.15 回滚包」，流程完全一致")
+                    warningRow("本版支持 mios-tft v1.6.1：蓝牙音量守卫与 NTM1 音量接口 (EXT 136..139)、独立倒车寄存器 (EXT 198)、天气预报寄存器 (EXT 280..284)，向后兼容旧主题")
+                }
+            }
+        }
+    }
+
+    private func warningRow(_ text: String) -> some View {
+        HStack(alignment: .top, spacing: 6) {
+            Text("·")
+                .font(.caption)
+                .foregroundColor(Palette.muted)
+            Text(text)
+                .font(.caption)
+                .foregroundColor(Palette.textSecondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private func sizeHint(_ choice: FirmwareChoice) -> String {
+        switch choice {
+        case .mios:
+            return AppModel.hasBundledMios
+                ? "\(AppModel.miosAsset.expectedSize) B · 内置资源，校验/刷机时校验 SHA-256"
+                : "未内置 · 请选择本地 mios-tft.bin"
+        case .stock:
+            return AppModel.hasBundledStock
+                ? "\(AppModel.stockAsset.expectedSize) B · FullAB 回滚包"
+                : "未内置 · 请选择本地原厂回滚包"
+        case .custom: return "从「文件」App 选择 mios-tft.bin 类 D2X5 包"
+        }
+    }
+}
+
+private struct FirmwareChoiceRow: View {
+    let choice: FirmwareChoice
+    let title: String
+    let hint: String
+    let selected: Bool
+    let disabled: Bool
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            HStack(alignment: .top, spacing: 10) {
+                Image(systemName: selected ? "largecircle.fill.circle" : "circle")
+                    .font(.subheadline)
+                    .foregroundColor(selected ? Palette.blue : Palette.muted)
+                    .padding(.top, 1)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title)
+                        .font(.footnote.weight(.semibold))
+                        .foregroundColor(Palette.text)
+                    Text(hint)
+                        .font(.caption2)
+                        .foregroundColor(Palette.textSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(12)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(
+                RoundedRectangle(cornerRadius: Layout.innerRadius, style: .continuous)
+                    .fill(selected ? Palette.blue.opacity(0.13) : Palette.surfaceInset)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: Layout.innerRadius, style: .continuous)
+                    .stroke(selected ? Palette.blue.opacity(0.55) : Palette.border, lineWidth: 1)
+            )
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(PressableButtonStyle())
+        .disabled(disabled)
+        .opacity(disabled ? 0.55 : 1)
+        .accessibilityLabel("\(title)，\(hint)")
+        .accessibilityAddTraits(selected ? [.isSelected] : [])
+    }
+}
