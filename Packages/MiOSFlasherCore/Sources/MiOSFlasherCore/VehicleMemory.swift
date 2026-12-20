@@ -2,7 +2,7 @@ import Foundation
 
 /// 持久化「我的车」：只保存车架号（SN），不保存任何密钥或敏感数据。
 /// 自动连接开关默认关闭（UserDefaults 未写入时 bool 为 false）。
-public struct VehicleMemoryStore: Sendable {
+public struct VehicleMemoryStore {
     public static let serialKey = "mios.rememberedVehicleSerial"
     public static let autoConnectKey = "mios.autoConnectRememberedVehicle"
 
