@@ -1,0 +1,284 @@
+import Foundation
+
+/// Ordered stages of the one-tap flash pipeline. The UI renders this list
+/// directly; the app layer drives side effects per stage.
+public enum FlashPipelineStage: String, CaseIterable, Equatable, Sendable {
+    case connect
+    case authenticate
+    case readWifi
+    case joinHotspot
+    case validateFirmware
+    case confirm
+    case flash
+    case cooldown
+    case reconnectVerify
+
+    public var title: String {
+        switch self {
+        case .connect: return "连接车辆"
+        case .authenticate: return "自动登录 / 配对"
+        case .readWifi: return "读取 Wi-Fi 参数"
+        case .joinHotspot: return "连接车机热点"
+        case .validateFirmware: return "校验固件"
+        case .confirm: return "刷前确认"
+        case .flash: return "刷写固件"
+        case .cooldown: return "刷后冷却"
+        case .reconnectVerify: return "重连核对版本"
+        }
+    }
+
+    public var orderIndex: Int {
+        FlashPipelineStage.allCases.firstIndex(of: self) ?? 0
+    }
+}
+
+/// Everything the user explicitly confirms before any flash command is sent.
+public struct FlashPipelineTarget: Equatable, Sendable {
+    public let serial: String
+    public let ip: String
+    public let port: Int
+    public let firmwareLabel: String
+    public let firmwareVersion: String
+    public let tftVersionRaw: Int
+
+    public init(serial: String,
+                ip: String,
+                port: Int,
+                firmwareLabel: String,
+                firmwareVersion: String,
+                tftVersionRaw: Int) {
+        self.serial = serial
+        self.ip = ip
+        self.port = port
+        self.firmwareLabel = firmwareLabel
+        self.firmwareVersion = firmwareVersion
+        self.tftVersionRaw = tftVersionRaw
+    }
+}
+
+public struct FlashPipelineFailure: Equatable, Sendable {
+    public let stage: FlashPipelineStage
+    public let reason: String
+    public let retryStage: FlashPipelineStage
+
+    public init(stage: FlashPipelineStage, reason: String, retryStage: FlashPipelineStage) {
+        self.stage = stage
+        self.reason = reason
+        self.retryStage = retryStage
+    }
+}
+
+/// Pure gate checks and retry policy for the one-tap flash pipeline.
+public enum FlashPipelinePolicy {
+    public static func nextStage(after stage: FlashPipelineStage) -> FlashPipelineStage? {
+        let all = FlashPipelineStage.allCases
+        guard let index = all.firstIndex(of: stage), index + 1 < all.count else { return nil }
+        return all[index + 1]
+    }
+
+    /// Mirrors `OperationGate` + cooldown so the pipeline never starts while
+    /// another operation is running or while the dashboard is rebooting.
+    public static func canStart(operation: OperationState,
+                                cooldownRemaining: TimeInterval) -> String? {
+        if operation != .idle {
+            let title: String
+            switch operation {
+            case .idle: title = "空闲"
+            case .connecting: title = "蓝牙连接/配对"
+            case .wifi: title = "Wi-Fi 操作"
+            case .flashing: title = "刷机"
+            case .theme: title = "主题操作"
+            }
+            return "\(title)进行中，请等待完成后再启动一键刷机"
+        }
+        if cooldownRemaining > 0 {
+            return "仪表重启校验中，请等待冷却倒计时结束（剩余 \(Int(ceil(cooldownRemaining))) 秒）"
+        }
+        return nil
+    }
+
+    /// TFT 2.5.15 hard gate shared with manual flashing.
+    public static func tftGateError(versionRaw: Int?) -> String? {
+        guard let raw = versionRaw else {
+            return "未读取到 TFT 版本寄存器，无法确认是否为 2.5.15，已拒绝刷机"
+        }
+        guard raw == NinebotVersion.tft215Raw else {
+            return "检测到 TFT 版本 \(NinebotVersion.format(raw))，仅 2.5.15 (0x025F) 可刷机，已拒绝"
+        }
+        return nil
+    }
+
+    /// The explicit pre-flash confirmation must show a complete, valid target;
+    /// flashing is never allowed with a missing or stale target.
+    public static func confirmationProblem(_ target: FlashPipelineTarget) -> String? {
+        guard VehicleModelCatalog.isSerial(target.serial) else {
+            return "目标车辆 SN 无效，无法确认刷机"
+        }
+        let host = target.ip.trimmingCharacters(in: .whitespaces)
+        guard HotspotAutoJoinPolicy.isValidIPv4(host) else {
+            return "目标车机 IP 无效，无法确认刷机"
+        }
+        guard (1...65535).contains(target.port) else {
+            return "目标车机端口无效，无法确认刷机"
+        }
+        guard !target.firmwareLabel.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            return "缺少固件名称，无法确认刷机"
+        }
+        guard !target.firmwareVersion.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            return "缺少固件版本，无法确认刷机"
+        }
+        if let gate = tftGateError(versionRaw: target.tftVersionRaw) {
+            return gate
+        }
+        return nil
+    }
+
+    /// Safe retry point after a stage fails. Flash failures always return to
+    /// firmware validation so the user re-confirms before flashing again.
+    public static func retryStage(after stage: FlashPipelineStage) -> FlashPipelineStage {
+        switch stage {
+        case .connect, .authenticate, .readWifi, .joinHotspot, .validateFirmware:
+            return stage
+        case .confirm, .flash:
+            return .validateFirmware
+        case .cooldown, .reconnectVerify:
+            return .reconnectVerify
+        }
+    }
+}
+
+/// Pure stage machine for the one-tap flash pipeline (Item 3).
+/// Network / BLE / UI side effects stay in the app layer.
+public struct FlashPipelineMachine: Equatable, Sendable {
+    public private(set) var stage: FlashPipelineStage?
+    public private(set) var completed: Set<FlashPipelineStage> = []
+    public private(set) var failure: FlashPipelineFailure?
+    public private(set) var confirmation: FlashPipelineTarget?
+    public private(set) var confirmed: Bool = false
+    public private(set) var finished: Bool = false
+
+    public init() {}
+
+    public var isActive: Bool { stage != nil && !finished }
+    public var isRunning: Bool { stage != nil && failure == nil && !finished }
+    public var isAwaitingConfirmation: Bool { stage == .confirm && confirmation != nil && !confirmed }
+    public var isConfirmed: Bool { confirmed }
+
+    @discardableResult
+    public mutating func start() -> Bool {
+        guard !isActive else { return false }
+        stage = .connect
+        completed = []
+        failure = nil
+        confirmation = nil
+        confirmed = false
+        finished = false
+        return true
+    }
+
+    /// Moves to the next stage in order, recording all earlier stages as done.
+    /// Stages cannot be skipped, and `.flash` is only reachable through
+    /// `confirmFlash()`.
+    @discardableResult
+    public mutating func advance(to next: FlashPipelineStage) -> Bool {
+        guard isRunning, let current = stage else { return false }
+        guard next == FlashPipelinePolicy.nextStage(after: current) else { return false }
+        guard next != .flash else { return false }
+        if next == .confirm {
+            confirmation = nil
+            confirmed = false
+        }
+        for item in FlashPipelineStage.allCases where item.orderIndex < next.orderIndex {
+            completed.insert(item)
+        }
+        stage = next
+        return true
+    }
+
+    /// Enters the pre-flash confirmation pause with the exact target shown to
+    /// the user. Can be called again while unconfirmed if the target changed.
+    @discardableResult
+    public mutating func awaitConfirmation(for target: FlashPipelineTarget) -> Bool {
+        guard isRunning, stage == .confirm, !confirmed else { return false }
+        guard FlashPipelinePolicy.confirmationProblem(target) == nil else { return false }
+        confirmation = target
+        return true
+    }
+
+    /// Explicit user confirmation. This is the only transition into `.flash`.
+    @discardableResult
+    public mutating func confirmFlash() -> Bool {
+        guard isRunning, stage == .confirm, !confirmed, let target = confirmation,
+              FlashPipelinePolicy.confirmationProblem(target) == nil else { return false }
+        confirmed = true
+        completed.insert(.confirm)
+        stage = .flash
+        return true
+    }
+
+    /// Marks the current stage complete and moves to the next one. Returns the
+    /// next stage, or nil when the pipeline has finished.
+    @discardableResult
+    public mutating func completeCurrent() -> FlashPipelineStage? {
+        guard isRunning, let current = stage else { return nil }
+        guard current != .confirm else { return nil }
+        completed.insert(current)
+        if let next = FlashPipelinePolicy.nextStage(after: current) {
+            stage = next
+            return next
+        }
+        stage = nil
+        finished = true
+        confirmed = false
+        confirmation = nil
+        return nil
+    }
+
+    /// Stops the pipeline at the current stage with a retry-safe target stage.
+    @discardableResult
+    public mutating func fail(_ reason: String) -> FlashPipelineFailure? {
+        guard isRunning, let current = stage else { return nil }
+        let trimmed = reason.trimmingCharacters(in: .whitespacesAndNewlines)
+        let failure = FlashPipelineFailure(stage: current,
+                                           reason: trimmed.isEmpty ? "未知错误" : trimmed,
+                                           retryStage: FlashPipelinePolicy.retryStage(after: current))
+        self.failure = failure
+        return failure
+    }
+
+    /// Clears the failure and rewinds to a safe stage (never forward).
+    /// `override` lets the app layer rewind further, e.g. to reconnect after
+    /// a BLE disconnect during authentication.
+    @discardableResult
+    public mutating func retry(to override: FlashPipelineStage? = nil) -> Bool {
+        guard failure != nil, let currentStage = stage, !finished else { return false }
+        let target: FlashPipelineStage
+        if let override {
+            guard override.orderIndex <= currentStage.orderIndex else { return false }
+            target = override
+        } else {
+            guard let policyTarget = failure?.retryStage,
+                  policyTarget.orderIndex <= currentStage.orderIndex else { return false }
+            target = policyTarget
+        }
+        failure = nil
+        completed = Set(completed.filter { $0.orderIndex < target.orderIndex })
+        if target.orderIndex <= FlashPipelineStage.confirm.orderIndex {
+            confirmed = false
+            if target.orderIndex < FlashPipelineStage.confirm.orderIndex {
+                confirmation = nil
+            }
+        }
+        stage = target
+        return true
+    }
+
+    public mutating func cancel() {
+        stage = nil
+        completed = []
+        failure = nil
+        confirmation = nil
+        confirmed = false
+        finished = false
+    }
+}

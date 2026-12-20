@@ -265,6 +265,17 @@ final class AppModel: ObservableObject {
     // MARK: Operation coordination
     @Published private(set) var operation: OperationState = .idle
 
+    // MARK: One-tap flash pipeline
+    @Published private(set) var pipelineActive = false
+    @Published private(set) var pipelineStage: FlashPipelineStage?
+    @Published private(set) var pipelineCompleted: Set<FlashPipelineStage> = []
+    @Published private(set) var pipelineFailure: FlashPipelineFailure?
+    @Published private(set) var pipelineAwaitingConfirmation = false
+    @Published private(set) var pipelineConfirmationTarget: FlashPipelineTarget?
+    @Published private(set) var pipelineConfirmed = false
+    @Published private(set) var pipelineFinished = false
+    @Published private(set) var pipelineStatus = "一键刷机: 待命"
+
     // MARK: Log
     @Published var logs: [LogEntry] = []
 
@@ -287,6 +298,16 @@ final class AppModel: ObservableObject {
     private var hotspotMachine = HotspotAutoJoinMachine()
     /// 刷机流水线（Item 3）可在热点连通后接管后续阶段；nil 时自动刷新主题目录。
     var hotspotReadyHandler: (() -> Void)?
+    /// 流水线在热点加入失败时用于停在该阶段。
+    var hotspotFailureHandler: ((String) -> Void)?
+    private var onWifiInfoRead: ((TftWifiInfo?, String?, Bool) -> Void)?
+    private var pipelineMachine = FlashPipelineMachine()
+    private var pipelineValidatedFirmware: ValidatedFirmware?
+    private var pipelineSerial: String?
+    private var pipelineTftVersionRaw: Int?
+    private var lastConnectedDevice: DiscoveredDevice?
+    private var pipelineReconnectName: String?
+    private var pipelineReconnectAttemptedName: String?
     private var logBuffer = LogBuffer(capacity: AppModel.maxLogLines)
     private var autoConnectAttemptedSerial: String?
     private var flashToken: CancelToken?
@@ -845,6 +866,19 @@ final class AppModel: ObservableObject {
         devices = VehicleMemory.pinOrder(list,
                                          advertisedName: { $0.name },
                                          rememberedSerial: rememberedVehicleSerial)
+        if pipelineMachine.isRunning,
+           pipelineMachine.stage == .reconnectVerify,
+           operation == .idle, !busy, !authenticated,
+           let expected = pipelineReconnectName,
+           pipelineReconnectAttemptedName != expected,
+           let device = list.first(where: {
+               VehicleMemory.matches(advertisedName: $0.name, rememberedSerial: expected) || $0.name == expected
+           }) {
+            pipelineReconnectAttemptedName = expected
+            log("一键刷机: 发现仪表 \(device.name)，自动重连以核对 TFT 版本")
+            connect(device)
+            return
+        }
         guard let serial = VehicleMemory.shouldAutoConnect(autoConnectEnabled: autoConnectRememberedVehicle,
                                                            rememberedSerial: rememberedVehicleSerial,
                                                            advertisedNames: list.map(\.name),
@@ -886,6 +920,7 @@ final class AppModel: ObservableObject {
             _ = rejectOperation(.connecting, action: "连接")
             return
         }
+        lastConnectedDevice = device
         scanStop()
         resetVehicleScopedState()
         busy = true
@@ -900,6 +935,7 @@ final class AppModel: ObservableObject {
                 self.statusText = error.localizedDescription
                 self.statusColor = Palette.red
                 self.log("[ERR] \(error.localizedDescription)")
+                self.pipelineHandleConnectFailure(error.localizedDescription)
             }
         }
     }
@@ -964,32 +1000,39 @@ final class AppModel: ObservableObject {
         rememberVehicle(identity.serial)
         if let saved = keyStore.load(identifier: identity.serial), identity.savedKeyOnVehicle {
             log("检测到本机已保存密钥，尝试自动认证...")
-            Task {
-                do {
-                    try await session.login(identity: identity, key: saved)
-                } catch {
-                    let kind = AutoLoginPolicy.classify(error)
-                    self.log("[ERR] 自动认证未通过 (\(kind)): \(error.localizedDescription)")
-                    // 若连接已断开（handleDisconnected 已清空 identity 并设置状态），不要覆盖断开状态。
-                    let disconnected = self.identity == nil || self.identity?.serial != identity.serial
-                    if AutoLoginPolicy.shouldDeleteSavedKey(for: error) {
-                        self.keyStore.remove(identifier: identity.serial)
-                        self.savedKeyCount = self.keyStore.count()
-                        if !disconnected {
-                            self.statusText = "已清除无效密钥，请直接点击「临时配对」并按车把键确认"
-                            self.statusColor = Palette.amber
-                        }
-                    } else if !disconnected {
-                        self.statusText = AutoLoginPolicy.retryStatusText(for: error)
-                        self.statusColor = Palette.amber
-                    }
-                    self.endOperation(.connecting)
-                }
-            }
+            pipelineHandleIdentity(identity, hasSavedKey: true)
+            attemptAutoLogin(identity: identity, key: saved)
         } else {
             statusText = "已识别车辆，请点击「临时配对」并按车把键确认"
             statusColor = Palette.amber
             endOperation(.connecting)
+            pipelineHandleIdentity(identity, hasSavedKey: false)
+        }
+    }
+
+    private func attemptAutoLogin(identity: VehicleIdentity, key: [UInt8]) {
+        Task {
+            do {
+                try await session.login(identity: identity, key: key)
+            } catch {
+                let kind = AutoLoginPolicy.classify(error)
+                self.log("[ERR] 自动认证未通过 (\(kind)): \(error.localizedDescription)")
+                // 若连接已断开（handleDisconnected 已清空 identity 并设置状态），不要覆盖断开状态。
+                let disconnected = self.identity == nil || self.identity?.serial != identity.serial
+                if AutoLoginPolicy.shouldDeleteSavedKey(for: error) {
+                    self.keyStore.remove(identifier: identity.serial)
+                    self.savedKeyCount = self.keyStore.count()
+                    if !disconnected {
+                        self.statusText = "已清除无效密钥，请直接点击「临时配对」并按车把键确认"
+                        self.statusColor = Palette.amber
+                    }
+                } else if !disconnected {
+                    self.statusText = AutoLoginPolicy.retryStatusText(for: error)
+                    self.statusColor = Palette.amber
+                }
+                self.endOperation(.connecting)
+                self.pipelineHandleAuthFailure(error)
+            }
         }
     }
 
@@ -1014,6 +1057,7 @@ final class AppModel: ObservableObject {
                 self.statusText = "临时配对失败: \(error.localizedDescription)"
                 self.statusColor = Palette.red
                 self.log("[ERR] \(error.localizedDescription)")
+                self.pipelineHandlePairFailure(error.localizedDescription)
             }
         }
     }
@@ -1038,6 +1082,7 @@ final class AppModel: ObservableObject {
             if self.pendingPostFlashVerify {
                 self.evaluatePostFlashVerify()
             }
+            self.pipelineHandleAuthenticated()
         }
     }
 
@@ -1057,6 +1102,7 @@ final class AppModel: ObservableObject {
         }
         statusText = reason
         statusColor = Palette.muted
+        pipelineHandleDisconnected(reason)
     }
 
     // MARK: - Wi-Fi
@@ -1139,8 +1185,11 @@ final class AppModel: ObservableObject {
         wifiStatus = "Wi-Fi 通道状态: 正在读取车机 Wi-Fi 参数..."
         Task {
             var startedAutoJoin = false
+            var readInfo: TftWifiInfo?
+            var readError: String?
             do {
                 let info = try await session.readTftWifiInfo()
+                readInfo = info
                 self.wifiInfo = info
                 self.tftIP = info.ip
                 self.tftPort = String(info.otaPort)
@@ -1171,6 +1220,7 @@ final class AppModel: ObservableObject {
                     self.log("已读取参数；「读取后自动连接热点」已关闭，等待手动加入热点")
                 }
             } catch {
+                readError = error.localizedDescription
                 self.wifiStatus = "读取车机 Wi-Fi 信息失败: \(error.localizedDescription)"
                 self.log("[ERR] \(error.localizedDescription)")
             }
@@ -1178,6 +1228,7 @@ final class AppModel: ObservableObject {
                 self.wifiBusy = false
                 self.endOperation(.wifi)
             }
+            self.onWifiInfoRead?(readInfo, readError, startedAutoJoin)
         }
     }
 
@@ -1300,6 +1351,7 @@ final class AppModel: ObservableObject {
             hotspotFallbackReason = outcome.message
             wifiStatus = hotspotStatusText(.failed, detail: outcome.message)
             log("[WARN] [热点] 加入失败/等待手动连接超时: \(outcome.message)")
+            hotspotFailureHandler?(outcome.message)
         }
     }
 
@@ -1576,22 +1628,12 @@ final class AppModel: ObservableObject {
             log("[ERR] \(reason)")
             return
         }
-        guard let version = tftVersionRaw else {
-            let message = "未读取到 TFT 版本寄存器，无法确认是否为 2.5.15，已拒绝刷机"
-            flashStage = "状态: \(message)"
+        if let gateMessage = FlashPipelinePolicy.tftGateError(versionRaw: tftVersionRaw) {
+            flashStage = "状态: \(gateMessage)"
             flashFailed = true
             flashProgress = 0
             flashStats = "进度: 失败 | 速率: - | 剩余: -"
-            log("[ERR] \(message)")
-            return
-        }
-        guard version == NinebotVersion.tft215Raw else {
-            let message = "检测到 TFT 版本 \(NinebotVersion.format(version))，仅 2.5.15 (0x025F) 可刷机，已拒绝"
-            flashStage = "状态: \(message)"
-            flashFailed = true
-            flashProgress = 0
-            flashStats = "进度: 失败 | 速率: - | 剩余: -"
-            log("[ERR] \(message)")
+            log("[ERR] \(gateMessage)")
             return
         }
         let host = tftIP.trimmingCharacters(in: .whitespaces)
@@ -1680,6 +1722,7 @@ final class AppModel: ObservableObject {
                 self.flashStage = "状态: 刷机指令完成，等待仪表写入并重启（30-60 秒）"
                 self.log("刷机完成: \(label)")
                 self.startPostFlashCooldown()
+                self.pipelineHandleFlashSuccess()
             } else {
                 self.finishFlashFailure(outcome.error ?? "未知错误")
             }
@@ -1695,6 +1738,7 @@ final class AppModel: ObservableObject {
         flashStats = "进度: 失败 | 速率: - | 剩余: -"
         flashStage = "状态: 刷机失败 - \(message)"
         log("[ERR] 刷机失败: \(message)")
+        pipelineHandleFlashFailure(message)
     }
 
     func cancelFlash() {
@@ -1725,8 +1769,12 @@ final class AppModel: ObservableObject {
             self.cooldownRemaining = 0
             self.gate.clearCooldown()
             self.log("刷后冷却结束：仪表应已完成重启校验，请核对 TFT 版本")
+            self.pipelineHandleCooldownFinished()
             if self.pendingPostFlashVerify && self.authenticated {
-                self.verifyPostFlashVersion()
+                let started = self.verifyPostFlashVersion()
+                if !started, self.pipelineMachine.isRunning, self.pipelineMachine.stage == .reconnectVerify {
+                    self.pipelineFail("核对版本失败: \(self.postFlashVerifyResult ?? "无法启动版本核对")")
+                }
             }
         }
     }
@@ -1735,6 +1783,7 @@ final class AppModel: ObservableObject {
         guard pendingPostFlashVerify else { return }
         guard let tft = tftVersionRaw else {
             postFlashVerifyResult = "暂未读到 TFT 版本寄存器；请确认仪表已重启并重新连接蓝牙后再核对"
+            pipelineHandlePostFlashResult(postFlashVerifyResult ?? "")
             return
         }
         pendingPostFlashVerify = false
@@ -1745,19 +1794,21 @@ final class AppModel: ObservableObject {
             postFlashVerifyResult = "警告：刷后 TFT 版本为 \(NinebotVersion.format(tft)) (0x\(AppModel.hex4(tft)))，不是预期的 2.5.15，请重新校验或回滚"
             log("[ERR] \(postFlashVerifyResult!)")
         }
+        pipelineHandlePostFlashResult(postFlashVerifyResult ?? "")
     }
 
     /// 刷后核对引导：重新连接认证后会自动调用；按钮也可手动触发。
-    func verifyPostFlashVersion() {
+    @discardableResult
+    func verifyPostFlashVersion() -> Bool {
         guard authenticated else {
             postFlashVerifyResult = "请先在卡片 1 重新连接车机蓝牙；认证后会自动核对 TFT 版本，也可再点此按钮"
             log("[核对] \(postFlashVerifyResult!)")
-            return
+            return false
         }
         guard beginOperation(.connecting) else {
             let reason = rejectOperation(.connecting, action: "核对 TFT 版本")
             postFlashVerifyResult = reason
-            return
+            return false
         }
         postFlashVerifyResult = "正在重新读取 TFT 版本..."
         Task {
@@ -1767,6 +1818,7 @@ final class AppModel: ObservableObject {
             self.endOperation(.connecting)
             self.evaluatePostFlashVerify()
         }
+        return true
     }
 
     // MARK: - Themes
@@ -2333,6 +2385,607 @@ final class AppModel: ObservableObject {
         savedKeyCount = keyStore.count()
         log("已清除本机保存的配对密钥")
     }
+
+    // MARK: - One-tap flash pipeline (Item 3)
+
+    private func syncPipeline() {
+        pipelineActive = pipelineMachine.isActive
+        pipelineStage = pipelineMachine.stage
+        pipelineCompleted = pipelineMachine.completed
+        pipelineFailure = pipelineMachine.failure
+        pipelineAwaitingConfirmation = pipelineMachine.isAwaitingConfirmation
+        pipelineConfirmationTarget = pipelineMachine.confirmation
+        pipelineConfirmed = pipelineMachine.confirmed
+        pipelineFinished = pipelineMachine.finished
+    }
+
+    @discardableResult
+    private func pipelineAdvance(to next: FlashPipelineStage) -> Bool {
+        guard pipelineMachine.advance(to: next) else { return false }
+        syncPipeline()
+        return true
+    }
+
+    @discardableResult
+    private func pipelineAwaitConfirmation(_ target: FlashPipelineTarget) -> Bool {
+        guard pipelineMachine.awaitConfirmation(for: target) else { return false }
+        syncPipeline()
+        return true
+    }
+
+    @discardableResult
+    private func pipelineConfirmFlash() -> Bool {
+        guard pipelineMachine.confirmFlash() else { return false }
+        syncPipeline()
+        return true
+    }
+
+    private func pipelineClearTransientHandlers() {
+        onWifiInfoRead = nil
+        hotspotReadyHandler = nil
+        hotspotFailureHandler = nil
+    }
+
+    private func pipelineFail(_ reason: String) {
+        guard pipelineMachine.isRunning else { return }
+        let failure = pipelineMachine.fail(reason)
+        syncPipeline()
+        pipelineClearTransientHandlers()
+        let stageTitle = failure?.stage.title ?? "流水线"
+        pipelineStatus = "一键刷机失败 [\(stageTitle)]: \(reason)"
+        log("[ERR] \(pipelineStatus)")
+    }
+
+    private func pipelineComplete() {
+        guard pipelineMachine.isRunning, pipelineMachine.stage == .reconnectVerify else { return }
+        _ = pipelineMachine.completeCurrent()
+        pipelineClearTransientHandlers()
+        syncPipeline()
+        let detail = postFlashVerifyResult ?? "TFT 版本核对通过"
+        pipelineStatus = "一键刷机完成：\(detail)"
+        log("一键刷机完成: \(detail)")
+    }
+
+    func startFlashPipeline() {
+        if pipelineMachine.isActive {
+            log("[ERR] 一键刷机流水线已在进行中")
+            return
+        }
+        if let reason = FlashPipelinePolicy.canStart(operation: gate.current,
+                                                     cooldownRemaining: gate.cooldownRemaining()) {
+            pipelineStatus = "一键刷机无法启动: \(reason)"
+            log("[ERR] \(reason)")
+            return
+        }
+        guard pipelineMachine.start() else { return }
+        pipelineValidatedFirmware = nil
+        pipelineSerial = identity?.serial
+        pipelineTftVersionRaw = tftVersionRaw
+        pipelineReconnectName = nil
+        pipelineReconnectAttemptedName = nil
+        pipelineClearTransientHandlers()
+        pipelineStatus = "一键刷机: ① 连接车辆..."
+        syncPipeline()
+        log("一键刷机流水线启动")
+        pipelineRunCurrentStage()
+    }
+
+    func cancelFlashPipeline() {
+        guard pipelineMachine.isActive else { return }
+        let stage = pipelineMachine.stage
+        pipelineClearTransientHandlers()
+        if stage == .flash, flashing {
+            cancelFlash()
+        }
+        if stage == .joinHotspot {
+            if let joiner = hotspotJoiner {
+                joiner.cancel()
+                hotspotJoiner = nil
+            }
+            if wifiBusy {
+                wifiBusy = false
+                endOperation(.wifi)
+            }
+            resetHotspotFlow()
+        }
+        pipelineMachine.cancel()
+        syncPipeline()
+        pipelineStatus = "一键刷机流水线已取消"
+        log("一键刷机流水线已取消")
+    }
+
+    func retryFlashPipeline() {
+        guard pipelineMachine.isActive, let failure = pipelineMachine.failure else { return }
+        if let reason = FlashPipelinePolicy.canStart(operation: gate.current,
+                                                     cooldownRemaining: gate.cooldownRemaining()) {
+            pipelineStatus = "无法重试: \(reason)"
+            log("[ERR] \(reason)")
+            return
+        }
+        var override: FlashPipelineStage?
+        switch failure.stage {
+        case .authenticate, .readWifi:
+            if !authenticated {
+                override = identity == nil ? .connect : .authenticate
+            }
+        case .joinHotspot:
+            if wifiInfo == nil {
+                override = authenticated ? .readWifi : (identity == nil ? .connect : .authenticate)
+            }
+        default:
+            break
+        }
+        guard pipelineMachine.retry(to: override) else { return }
+        pipelineReconnectAttemptedName = nil
+        syncPipeline()
+        let stageTitle = pipelineMachine.stage?.title ?? failure.stage.title
+        pipelineStatus = "一键刷机: 从「\(stageTitle)」阶段重试..."
+        log("一键刷机重试: 从「\(stageTitle)」阶段开始")
+        pipelineRunCurrentStage()
+    }
+
+    func confirmFlashPipelineTarget() {
+        guard pipelineMachine.isRunning,
+              pipelineMachine.stage == .confirm,
+              pipelineMachine.isAwaitingConfirmation,
+              let validated = pipelineValidatedFirmware else { return }
+        guard validated.cacheKey == currentFirmwareCacheKey() else {
+            pipelineFail("固件选择已变更，请重新校验固件后再确认")
+            return
+        }
+        let currentTarget = pipelineConfirmationTarget(validated: validated)
+        if let problem = FlashPipelinePolicy.confirmationProblem(currentTarget) {
+            pipelineFail(problem)
+            return
+        }
+        if currentTarget != pipelineMachine.confirmation {
+            guard pipelineAwaitConfirmation(currentTarget) else { return }
+            pipelineStatus = "一键刷机: ⑥ 刷前确认 — 目标信息已变更，请重新核对后点击「确认开始刷机」"
+            return
+        }
+        if let reason = FlashPipelinePolicy.canStart(operation: gate.current,
+                                                     cooldownRemaining: gate.cooldownRemaining()) {
+            pipelineFail("刷前确认失败: \(reason)")
+            return
+        }
+        if let gateMessage = FlashPipelinePolicy.tftGateError(versionRaw: tftVersionRaw ?? pipelineTftVersionRaw) {
+            pipelineFail(gateMessage)
+            return
+        }
+        guard pipelineConfirmFlash() else { return }
+        pipelineStatus = "一键刷机: ⑦ 正在刷写固件..."
+        log("一键刷机: 刷前确认通过 -> SN \(currentTarget.serial) | \(currentTarget.ip):\(currentTarget.port) | 固件 \(currentTarget.firmwareLabel) \(currentTarget.firmwareVersion)")
+        startFlash()
+        if !flashing {
+            let reason = flashStage.replacingOccurrences(of: "状态: ", with: "")
+            pipelineFail(reason.isEmpty ? "刷机任务未启动" : reason)
+        }
+    }
+
+    private func pipelineRunCurrentStage() {
+        guard pipelineMachine.isRunning, let stage = pipelineMachine.stage else { return }
+        switch stage {
+        case .connect:
+            pipelineRunConnect()
+        case .authenticate:
+            pipelineRunAuthenticate()
+        case .readWifi:
+            pipelineRunReadWifi()
+        case .joinHotspot:
+            pipelineRunJoinHotspot()
+        case .validateFirmware:
+            pipelineRunValidateFirmware()
+        case .confirm:
+            pipelineStatus = "一键刷机: ⑥ 刷前确认 — 请核对 SN / IP / 固件版本后点击「确认开始刷机」"
+        case .flash:
+            if !flashing {
+                pipelineFail("刷机任务未启动")
+            }
+        case .cooldown:
+            pipelineStatus = "一键刷机: ⑧ 刷写完成，等待仪表重启校验（冷却剩余 \(cooldownRemaining) 秒）..."
+        case .reconnectVerify:
+            pipelineRunReconnectVerify()
+        }
+    }
+
+    private func pipelineRunConnect() {
+        guard pipelineMachine.stage == .connect else { return }
+        if authenticated {
+            pipelineSerial = identity?.serial
+            pipelineTftVersionRaw = tftVersionRaw
+            guard pipelineAdvance(to: .authenticate) else { return }
+            pipelineRunCurrentStage()
+            return
+        }
+        if identity != nil {
+            pipelineSerial = identity?.serial
+            guard pipelineAdvance(to: .authenticate) else { return }
+            pipelineRunAuthenticate()
+            return
+        }
+        pipelineStatus = "一键刷机: ① 连接车辆 — 请在设备列表选择车辆并点击「连接」"
+        if let remembered = rememberedVehicleSerial,
+           let device = devices.first(where: {
+               VehicleMemory.matches(advertisedName: $0.name, rememberedSerial: remembered)
+           }) {
+            log("一键刷机: 自动连接已记住的车辆 \(remembered)")
+            connect(device)
+            return
+        }
+        if !scanning && operation == .idle && !busy {
+            log("一键刷机: 开始扫描附近车辆...")
+            toggleScan()
+        }
+    }
+
+    private func pipelineRunAuthenticate() {
+        guard pipelineMachine.stage == .authenticate else { return }
+        if authenticated {
+            pipelineSerial = identity?.serial ?? pipelineSerial
+            pipelineTftVersionRaw = tftVersionRaw ?? pipelineTftVersionRaw
+            if let gateMessage = FlashPipelinePolicy.tftGateError(versionRaw: pipelineTftVersionRaw) {
+                pipelineFail(gateMessage)
+                return
+            }
+            guard pipelineAdvance(to: .readWifi) else { return }
+            pipelineRunCurrentStage()
+            return
+        }
+        guard let identity = identity else {
+            pipelineFail("蓝牙连接已断开，请重新连接车辆")
+            return
+        }
+        pipelineSerial = identity.serial
+        if let saved = keyStore.load(identifier: identity.serial), identity.savedKeyOnVehicle {
+            if busy {
+                pipelineStatus = "一键刷机: ② 正在自动登录 \(identity.serial)..."
+                return
+            }
+            guard operation == .idle, beginOperation(.connecting) else {
+                pipelineFail("当前无法开始自动登录（操作互斥锁被占用）")
+                return
+            }
+            pipelineStatus = "一键刷机: ② 使用本机已保存密钥自动登录 \(identity.serial)..."
+            log("一键刷机: 自动登录 \(identity.serial)")
+            attemptAutoLogin(identity: identity, key: saved)
+        } else {
+            if busy {
+                pipelineStatus = "一键刷机: ② 请在 60 秒内按一下车把按键完成配对..."
+                return
+            }
+            guard operation == .idle else {
+                pipelineFail("\(operationTitle(operation))进行中，无法启动临时配对")
+                return
+            }
+            pipelineStatus = "一键刷机: ② 请在 60 秒内按一下车把按键完成配对..."
+            log("一键刷机: 启动临时配对，等待按车把键确认")
+            pair()
+        }
+    }
+
+    private func pipelineRunReadWifi() {
+        guard pipelineMachine.stage == .readWifi else { return }
+        guard authenticated else {
+            pipelineFail("蓝牙尚未认证，无法读取 Wi-Fi 参数")
+            return
+        }
+        pipelineStatus = "一键刷机: ③ 读取车机 Wi-Fi 参数..."
+        log("一键刷机: 读取车机 Wi-Fi 参数")
+        onWifiInfoRead = { [weak self] info, error, startedAutoJoin in
+            guard let self else { return }
+            self.onWifiInfoRead = nil
+            self.pipelineHandleWifiInfoRead(info: info, error: error, startedAutoJoin: startedAutoJoin)
+        }
+        readWifiInfo()
+        if !wifiBusy && pipelineMachine.stage == .readWifi {
+            onWifiInfoRead = nil
+            pipelineFail(wifiStatus)
+        }
+    }
+
+    private func pipelineHandleWifiInfoRead(info: TftWifiInfo?, error: String?, startedAutoJoin: Bool) {
+        guard pipelineMachine.isRunning, pipelineMachine.stage == .readWifi else { return }
+        if let error {
+            pipelineFail("读取 Wi-Fi 参数失败: \(error)")
+            return
+        }
+        guard let info = info else {
+            pipelineFail("读取 Wi-Fi 参数失败: 未返回参数")
+            return
+        }
+        guard pipelineAdvance(to: .joinHotspot) else { return }
+        pipelineHandleJoinHotspot(info: info, startedAutoJoin: startedAutoJoin)
+    }
+
+    private func pipelineRunJoinHotspot() {
+        guard pipelineMachine.stage == .joinHotspot else { return }
+        guard let info = wifiInfo else {
+            pipelineFail("缺少车机 Wi-Fi 参数，无法加入热点")
+            return
+        }
+        pipelineHandleJoinHotspot(info: info, startedAutoJoin: false)
+    }
+
+    private func pipelineHandleJoinHotspot(info: TftWifiInfo, startedAutoJoin: Bool) {
+        hotspotReadyHandler = { [weak self] in
+            self?.pipelineHandleHotspotReady()
+        }
+        hotspotFailureHandler = { [weak self] reason in
+            self?.pipelineHandleHotspotFailed(reason)
+        }
+        if startedAutoJoin {
+            pipelineStatus = "一键刷机: ④ 已读取参数，正在自动连接热点 \(info.ssid) ..."
+            return
+        }
+        let host = info.ip.trimmingCharacters(in: .whitespaces)
+        guard HotspotAutoJoinPolicy.shouldAutoJoin(enabled: true,
+                                                   ssid: info.ssid,
+                                                   host: host,
+                                                   port: info.otaPort) else {
+            pipelineFail("SSID 为空或 IP/端口无效，无法加入车机热点")
+            return
+        }
+        pipelineStatus = "一键刷机: ④ 正在加入车机热点 \(info.ssid) → \(host):\(info.otaPort) ..."
+        joinHotspot()
+        if !wifiBusy && pipelineMachine.stage == .joinHotspot {
+            pipelineFail(wifiStatus)
+        }
+    }
+
+    private func pipelineHandleHotspotReady() {
+        guard pipelineMachine.isRunning, pipelineMachine.stage == .joinHotspot else { return }
+        hotspotReadyHandler = nil
+        hotspotFailureHandler = nil
+        guard pipelineAdvance(to: .validateFirmware) else { return }
+        pipelineRunCurrentStage()
+    }
+
+    private func pipelineHandleHotspotFailed(_ message: String) {
+        guard pipelineMachine.isRunning, pipelineMachine.stage == .joinHotspot else { return }
+        hotspotReadyHandler = nil
+        hotspotFailureHandler = nil
+        pipelineFail("加入车机热点失败: \(message)")
+    }
+
+    private func pipelineRunValidateFirmware() {
+        guard pipelineMachine.stage == .validateFirmware else { return }
+        let choice = firmwareChoice
+        let customData = importedFirmwareData
+        let customName = importedFirmwareName
+        let cacheKey = currentFirmwareCacheKey()
+        let cached = validatedFirmwareCache
+        firmwareValidationGeneration += 1
+        let generation = firmwareValidationGeneration
+        pipelineValidatedFirmware = nil
+        pipelineStatus = "一键刷机: ⑤ 校验固件包..."
+        flashStage = "状态: [一键刷机] 正在解析并校验固件包..."
+        flashFailed = false
+        flashProgress = 0
+        flashStats = "进度: 0% | 速率: - | 剩余: -"
+        Task {
+            let outcome: Result<ValidatedFirmware, FailureMessage> = await Task.detached(priority: .userInitiated) {
+                AppModel.validateFirmware(choice: choice,
+                                          customData: customData,
+                                          customName: customName,
+                                          cacheKey: cacheKey,
+                                          cached: cached)
+            }.value
+            guard generation == self.firmwareValidationGeneration,
+                  self.pipelineMachine.isRunning,
+                  self.pipelineMachine.stage == .validateFirmware else { return }
+            switch outcome {
+            case .success(let validated):
+                self.storeValidatedFirmware(validated)
+                self.pipelineValidatedFirmware = validated
+                let info = validated.inspection
+                self.flashStage = "包信息: \(info.label) | 版本 \(info.versionLabel) | \(info.totalBytes) B"
+                self.log("一键刷机: 固件校验通过: \(info.label) | 版本 \(info.versionLabel) | \(info.totalBytes) B")
+                self.pipelineTftVersionRaw = self.tftVersionRaw ?? self.pipelineTftVersionRaw
+                if let gateMessage = FlashPipelinePolicy.tftGateError(versionRaw: self.pipelineTftVersionRaw) {
+                    self.pipelineFail(gateMessage)
+                    return
+                }
+                guard self.pipelineAdvance(to: .confirm) else { return }
+                let target = self.pipelineConfirmationTarget(validated: validated)
+                if let problem = FlashPipelinePolicy.confirmationProblem(target) {
+                    self.pipelineFail(problem)
+                    return
+                }
+                guard self.pipelineAwaitConfirmation(target) else { return }
+                self.pipelineStatus = "一键刷机: ⑥ 刷前确认 — 请核对 SN / IP / 固件版本后点击「确认开始刷机」"
+            case .failure(let failure):
+                self.pipelineFail("固件包校验失败: \(failure.message)")
+            }
+        }
+    }
+
+    private func pipelineConfirmationTarget(validated: ValidatedFirmware) -> FlashPipelineTarget {
+        let serial = identity?.serial ?? pipelineSerial ?? ""
+        let host = tftIP.trimmingCharacters(in: .whitespaces)
+        let port = Int(tftPort.trimmingCharacters(in: .whitespaces)) ?? 16868
+        return FlashPipelineTarget(serial: serial,
+                                   ip: host,
+                                   port: port,
+                                   firmwareLabel: validated.label,
+                                   firmwareVersion: validated.inspection.versionLabel,
+                                   tftVersionRaw: pipelineTftVersionRaw ?? tftVersionRaw ?? -1)
+    }
+
+    private func pipelineRunReconnectVerify() {
+        guard pipelineMachine.stage == .reconnectVerify else { return }
+        if !pendingPostFlashVerify, let result = postFlashVerifyResult {
+            pipelineHandlePostFlashResult(result)
+            return
+        }
+        if authenticated {
+            guard operation == .idle else {
+                pipelineFail("核对版本失败: \(operationTitle(operation))进行中")
+                return
+            }
+            pipelineStatus = "一键刷机: ⑨ 正在重新读取 TFT 版本..."
+            if !verifyPostFlashVersion() {
+                pipelineFail("核对版本失败: \(postFlashVerifyResult ?? "无法启动版本核对")")
+            }
+            return
+        }
+        pipelineAttemptReconnect()
+    }
+
+    private func pipelineAttemptReconnect() {
+        guard pipelineMachine.isRunning, pipelineMachine.stage == .reconnectVerify else { return }
+        if let expected = pipelineReconnectName,
+           let device = devices.first(where: {
+               VehicleMemory.matches(advertisedName: $0.name, rememberedSerial: expected) || $0.name == expected
+           }),
+           operation == .idle, !busy {
+            pipelineReconnectAttemptedName = expected
+            pipelineStatus = "一键刷机: ⑨ 发现仪表 \(device.name)，正在自动重连核对 TFT 版本..."
+            log("一键刷机: 自动重连仪表 \(device.name)")
+            connect(device)
+            return
+        }
+        if pipelineReconnectName == nil {
+            let expected = lastConnectedDevice?.name ?? rememberedVehicleSerial
+            pipelineReconnectName = (expected?.isEmpty ?? true) ? nil : expected
+        }
+        if !scanning {
+            if operation == .idle && !busy {
+                pipelineStatus = pipelineReconnectName == nil
+                    ? "一键刷机: ⑨ 仪表已重启，请重新连接车辆以核对 TFT 版本（连接后自动继续）"
+                    : "一键刷机: ⑨ 仪表重启中，正在扫描并自动重连蓝牙以核对 TFT 版本..."
+                log("一键刷机: 冷却结束，开始扫描并自动重连仪表核对 TFT 版本")
+                toggleScan()
+            }
+        } else if pipelineReconnectName != nil {
+            pipelineStatus = "一键刷机: ⑨ 正在扫描并等待仪表蓝牙出现以核对 TFT 版本..."
+        } else {
+            pipelineStatus = "一键刷机: ⑨ 仪表已重启，请在设备列表重新连接车辆以核对 TFT 版本（连接后自动继续）"
+        }
+    }
+
+    private func pipelineHandleIdentity(_ identity: VehicleIdentity, hasSavedKey: Bool) {
+        guard pipelineMachine.isRunning else { return }
+        if pipelineMachine.stage == .connect {
+            guard pipelineAdvance(to: .authenticate) else { return }
+        }
+        guard pipelineMachine.stage == .authenticate else { return }
+        pipelineSerial = identity.serial
+        if hasSavedKey {
+            pipelineStatus = "一键刷机: ② 已识别 \(identity.serial)，正在自动登录..."
+        } else {
+            pipelineStatus = "一键刷机: ② 请在 60 秒内按一下车把按键完成配对..."
+            log("一键刷机: 启动临时配对，等待按车把键确认")
+            pair()
+        }
+    }
+
+    private func pipelineHandleAuthenticated() {
+        guard pipelineMachine.isRunning else { return }
+        guard pipelineMachine.stage == .connect || pipelineMachine.stage == .authenticate else { return }
+        if pipelineMachine.stage == .connect {
+            guard pipelineAdvance(to: .authenticate) else { return }
+        }
+        pipelineSerial = identity?.serial ?? pipelineSerial
+        pipelineTftVersionRaw = tftVersionRaw
+        pipelineRunAuthenticate()
+    }
+
+    private func pipelineHandleAuthFailure(_ error: Error) {
+        guard pipelineMachine.isRunning else { return }
+        if pipelineMachine.stage == .authenticate {
+            pipelineFail(AutoLoginPolicy.retryStatusText(for: error))
+        } else if pipelineMachine.stage == .reconnectVerify {
+            pipelineFail("重连后自动认证失败: \(AutoLoginPolicy.retryStatusText(for: error))")
+        }
+    }
+
+    private func pipelineHandlePairFailure(_ message: String) {
+        guard pipelineMachine.isRunning else { return }
+        if pipelineMachine.stage == .authenticate {
+            pipelineFail("临时配对失败: \(message)")
+        } else if pipelineMachine.stage == .reconnectVerify {
+            pipelineFail("重连后临时配对失败: \(message)")
+        }
+    }
+
+    private func pipelineHandleConnectFailure(_ message: String) {
+        guard pipelineMachine.isRunning else { return }
+        if pipelineMachine.stage == .connect {
+            pipelineFail("连接车辆失败: \(message)")
+        } else if pipelineMachine.stage == .reconnectVerify {
+            pipelineFail("自动重连仪表失败: \(message)")
+        }
+    }
+
+    private func pipelineHandleDisconnected(_ reason: String) {
+        guard pipelineMachine.isRunning, let stage = pipelineMachine.stage else { return }
+        switch stage {
+        case .connect, .authenticate, .readWifi, .joinHotspot:
+            pipelineFail("蓝牙连接已断开: \(reason)")
+        default:
+            break
+        }
+    }
+
+    private func pipelineHandleFlashSuccess() {
+        guard pipelineMachine.isRunning, pipelineMachine.stage == .flash else { return }
+        guard pipelineAdvance(to: .cooldown) else { return }
+        pipelineStatus = "一键刷机: ⑧ 刷写完成，等待仪表重启校验（冷却剩余 \(cooldownRemaining) 秒）..."
+    }
+
+    private func pipelineHandleFlashFailure(_ message: String) {
+        guard pipelineMachine.isRunning, pipelineMachine.stage == .flash else { return }
+        pipelineFail("刷写失败: \(message)")
+    }
+
+    private func pipelineHandleCooldownFinished() {
+        guard pipelineMachine.isRunning, pipelineMachine.stage == .cooldown else { return }
+        guard pipelineAdvance(to: .reconnectVerify) else { return }
+        if !pendingPostFlashVerify, let result = postFlashVerifyResult {
+            pipelineHandlePostFlashResult(result)
+            return
+        }
+        if authenticated {
+            pipelineStatus = "一键刷机: ⑨ 冷却结束，正在重新读取 TFT 版本..."
+            return
+        }
+        pipelineAttemptReconnect()
+    }
+
+    private func pipelineHandlePostFlashResult(_ result: String) {
+        guard pipelineMachine.isRunning, pipelineMachine.stage == .reconnectVerify else { return }
+        if result.contains("通过") {
+            pipelineComplete()
+        } else {
+            pipelineFail("刷后核对未通过: \(result)")
+        }
+    }
+
+    #if DEBUG
+    /// 截图/预览用：把流水线界面放到指定阶段，仅 DEBUG 构建存在。
+    func applyDemoPipeline(stage: FlashPipelineStage?,
+                           status: String,
+                           completed: Set<FlashPipelineStage> = [],
+                           failure: FlashPipelineFailure? = nil,
+                           awaitingConfirmation: Bool = false,
+                           confirmationTarget: FlashPipelineTarget? = nil,
+                           confirmed: Bool = false,
+                           finished: Bool = false,
+                           cooldownRemaining: Int? = nil) {
+        pipelineStage = stage
+        pipelineCompleted = completed
+        pipelineFailure = failure
+        pipelineAwaitingConfirmation = awaitingConfirmation
+        pipelineConfirmationTarget = confirmationTarget
+        pipelineConfirmed = confirmed
+        pipelineFinished = finished
+        pipelineActive = stage != nil && !finished
+        pipelineStatus = status
+        if let cooldownRemaining {
+            self.cooldownRemaining = cooldownRemaining
+        }
+    }
+    #endif
 
     // MARK: - helpers
 

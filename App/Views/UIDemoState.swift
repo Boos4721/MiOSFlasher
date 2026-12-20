@@ -139,6 +139,77 @@ enum UIDemo {
                                    detail: "45 秒内未检测到车机热点（192.168.1.1:16868 不可达）",
                                    fallbackReason: "45 秒内未检测到车机热点（192.168.1.1:16868 不可达）",
                                    timedOut: true)
+        case "pipeline_connect":
+            model.applyDemoPipeline(stage: .connect,
+                                    status: "一键刷机: ① 连接车辆 — 请在设备列表选择车辆并点击「连接」")
+        case "pipeline_auth":
+            model.applyDemoPipeline(stage: .authenticate,
+                                    status: "一键刷机: ② 请在 60 秒内按一下车把按键完成配对...",
+                                    completed: [.connect])
+        case "pipeline_readwifi":
+            model.applyDemoPipeline(stage: .readWifi,
+                                    status: "一键刷机: ③ 读取车机 Wi-Fi 参数...",
+                                    completed: [.connect, .authenticate])
+        case "pipeline_join":
+            model.applyDemoPipeline(stage: .joinHotspot,
+                                    status: "一键刷机: ④ 已读取参数，正在自动连接热点 Ninebot-TFT-2A7C ...",
+                                    completed: [.connect, .authenticate, .readWifi])
+        case "pipeline_validate":
+            model.applyDemoPipeline(stage: .validateFirmware,
+                                    status: "一键刷机: ⑤ 校验固件包...",
+                                    completed: [.connect, .authenticate, .readWifi, .joinHotspot])
+        case "pipeline_confirm":
+            let target = FlashPipelineTarget(serial: "2PDE1234567890",
+                                             ip: "192.168.1.1",
+                                             port: 16868,
+                                             firmwareLabel: "米系 mios-tft v1.6.1",
+                                             firmwareVersion: "2.5.15",
+                                             tftVersionRaw: NinebotVersion.tft215Raw)
+            model.applyDemoPipeline(stage: .confirm,
+                                    status: "一键刷机: ⑥ 刷前确认 — 请核对 SN / IP / 固件版本后点击「确认开始刷机」",
+                                    completed: [.connect, .authenticate, .readWifi, .joinHotspot, .validateFirmware],
+                                    awaitingConfirmation: true,
+                                    confirmationTarget: target)
+        case "pipeline_flash":
+            model.applyDemoPipeline(stage: .flash,
+                                    status: "一键刷机: ⑦ 正在刷写固件...",
+                                    completed: [.connect, .authenticate, .readWifi, .joinHotspot, .validateFirmware, .confirm],
+                                    confirmed: true)
+            model.flashing = true
+            model.flashFailed = false
+            model.flashProgress = 0.42
+            model.flashStats = "进度: 42% (13653/32506) | 速率: 86 KB/s | 剩余: 29.4 s"
+            model.flashStage = "状态: BEGIN 握手成功 (batchAck=8, resume=-1, 共 32506 包)，开始高速传输..."
+        case "pipeline_cooldown":
+            model.applyDemoPipeline(stage: .cooldown,
+                                    status: "一键刷机: ⑧ 刷写完成，等待仪表重启校验（冷却剩余 37 秒）...",
+                                    completed: [.connect, .authenticate, .readWifi, .joinHotspot, .validateFirmware, .confirm, .flash],
+                                    confirmed: true,
+                                    cooldownRemaining: 37)
+        case "pipeline_reconnect":
+            model.applyDemoPipeline(stage: .reconnectVerify,
+                                    status: "一键刷机: ⑨ 仪表重启中，正在扫描并自动重连蓝牙以核对 TFT 版本...",
+                                    completed: [.connect, .authenticate, .readWifi, .joinHotspot, .validateFirmware, .confirm, .flash, .cooldown],
+                                    confirmed: true)
+        case "pipeline_done":
+            model.applyDemoPipeline(stage: nil,
+                                    status: "一键刷机完成：刷后核对通过：TFT 版本仍为 2.5.15 (0x025F)",
+                                    completed: Set(FlashPipelineStage.allCases),
+                                    finished: true)
+        case "pipeline_failed":
+            let failure = FlashPipelineFailure(stage: .flash,
+                                               reason: "刷写失败: TCP 连接车机 192.168.1.1:16868 超时",
+                                               retryStage: .validateFirmware)
+            model.applyDemoPipeline(stage: .flash,
+                                    status: "一键刷机失败 [刷写固件]: 刷写失败: TCP 连接车机 192.168.1.1:16868 超时",
+                                    completed: [.connect, .authenticate, .readWifi, .joinHotspot, .validateFirmware, .confirm],
+                                    failure: failure,
+                                    confirmed: true)
+            model.flashing = false
+            model.flashFailed = true
+            model.flashProgress = 0
+            model.flashStats = "进度: 失败 | 速率: - | 剩余: -"
+            model.flashStage = "状态: 刷机失败 - TCP 连接车机 192.168.1.1:16868 超时"
         case "flash_failed":
             model.flashing = false
             model.flashFailed = true

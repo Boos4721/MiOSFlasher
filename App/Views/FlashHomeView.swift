@@ -15,6 +15,8 @@ struct FlashHomeView: View {
             ScrollViewReader { proxy in
                 ScrollView {
                     LazyVStack(spacing: Layout.sectionSpacing) {
+                        FlashPipelineCard()
+                            .id("pipeline")
                         ConnectionCard()
                         WifiCard()
                             .id("wifi")
@@ -36,6 +38,11 @@ struct FlashHomeView: View {
                                 proxy.scrollTo("wifi", anchor: .top)
                                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
                                     proxy.scrollTo(anchor, anchor: .top)
+                                }
+                            } else if anchor == "pipeline-confirm" || anchor == "pipeline-failure" {
+                                proxy.scrollTo("pipeline", anchor: .top)
+                                DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
+                                    proxy.scrollTo(anchor, anchor: .center)
                                 }
                             } else {
                                 proxy.scrollTo(anchor, anchor: .top)
@@ -60,6 +67,223 @@ struct FlashHomeView: View {
                     model.log("已取消选择固件")
                 }
             )
+        }
+    }
+}
+
+// MARK: - Card 0: one-tap flash pipeline (Item 3)
+
+struct FlashPipelineCard: View {
+    @EnvironmentObject private var model: AppModel
+
+    private var primaryDisabled: Bool {
+        model.pipelineActive || model.flashing || model.busy || model.flashConflictReason != nil
+    }
+
+    private var statusTone: BannerTone {
+        if model.pipelineFailure != nil { return .error }
+        if model.pipelineFinished { return .success }
+        if model.pipelineAwaitingConfirmation { return .warning }
+        return .info
+    }
+
+    private var primaryTitle: String {
+        if model.pipelineActive { return "流水线进行中..." }
+        if model.pipelineFinished || model.pipelineFailure != nil { return "重新一键刷机" }
+        return "一键刷机"
+    }
+
+    var body: some View {
+        SectionCard(step: "一键",
+                    icon: "bolt.horizontal.fill",
+                    title: "一键刷机流水线",
+                    subtitle: "连接 → 自动登录/配对 → 读 Wi-Fi → 自动连热点 → 校验固件 → 刷前确认 → 刷写 → 冷却 → 重连核对",
+                    tint: Palette.toneA) {
+            AdaptiveActionRow {
+                AppButton(title: primaryTitle,
+                          icon: "play.fill", tone: .accent, filled: true,
+                          disabled: primaryDisabled,
+                          accessibilityLabel: "一键刷机") {
+                    model.startFlashPipeline()
+                }
+                if model.pipelineActive {
+                    AppButton(title: "取消流水线", icon: "stop.circle", tone: .danger,
+                              accessibilityLabel: "取消流水线") {
+                        model.cancelFlashPipeline()
+                    }
+                }
+            }
+
+            if let reason = model.flashConflictReason, !model.pipelineActive {
+                MessageBanner(tone: .warning, message: reason)
+            }
+
+            if model.pipelineActive || model.pipelineFinished || model.pipelineFailure != nil {
+                statusPanel
+            }
+
+            stageList
+
+            if model.pipelineAwaitingConfirmation, let target = model.pipelineConfirmationTarget {
+                confirmationPanel(target)
+            }
+
+            if model.pipelineStage == .flash, model.pipelineConfirmed {
+                flashProgressPanel
+            }
+
+            if let failure = model.pipelineFailure {
+                VStack(alignment: .leading, spacing: 8) {
+                    MessageBanner(tone: .error,
+                                  message: "\(failure.reason)（安全重试阶段：\(failure.retryStage.title)）",
+                                  title: "流水线在「\(failure.stage.title)」阶段停止",
+                                  guidance: "修复原因后从安全阶段重试；不会跳过刷前确认或 TFT 2.5.15 硬门槛。")
+                    AppButton(title: "从「\(failure.retryStage.title)」重试",
+                              icon: "arrow.clockwise", tone: .accent, filled: true,
+                              disabled: model.flashConflictReason != nil,
+                              accessibilityLabel: "从 \(failure.retryStage.title) 重试") {
+                        model.retryFlashPipeline()
+                    }
+                }
+                .id("pipeline-failure")
+            }
+        }
+        .id("pipeline-card")
+    }
+
+    private var statusPanel: some View {
+        InsetPanel(tint: statusTone.color) {
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(spacing: 6) {
+                    Image(systemName: statusIcon)
+                        .font(.caption.weight(.semibold))
+                        .foregroundColor(statusTone.color)
+                    Text(model.pipelineFinished ? "已完成" : (model.pipelineFailure != nil ? "已停止" : "进行中"))
+                        .font(.caption.weight(.semibold))
+                        .foregroundColor(statusTone.color)
+                    Spacer(minLength: 0)
+                    if model.pipelineStage == .cooldown, model.cooldownRemaining > 0 {
+                        StatusBadge(text: "冷却 \(model.cooldownRemaining)s", icon: "hourglass", color: Palette.amber)
+                    }
+                }
+                Text(model.pipelineStatus)
+                    .font(.footnote)
+                    .foregroundColor(Palette.text)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel(model.pipelineStatus)
+    }
+
+    private var statusIcon: String {
+        if model.pipelineFailure != nil { return "exclamationmark.triangle.fill" }
+        if model.pipelineFinished { return "checkmark.seal.fill" }
+        if model.pipelineAwaitingConfirmation { return "hand.raised.fill" }
+        return "bolt.horizontal.fill"
+    }
+
+    private var stageList: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            ForEach(FlashPipelineStage.allCases, id: \.self) { stage in
+                stageRow(stage)
+            }
+        }
+        .padding(10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: Layout.innerRadius, style: .continuous).fill(Palette.surfaceInset))
+        .overlay(RoundedRectangle(cornerRadius: Layout.innerRadius, style: .continuous).stroke(Palette.border, lineWidth: 1))
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("一键刷机阶段：\(model.pipelineStage?.title ?? (model.pipelineFinished ? "已完成" : "待命"))")
+    }
+
+    private func stageRow(_ stage: FlashPipelineStage) -> some View {
+        let state = stageState(stage)
+        return HStack(spacing: 8) {
+            Image(systemName: state.icon)
+                .font(.caption.weight(.bold))
+                .foregroundColor(state.color)
+                .frame(width: 18)
+            Text("\(stage.orderIndex + 1). \(stage.title)")
+                .font(.caption.weight(state.active ? .semibold : .regular))
+                .foregroundColor(state.active ? Palette.text : Palette.textSecondary)
+            Spacer(minLength: 0)
+            if let trailing = state.trailing {
+                Text(trailing)
+                    .font(.caption2.weight(.semibold))
+                    .foregroundColor(state.color)
+            }
+        }
+    }
+
+    private func stageState(_ stage: FlashPipelineStage) -> (icon: String, color: Color, active: Bool, trailing: String?) {
+        if let failure = model.pipelineFailure, failure.stage == stage {
+            return ("exclamationmark.triangle.fill", Palette.red, true, "失败")
+        }
+        if model.pipelineFinished || model.pipelineCompleted.contains(stage) {
+            return ("checkmark.circle.fill", Palette.green, false, "完成")
+        }
+        guard model.pipelineActive, model.pipelineStage == stage else {
+            return ("circle", Palette.muted, false, nil)
+        }
+        if model.pipelineAwaitingConfirmation {
+            return ("hand.raised.fill", Palette.amber, true, "待确认")
+        }
+        if stage == .cooldown, model.cooldownRemaining > 0 {
+            return ("hourglass", Palette.amber, true, "冷却 \(model.cooldownRemaining)s")
+        }
+        return ("circle.inset.filled", Palette.toneB, true, "当前")
+    }
+
+    private func confirmationPanel(_ target: FlashPipelineTarget) -> some View {
+        InsetPanel(tint: Palette.amber) {
+            VStack(alignment: .leading, spacing: 9) {
+                Label("刷前确认（必须核对）", systemImage: "checkmark.shield.fill")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundColor(Palette.amber)
+                KeyValueRow(key: "目标 SN", value: target.serial, copyable: true)
+                KeyValueRow(key: "车机 IP", value: "\(target.ip):\(target.port)")
+                KeyValueRow(key: "固件", value: "\(target.firmwareLabel) · 版本 \(target.firmwareVersion)")
+                KeyValueRow(key: "TFT 版本", value: "\(NinebotVersion.format(target.tftVersionRaw)) (0x\(AppModel.hex4(target.tftVersionRaw)))")
+                Text("确认后将通过 Wi-Fi OTA 刷写 \(target.serial) 的 TFT 固件（\(target.firmwareVersion)）；刷写期间请保持供电。")
+                    .font(.caption)
+                    .foregroundColor(Palette.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                AppButton(title: "确认开始刷机",
+                          icon: "checkmark.shield.fill", tone: .warning, filled: true,
+                          disabled: model.pipelineConfirmed || model.flashConflictReason != nil,
+                          accessibilityLabel: "确认开始刷机") {
+                    model.confirmFlashPipelineTarget()
+                }
+            }
+        }
+        .accessibilityElement(children: .contain)
+        .id("pipeline-confirm")
+    }
+
+    @ViewBuilder
+    private var flashProgressPanel: some View {
+        InsetPanel {
+            VStack(alignment: .leading, spacing: 6) {
+                HStack {
+                    Text("刷写进度")
+                        .font(.footnote.weight(.semibold))
+                        .foregroundColor(Palette.text)
+                    Spacer(minLength: 0)
+                    Text("\(Int((model.flashProgress * 100).rounded()))%")
+                        .font(.system(.caption, design: .monospaced).weight(.semibold))
+                        .foregroundColor(Palette.toneB)
+                }
+                ProgressView(value: max(0, min(1, model.flashProgress)))
+                    .tint(Palette.toneA)
+                Text(model.flashStats)
+                    .font(.system(.caption2, design: .monospaced))
+                    .foregroundColor(Palette.textSecondary)
+                Text(model.flashStage)
+                    .font(.caption)
+                    .foregroundColor(Palette.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
         }
     }
 }
