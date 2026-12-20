@@ -215,6 +215,37 @@ struct ThemeManagerView: View {
                     .cardRow(top: 10, bottom: 5)
 
                 Button {
+                    model.shareSheetRequest = .scan
+                } label: {
+                    HStack(spacing: 10) {
+                        Image(systemName: "qrcode.viewfinder")
+                            .font(.footnote.weight(.semibold))
+                            .foregroundColor(Palette.toneB)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("主题分享 · 扫码 / 二维码")
+                                .font(.footnote.weight(.semibold))
+                                .foregroundColor(Palette.text)
+                            Text("miosflasher://theme?url=<https-url> · 仅 HTTPS，校验后显式确认导入")
+                                .font(.caption2)
+                                .foregroundColor(Palette.textSecondary)
+                                .lineLimit(2)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        Spacer(minLength: 4)
+                        Image(systemName: "chevron.right")
+                            .font(.caption.weight(.semibold))
+                            .foregroundColor(Palette.textSecondary)
+                    }
+                    .padding(12)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(RoundedRectangle(cornerRadius: Layout.innerRadius, style: .continuous).fill(Palette.surface))
+                    .overlay(RoundedRectangle(cornerRadius: Layout.innerRadius, style: .continuous).stroke(Palette.border, lineWidth: 1))
+                }
+                .buttonStyle(PressableButtonStyle())
+                .accessibilityLabel("主题分享二维码与扫码")
+                .cardRow()
+
+                Button {
                     model.showTelemetryCenter = true
                 } label: {
                     HStack(spacing: 10) {
@@ -400,6 +431,7 @@ struct ThemeManagerView: View {
                                            onValidate: { validateThemeFile(entry) },
                                            onHealthCheck: { model.runHealthCheck(file: entry) },
                                            onExportVideo: { model.exportTourVideo(file: entry) },
+                                           onShareLink: { model.shareSheetRequest = .generate(entry: entry) },
                                            onRename: { renameTarget = entry },
                                            onShare: { fileSheet = .share(entry) },
                                            onDelete: { pendingDeletion = .file(entry) })

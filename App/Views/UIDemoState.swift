@@ -421,6 +421,37 @@ enum UIDemo {
                let data = try? Data(contentsOf: url) {
                 model.tourExportRequest = TourExportRequest(themeName: theme.title, data: data)
             }
+        case "theme_share":
+            if let entry = model.localThemeFiles.first(where: { $0.isValid }) {
+                model.shareSheetRequest = .generate(entry: entry)
+            } else if let theme = AppModel.availableBuiltinThemes.first,
+                      let url = AppModel.bundledURL(theme.rawValue, "ntm") {
+                let entry = ThemeFileEntry(path: url.path,
+                                           fileName: "\(theme.rawValue).ntm",
+                                           size: (try? Data(contentsOf: url).count) ?? 439_936,
+                                           modifiedAt: Date(),
+                                           validation: .valid(ThemePackageInfo(title: theme.title,
+                                                                               slug: theme.rawValue,
+                                                                               size: 439_936,
+                                                                               fullCrc32: 0x6963_D93A,
+                                                                               flags: NtmFlags(0x15FF))))
+                model.shareSheetRequest = .generate(entry: entry)
+            }
+        case "theme_share_scan":
+            model.shareSheetRequest = .scan
+        case "theme_share_preview":
+            let data = AppModel.availableBuiltinThemes.first
+                .flatMap { AppModel.bundledURL($0.rawValue, "ntm") }
+                .flatMap { try? Data(contentsOf: $0) }
+            if let data = data,
+               let url = URL(string: "https://example.com/eva_system01.ntm"),
+               let preview = try? ThemeShareImportPolicy.evaluate(sourceURL: url,
+                                                                  fileName: "eva_system01.ntm",
+                                                                  data: [UInt8](data)).get() {
+                model.sharePreview = preview
+                model.sharePreviewData = data
+            }
+            model.shareSheetRequest = .scan
         case "telemetry":
             model.refreshTelemetryRecordings()
             model.showTelemetryCenter = true

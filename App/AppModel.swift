@@ -314,6 +314,15 @@ final class AppModel: ObservableObject {
     @Published var showTelemetryCenter = false
     /// F7 巡览视频导出请求（非 nil 时弹出导出面板）。
     @Published var tourExportRequest: TourExportRequest?
+    /// W3 主题分享状态：下载中 / 预览（校验后待确认导入）/ 错误与提示。
+    @Published var shareDownloading = false
+    @Published var sharePreview: ThemeSharePreview?
+    @Published var sharePreviewData = Data()
+    @Published var shareError: String?
+    @Published var shareNotice: String?
+    @Published var showShareScanner = false
+    /// 主题分享面板请求（生成二维码 / 扫码）。
+    @Published var shareSheetRequest: ThemeShareSheet.Mode?
     /// 导入结果提示：非 nil 时界面上弹窗，避免「点了没反应」看不出失败原因。
     @Published var notice: String?
 

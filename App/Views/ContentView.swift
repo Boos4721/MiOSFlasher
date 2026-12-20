@@ -73,6 +73,11 @@ struct ContentView: View {
             model.handleScenePhaseChange(isActive: phase == .active)
         }
         .onOpenURL { url in
+            if url.scheme?.lowercased() == ThemeShareLink.scheme {
+                model.shareSheetRequest = .scan
+                model.handleIncomingThemeLink(url.absoluteString)
+                return
+            }
             switch url.pathExtension.lowercased() {
             case "ntm": model.pickThemeFile(url: url)
             case "bin": model.pickFirmwareFile(url: url)
@@ -90,6 +95,9 @@ struct ContentView: View {
             TourVideoExportView(themeName: request.themeName,
                                 themeData: request.data,
                                 onCancel: { model.closeTourExport() })
+        }
+        .sheet(item: $model.shareSheetRequest) { mode in
+            ThemeShareSheet(mode: mode)
         }
     }
 

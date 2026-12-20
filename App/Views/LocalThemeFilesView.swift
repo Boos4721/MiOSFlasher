@@ -182,6 +182,7 @@ struct LocalThemeFileCard: View {
     let onValidate: () -> Void
     let onHealthCheck: () -> Void
     let onExportVideo: () -> Void
+    let onShareLink: () -> Void
     let onRename: () -> Void
     let onShare: () -> Void
     let onDelete: () -> Void
@@ -444,6 +445,12 @@ struct LocalThemeFileCard: View {
                 onExportVideo()
             } label: {
                 Label("导出巡览视频", systemImage: "video.fill")
+            }
+
+            Button {
+                onShareLink()
+            } label: {
+                Label("生成分享二维码/深链", systemImage: "qrcode")
             }
 
             Button {

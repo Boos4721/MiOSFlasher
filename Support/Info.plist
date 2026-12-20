@@ -63,6 +63,17 @@
 			</dict>
 		</dict>
 	</array>
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleURLName</key>
+			<string>com.mios.flasher.theme-share</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>miosflasher</string>
+			</array>
+		</dict>
+	</array>
 	<key>CFBundleDocumentTypes</key>
 	<array>
 		<dict>
