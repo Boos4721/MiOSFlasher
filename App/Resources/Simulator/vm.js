@@ -125,6 +125,79 @@ function decodeTbIconMask(iconId) {
   return { id: ++_maskSeq, w: mw, h: mh, data: out, kind: 'tb' };
 }
 
+/* ---------------- dock probe ---------------- */
+/* Dock order is NOT the program directory order (packages emit programs in
+ * build order). Probe the theme's own dock labels from its bytecode text
+ * draws: prefer PROG_LEFT_MENU when it draws dock captions, else PROG_COCKPIT.
+ * A contiguous permutation of the present modal labels gives the theme dock
+ * slot order and its localized label (消息/訊息, 电量/功率/同步率, ...). */
+function probeDockLayout(pkg) {
+  const DOCK_LABELS = {
+    '消息': 6, '訊息': 6, '信息': 6, '讯息': 6, '簡訊': 6,
+    '导航': 7, '導航': 7,
+    '电量': 3, '電量': 3, '功率': 3, '同步率': 3, '电池': 3, '電池': 3,
+    '音乐': 4, '音樂': 4,
+    '行程': 5,
+    '设置': 9, '設定': 9
+  };
+  const KNOWN = [3, 4, 5, 6, 7, 9];
+  const NON_DOCK = new Set([0, 1, 2, 8, 10]);
+  const present = Array.from(pkg.progs.keys()).filter(function (p) { return !NON_DOCK.has(p); });
+  const result = { programs: [], labels: {} };
+  if (!present.length) return result;
+  const scan = function (pid) {
+    if (!pkg.progs.has(pid)) return [];
+    const range = pkg.progs.get(pid);
+    const start = range[0], count = range[1];
+    const seq = [];
+    for (let i = start; i < start + count && i < pkg.code.length; i++) {
+      const word = pkg.code[i];
+      if (word[0] !== OP.A8_TEXT) continue;
+      const text = pkg.getStr(word[6] >>> 0);
+      const program = DOCK_LABELS[text];
+      if (program === undefined) continue;
+      const last = seq[seq.length - 1];
+      if (last && last.program === program) { last.count++; continue; }
+      seq.push({ program: program, label: text, count: 1 });
+    }
+    return seq;
+  };
+  const knownPresent = present.filter(function (p) { return KNOWN.indexOf(p) >= 0; });
+  const target = new Set(knownPresent);
+  let chosen = [];
+  for (const pid of [NTM.PROG_LEFT_MENU, NTM.PROG_COCKPIT]) {
+    const seq = scan(pid);
+    if (!seq.length) continue;
+    if (target.size > 0 && seq.length >= target.size) {
+      let best = null, bestScore = -1;
+      for (let i = 0; i + target.size <= seq.length; i++) {
+        const window = seq.slice(i, i + target.size);
+        const seen = new Set(window.map(function (x) { return x.program; }));
+        if (seen.size !== target.size || !window.every(function (x) { return target.has(x.program); })) continue;
+        // Dock labels are drawn repeatedly (selected/unselected branches);
+        // stray labels elsewhere in the program are usually single draws.
+        const score = window.reduce(function (sum, x) { return sum + (x.count || 1); }, 0);
+        if (score > bestScore) { best = window; bestScore = score; }
+      }
+      if (best) chosen = best;
+    }
+    if (chosen.length) break;
+  }
+  if (chosen.length) {
+    result.programs = chosen.map(function (x) { return x.program; });
+    for (const item of chosen) result.labels[item.program] = item.label;
+  } else {
+    for (const pid of [NTM.PROG_LEFT_MENU, NTM.PROG_COCKPIT]) {
+      for (const item of scan(pid)) {
+        if (present.indexOf(item.program) >= 0 && !(item.program in result.labels)) {
+          result.labels[item.program] = item.label;
+        }
+      }
+    }
+  }
+  return result;
+}
+
 /* ---------------- package ---------------- */
 let _maskSeq = 0;
 class NtmPackage {
@@ -1664,6 +1737,6 @@ class RecordingGfx {
   clipPop() { this._rec('clipPop', ''); }
 }
 
-const NTMVM = { NtmPackage, NtmVM, CanvasGfx, RecordingGfx, NTM, OP, EXT, DYN, FMT, cl, fmtCallElapsed, setSettingsCatalog };
+const NTMVM = { NtmPackage, NtmVM, CanvasGfx, RecordingGfx, NTM, OP, EXT, DYN, FMT, cl, fmtCallElapsed, setSettingsCatalog, probeDockLayout };
 if (typeof module !== 'undefined' && module.exports) module.exports = NTMVM;
 if (typeof window !== 'undefined') window.NTMVM = NTMVM;

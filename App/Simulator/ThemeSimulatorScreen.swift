@@ -204,6 +204,9 @@ struct ThemeSimulatorScreen: View {
         .onChange(of: engine.bootCompleteCount) { _ in
             if booting { booting = false }
         }
+        .onChange(of: engine.themeInfo) { _ in
+            syncThemeDockLayout()
+        }
     }
 
     private func openShareSheet(data: Data) {
@@ -228,6 +231,7 @@ struct ThemeSimulatorScreen: View {
         if let data = request.data {
             engine.loadTheme(data: data, title: request.themeName) { ok in
                 guard ok else { return }
+                syncThemeDockLayout()
                 if autoPlay {
                     startTour()
                 } else if !UIDemo.simulatorSkipsAutoBoot && (engine.themeInfo?.supportsBoot ?? false) {
@@ -250,7 +254,7 @@ struct ThemeSimulatorScreen: View {
                 Image(systemName: "hand.draw.fill")
                     .font(.caption2.weight(.semibold))
                     .foregroundColor(Palette.toneB)
-                Text("画布手势：上下拖动 = 加速/刹车 · 左右滑动 = 转向灯 · 长按 = 双闪")
+                Text("画布手势：上下拖动 = 加速/刹车 · 左右滑动 = 移动底栏光标（松手打开）· 长按 = 双闪")
                     .font(.caption2.weight(.semibold))
                     .foregroundColor(Palette.textSecondary)
                     .lineLimit(2)
@@ -286,14 +290,16 @@ struct ThemeSimulatorScreen: View {
         }
     }
 
+    /// 画布左右滑动复用同一输入注入路径：滑动方向发送滚轮上/下移动底栏光标，
+    /// 松手发送确认事件打开当前光标页面（不另建平行逻辑）。
     private func handleGestureSwipe(direction: Int) {
-        var next = state
-        gestureController.applySwipe(to: &next, direction: direction)
-        if next != state {
-            gestureLastWrittenSpeed = next.speedKmh
-            state = next
-        }
-        if tour.status == .playing { tour.pauseForInteraction() }
+        // Swipe left (direction < 0) → next dock entry (wheel down);
+        // swipe right (direction > 0) → previous dock entry (wheel up).
+        injectInput(SimulatorInputInjector.dockSwipeEvent(direction: direction))
+    }
+
+    private func handleGestureSwipeEnded() {
+        injectInput(.confirm)
     }
 
     private func handleGestureLongPress() {
@@ -617,6 +623,9 @@ struct ThemeSimulatorScreen: View {
                         onSwipe: { direction in
                             handleGestureSwipe(direction: direction)
                         },
+                        onSwipeEnded: {
+                            handleGestureSwipeEnded()
+                        },
                         onLongPress: {
                             handleGestureLongPress()
                         })
@@ -722,47 +731,40 @@ struct ThemeSimulatorScreen: View {
 
     // MARK: Dock bar
 
+    private var dockEntries: [ThemeSimulatorDockEntry] {
+        state.dockEntries.isEmpty ? [.home(slot: 0)] : state.dockEntries
+    }
+
     private var dockBar: some View {
-        VStack(spacing: 4) {
-            HStack(spacing: 4) {
-                ForEach(ThemeSimulatorDockPage.allCases, id: \.self) { page in
-                    dockTab(page)
-                }
-            }
-            .padding(.horizontal, 6)
-            .padding(.vertical, 6)
-            .background(
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .fill(Palette.surface)
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .stroke(Palette.border, lineWidth: 1)
-            )
-            if let hint = activePageUnavailableHint {
-                Text(hint)
-                    .font(.caption2.weight(.semibold))
-                    .foregroundColor(Palette.textSecondary)
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 4)
-                    .background(Capsule().fill(Palette.surfaceInset))
-                    .overlay(Capsule().stroke(Palette.border, lineWidth: 1))
-                    .accessibilityLabel(hint)
+        HStack(spacing: 4) {
+            ForEach(dockEntries) { entry in
+                dockTab(entry)
             }
         }
+        .padding(.horizontal, 6)
+        .padding(.vertical, 6)
+        .background(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .fill(Palette.surface)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .stroke(Palette.border, lineWidth: 1)
+        )
         .accessibilityElement(children: .contain)
         .accessibilityLabel("仪表底栏页面切换")
     }
 
-    private func dockTab(_ page: ThemeSimulatorDockPage) -> some View {
-        let selected = state.effectiveDockPage == page
+    private func dockTab(_ entry: ThemeSimulatorDockEntry) -> some View {
+        let selected = state.selectedDockEntryID == entry.id
+            || (state.selectedDockEntryID == nil && entry.isHome)
         return Button {
-            selectDockPage(page)
+            selectDockEntry(entry)
         } label: {
             VStack(spacing: 3) {
-                Image(systemName: dockIcon(page))
+                Image(systemName: entry.systemImage)
                     .font(.system(size: 13, weight: .semibold))
-                Text(page.title)
+                Text(entry.title)
                     .font(.system(size: 10, weight: .semibold))
                     .lineLimit(1)
                     .minimumScaleFactor(0.8)
@@ -780,33 +782,9 @@ struct ThemeSimulatorScreen: View {
             .contentShape(RoundedRectangle(cornerRadius: Layout.innerRadius, style: .continuous))
         }
         .buttonStyle(PressableButtonStyle())
-        .accessibilityLabel(page == .home ? "仪表/主页" : page.title)
+        .accessibilityLabel(entry.isHome ? "仪表/主页" : entry.title)
         .accessibilityAddTraits(selected ? .isSelected : [])
-    }
-
-    private func dockIcon(_ page: ThemeSimulatorDockPage) -> String {
-        switch page {
-        case .home: return "speedometer"
-        case .navigation: return "location.north.fill"
-        case .music: return "music.note"
-        case .settings: return "gearshape.fill"
-        case .battery: return "bolt.fill"
-        case .phone: return "phone.fill"
-        }
-    }
-
-    private var activePageUnavailableHint: String? {
-        let page = state.effectiveDockPage
-        guard page != .home, let info = engine.themeInfo else { return nil }
-        if page == .phone {
-            let hasProgram = info.hasProgram(ThemeSimulatorBridge.popupProgram)
-            let hasFlag = info.flags == 0 || (info.flags & ThemeSimulatorBridge.popupFlag) != 0
-            return (hasProgram && hasFlag) ? nil : "该主题无此页面"
-        }
-        if let modal = page.modalProgram {
-            return info.hasProgram(modal) ? nil : "该主题无此页面"
-        }
-        return nil
+        .accessibilityIdentifier("simulator-dock-\(entry.id)")
     }
 
     // MARK: Tour control bar (below canvas; canvas stays unobstructed)
@@ -886,9 +864,9 @@ struct ThemeSimulatorScreen: View {
 
     private var tourDots: some View {
         HStack(spacing: 4) {
-            ForEach(PreviewTourScene.allCases, id: \.rawValue) { scene in
-                let isCurrent = tour.currentScene == scene
-                let isDone = scene.rawValue < tour.sceneIndex
+            ForEach(Array(tour.steps.enumerated()), id: \.offset) { index, _ in
+                let isCurrent = index == tour.sceneIndex
+                let isDone = index < tour.sceneIndex
                 Capsule()
                     .fill(isCurrent
                           ? Color(red: 1.0, green: 0.52, blue: 0.12)
@@ -897,7 +875,7 @@ struct ThemeSimulatorScreen: View {
             }
         }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("预览进度 第 \(tour.sceneIndex + 1) / \(PreviewTourScene.allCases.count) 幕")
+        .accessibilityLabel("预览进度 第 \(tour.sceneIndex + 1) / \(tour.sceneCount) 幕")
     }
 
     private var tourPausedBanner: some View {
@@ -1047,6 +1025,8 @@ struct ThemeSimulatorScreen: View {
         next.speedKmh = 0
         next.dockPage = .home
         next.naviMode = false
+        next.activeDockEntryID = nil
+        next.dockCursor = 0
         next.incomingCall = false
         next.callState = 0
         next.callElapsedSeconds = 0
@@ -1110,6 +1090,24 @@ struct ThemeSimulatorScreen: View {
             phonePageCard
         case .navigation:
             navigationPageCard
+        case .messages:
+            genericPageCard(title: "消息页", icon: "message.fill", detail: "消息页由主题的 PROG_MODAL_MSG 程序绘制（列表内容来自 EXT_MSG_COUNT/SEL 与 DYN_MSG_*）。")
+        case .trip:
+            genericPageCard(title: "行程页", icon: "map.fill", detail: "行程页由主题的 PROG_MODAL_TRIP 程序绘制。")
+        case .custom:
+            let entry = state.activeDockEntry
+            genericPageCard(title: entry?.title ?? "主题页面",
+                            icon: entry?.systemImage ?? "square.grid.2x2.fill",
+                            detail: "该页面由主题程序 \(entry?.program.map(String.init) ?? "?") 绘制。")
+        }
+    }
+
+    private func genericPageCard(title: String, icon: String, detail: String) -> some View {
+        SimulatorControlCard(title: title, icon: icon, tint: Palette.toneB) {
+            Text(detail)
+                .font(.caption2)
+                .foregroundColor(Palette.textSecondary)
+                .fixedSize(horizontal: false, vertical: true)
         }
     }
 
@@ -1719,7 +1717,7 @@ struct ThemeSimulatorScreen: View {
     private var inputInjectionCard: some View {
         SimulatorControlCard(title: "输入注入（车把按键）", icon: "button.programmable", tint: Palette.toneB) {
             VStack(alignment: .leading, spacing: 8) {
-                Text("向主题 VM 注入真实按键事件：滚轮上/下、确认、返回。设置页滚轮移行、确认进入编辑；响铃时滚轮下接听/上拒接，通话中确认挂断。")
+                Text("向主题 VM 注入真实按键事件：滚轮上/下、确认、返回。主题载入后滚轮上下移动底栏光标（循环），确认打开所选页面，返回回到仪表；画布左右滑动复用同一路径（滑动移动光标、松手确认）。设置页滚轮移行/确认编辑，响铃时滚轮下接听/上拒接，通话中确认挂断。")
                     .font(.caption2)
                     .foregroundColor(Palette.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -1847,16 +1845,40 @@ struct ThemeSimulatorScreen: View {
                 set: { newValue in state[keyPath: keyPath] = newValue })
     }
 
-    private func selectDockPage(_ page: ThemeSimulatorDockPage) {
+    private func selectDockEntry(_ entry: ThemeSimulatorDockEntry) {
         var next = state
-        next.dockPage = page
-        next.naviMode = (page == .navigation)
-        next.menuPopT = 0
-        if page == .phone && next.callContact.isEmpty {
-            next.callContact = PreviewTour.callContact
+        if entry.isHome {
+            next.returnToCockpit()
+            state = next
+            popAnimating = false
+            return
+        }
+        if !next.dockEntries.isEmpty {
+            if let index = next.dockEntries.firstIndex(where: { $0.id == entry.id }) {
+                next.dockCursor = index
+            }
+            next.openDockEntry(id: entry.id)
+        } else {
+            next.dockPage = entry.kind
+            next.naviMode = (entry.kind == .navigation)
+            next.menuPopT = 0
+            if entry.kind == .phone && next.callContact.isEmpty {
+                next.callContact = PreviewTour.callContact
+            }
         }
         state = next
         popAnimating = true
+    }
+
+    /// Apply the probed dock layout from the loaded theme to the simulator state.
+    private func syncThemeDockLayout() {
+        guard let info = engine.themeInfo else { return }
+        let layout = info.dockLayout
+        guard layout.entries != state.dockEntries
+                || layout.hasCallPopupPage != state.hasCallPopupPage else { return }
+        var next = state
+        next.applyDockLayout(layout)
+        state = next
     }
 
     private func updateSettings(_ transform: (inout ThemeSimulatorSettingsState) -> Void) {
@@ -1904,12 +1926,15 @@ struct ThemeSimulatorScreen: View {
                 set: { isOn in
                     var next = state
                     if isOn {
-                        next.dockPage = .navigation
-                        next.naviMode = true
-                        next.menuPopT = 0
-                    } else if next.dockPage == .navigation || next.naviMode {
-                        next.dockPage = .home
-                        next.naviMode = false
+                        if let entry = next.dockEntries.first(where: { $0.kind == .navigation }) {
+                            next.openDockEntry(id: entry.id)
+                        } else {
+                            next.dockPage = .navigation
+                            next.naviMode = true
+                            next.menuPopT = 0
+                        }
+                    } else {
+                        next.returnToCockpit()
                     }
                     state = next
                     if isOn { popAnimating = true }

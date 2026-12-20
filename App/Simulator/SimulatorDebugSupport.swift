@@ -127,7 +127,7 @@ final class SimulatorDebugCapture {
         chargingOn.gear = .p
         chargingOn.speedKmh = 0
 
-        let scenes = [
+        var scenes = [
             Scene(name: "cockpit_day", state: .cockpitDefault, frames: 6),
             Scene(name: "cockpit_night_rain", state: night, frames: 6),
             Scene(name: "navi_day", state: navi, frames: 6),
@@ -145,6 +145,7 @@ final class SimulatorDebugCapture {
             Scene(name: "standby_charge", state: standbyCharge, frames: 8),
             Scene(name: "charging_on", state: chargingOn, frames: 8)
         ]
+        scenes.append(contentsOf: dockProbeScenes(engine: engine))
         capture(index: 0, scenes: scenes, engine: engine, outDir: outDir, manifest: []) { [weak self] manifest in
             guard let self else { return }
             self.runSequences(engine: engine,
@@ -209,6 +210,17 @@ final class SimulatorDebugCapture {
         runSequence(index: 0, sequences: sequences, engine: engine, outDir: outDir, manifest: manifest) { [weak self] finalManifest in
             guard let self else { return }
             let info = engine.themeInfo
+            let layout = info?.dockLayout
+                ?? ThemeSimulatorDockProbe.probe(programs: [], flags: 0)
+            let dockManifest: [[String: Any]] = layout.entries.map { entry in
+                [
+                    "id": entry.id,
+                    "title": entry.title,
+                    "kind": entry.kind.rawValue,
+                    "program": entry.program ?? NSNull(),
+                    "slot": entry.slot
+                ]
+            }
             self.writeStatus(doneURL, [
                 "ok": true,
                 "theme": theme,
@@ -217,6 +229,8 @@ final class SimulatorDebugCapture {
                 "size": info?.size ?? 0,
                 "flags": info?.flags ?? 0,
                 "programs": Array(info?.programs ?? []).sorted(),
+                "dock": dockManifest,
+                "callPopup": layout.hasCallPopupPage,
                 "scenes": finalManifest
             ])
         }
@@ -304,11 +318,98 @@ final class SimulatorDebugCapture {
             sequences.append(bootControlSequence())
         }
         sequences.append(contentsOf: settingsPulseSequences())
+        sequences.append(contentsOf: dockControlSequences(engine: engine))
         sequences.append(tourReverseSequence())
         sequences.append(tourBoostSequence())
         sequences.append(tourGearSequence())
         sequences.append(tourVolumeSequence())
         return sequences
+    }
+
+    private static func dockSlug(_ entry: ThemeSimulatorDockEntry) -> String {
+        let raw = entry.program.map { "p\($0)" } ?? entry.kind.rawValue
+        return "dock_\(raw)"
+    }
+
+    private func dockProbeScenes(engine: ThemeSimulatorEngine) -> [Scene] {
+        let layout = engine.themeInfo?.dockLayout
+            ?? ThemeSimulatorDockProbe.probe(programs: [], flags: 0)
+        var base = ThemeSimulatorState.cockpitDefault
+        base.applyDockLayout(layout)
+        var scenes: [Scene] = [
+            Scene(name: "dock_cockpit_home", state: base, frames: 6)
+        ]
+        for (index, entry) in layout.entries.enumerated() where !entry.isHome {
+            var cursor = base
+            cursor.dockCursor = index
+            scenes.append(Scene(name: "\(SimulatorDebugCapture.dockSlug(entry))_cursor", state: cursor, frames: 5))
+            var opened = base
+            opened.openDockEntry(id: entry.id)
+            opened.menuPopT = 1
+            if entry.kind == .music { opened.musicPlaying = true }
+            scenes.append(Scene(name: "\(SimulatorDebugCapture.dockSlug(entry))_page", state: opened, frames: 8))
+        }
+        // Dynamic tour dock scenes (open each probed page briefly at t=1.0s).
+        let tourSteps = PreviewTour.buildSteps(baseState: base)
+        for (index, step) in tourSteps.enumerated() {
+            guard let entry = step.dockEntry else { continue }
+            var tour = PreviewTour(baseState: base)
+            tour.start(atStepIndex: index, elapsed: 1.0)
+            if let snapshot = tour.currentState {
+                scenes.append(Scene(name: "tour_\(SimulatorDebugCapture.dockSlug(entry))",
+                                    state: snapshot,
+                                    frames: 8))
+            }
+        }
+        return scenes
+    }
+
+    private func dockControlSequences(engine: ThemeSimulatorEngine) -> [Sequence] {
+        let layout = engine.themeInfo?.dockLayout
+            ?? ThemeSimulatorDockProbe.probe(programs: [], flags: 0)
+        guard layout.entries.count > 1 else { return [] }
+        var base = ThemeSimulatorState.cockpitDefault
+        base.applyDockLayout(layout)
+        let dt = 1.0 / 30.0
+
+        func register(_ state: inout ThemeSimulatorState, event: SimulatorInputEvent) {
+            state.inputEvent = event.code
+            state.inputEventCount += 1
+            state.inputEventLast = event.code
+        }
+        func eventState(_ state: ThemeSimulatorState, _ event: SimulatorInputEvent) -> ThemeSimulatorState {
+            var next = SimulatorInputInjector.inject(event, into: state).state
+            register(&next, event: event)
+            return next
+        }
+
+        // Wheel down → cursor moves; confirm → opens page; back → cockpit.
+        let moved = eventState(base, .wheelDown)
+        let opened = eventState(moved, .confirm)
+        let back = eventState(opened, .back)
+        let wheelSequence = Sequence(name: "dock_wheel_confirm_back", steps: [
+            CaptureStep(name: "dock_wheel_0_cockpit", state: base, frames: 4, dt: dt,
+                        note: "cursor=\(base.dockCursorEntry?.title ?? "")"),
+            CaptureStep(name: "dock_wheel_1_moved", state: moved, frames: 4, dt: dt,
+                        note: "cursor=\(moved.dockCursorEntry?.title ?? "")"),
+            CaptureStep(name: "dock_wheel_2_opened", state: opened, frames: 6, dt: dt,
+                        note: "active=\(opened.activeDockEntry?.title ?? "") modal=\(ThemeSimulatorBridge.renderOptions(for: opened).modal.map(String.init) ?? "nil")"),
+            CaptureStep(name: "dock_wheel_3_back", state: back, frames: 4, dt: dt,
+                        note: "active=\(back.activeDockEntry?.title ?? "home") cursor=\(back.dockCursorEntry?.title ?? "")")
+        ])
+
+        // Canvas swipe left (wheel down) moves cursor; release confirm opens page.
+        let swipeMove = eventState(base, SimulatorInputInjector.dockSwipeEvent(direction: -1))
+        let swipeOpened = eventState(swipeMove, .confirm)
+        let swipeSequence = Sequence(name: "dock_swipe_open", steps: [
+            CaptureStep(name: "dock_swipe_0_cockpit", state: base, frames: 4, dt: dt,
+                        note: "swipe left = wheel_down"),
+            CaptureStep(name: "dock_swipe_1_moved", state: swipeMove, frames: 4, dt: dt,
+                        note: "cursor=\(swipeMove.dockCursorEntry?.title ?? "")"),
+            CaptureStep(name: "dock_swipe_2_opened", state: swipeOpened, frames: 6, dt: dt,
+                        note: "release confirm active=\(swipeOpened.activeDockEntry?.title ?? "")")
+        ])
+        return [wheelSequence, swipeSequence]
     }
 
     private func bootPlaySequence() -> Sequence {

@@ -42,13 +42,25 @@ struct SimulatorThemeInfo: Equatable {
     let size: Int
     let flags: UInt32
     let programs: Set<Int>
+    /// Modal program IDs in the theme's own dock order (probed from package).
+    let dockPrograms: [Int]
+    /// Chinese dock labels probed from the theme package (program -> label).
+    let dockLabels: [Int: String]
 
-    init(title: String, slug: String, size: Int, flags: UInt32, programs: Set<Int> = []) {
+    init(title: String,
+         slug: String,
+         size: Int,
+         flags: UInt32,
+         programs: Set<Int> = [],
+         dockPrograms: [Int] = [],
+         dockLabels: [Int: String] = [:]) {
         self.title = title
         self.slug = slug
         self.size = size
         self.flags = flags
         self.programs = programs
+        self.dockPrograms = dockPrograms
+        self.dockLabels = dockLabels
     }
 
     /// True when the theme provides `program` (or when the program list is
@@ -56,6 +68,16 @@ struct SimulatorThemeInfo: Equatable {
     func hasProgram(_ program: Int) -> Bool {
         programs.isEmpty || programs.contains(program)
     }
+
+    /// Probed dock layout (home first, only pages the theme actually has).
+    var dockLayout: ThemeSimulatorDockProbeResult {
+        ThemeSimulatorDockProbe.probe(programs: programs,
+                                      flags: flags,
+                                      probedOrder: dockPrograms,
+                                      labels: dockLabels)
+    }
+
+    var dockEntries: [ThemeSimulatorDockEntry] { dockLayout.entries }
 
     /// FLAG_HAS_BOOT(1) 且提供 PROG_BOOT(0) 时才自动播放开机动画。
     var supportsBoot: Bool {
@@ -364,7 +386,14 @@ final class ThemeSimulatorEngine: NSObject, ObservableObject {
             let flagsNumber = object["flags"] as? NSNumber
             let flags = UInt32(truncatingIfNeeded: flagsNumber?.uint64Value ?? 0)
             let programs = parsePrograms(object["programs"])
-            return (true, SimulatorThemeInfo(title: title, slug: slug, size: size, flags: flags, programs: programs), nil)
+            let dock = parseDock(object["dock"])
+            return (true, SimulatorThemeInfo(title: title,
+                                             slug: slug,
+                                             size: size,
+                                             flags: flags,
+                                             programs: programs,
+                                             dockPrograms: dock.programs,
+                                             dockLabels: dock.labels), nil)
         }
         return (false, nil, object["error"] as? String ?? "主题包无效")
     }
@@ -372,6 +401,20 @@ final class ThemeSimulatorEngine: NSObject, ObservableObject {
     private static func parsePrograms(_ value: Any?) -> Set<Int> {
         guard let array = value as? [Any] else { return [] }
         return Set(array.compactMap { ($0 as? NSNumber)?.intValue })
+    }
+
+    private static func parseDock(_ value: Any?) -> (programs: [Int], labels: [Int: String]) {
+        guard let array = value as? [[String: Any]] else { return ([], [:]) }
+        var programs: [Int] = []
+        var labels: [Int: String] = [:]
+        for item in array {
+            guard let program = (item["program"] as? NSNumber)?.intValue else { continue }
+            programs.append(program)
+            if let label = item["label"] as? String, !label.isEmpty {
+                labels[program] = label
+            }
+        }
+        return (programs, labels)
     }
 
     private func pushStateNow() {
@@ -417,7 +460,14 @@ final class ThemeSimulatorEngine: NSObject, ObservableObject {
             let size = (payload["size"] as? NSNumber)?.intValue ?? 0
             let flags = UInt32(truncatingIfNeeded: (payload["flags"] as? NSNumber)?.uint64Value ?? 0)
             let programs = ThemeSimulatorEngine.parsePrograms(payload["programs"])
-            themeInfo = SimulatorThemeInfo(title: title, slug: slug, size: size, flags: flags, programs: programs)
+            let dock = ThemeSimulatorEngine.parseDock(payload["dock"])
+            themeInfo = SimulatorThemeInfo(title: title,
+                                           slug: slug,
+                                           size: size,
+                                           flags: flags,
+                                           programs: programs,
+                                           dockPrograms: dock.programs,
+                                           dockLabels: dock.labels)
         case "error", "jsexception":
             isLoading = false
             let message = payload["message"] as? String ?? "未知错误"

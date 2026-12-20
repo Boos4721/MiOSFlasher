@@ -43,8 +43,6 @@ final class TourVideoExporter: ObservableObject {
         cancelled = false
         outputURL = nil
         errorMessage = nil
-        let plan = TourVideoPlan(includeCaptions: includeCaptions)
-        progress = TourExportProgress(plan: plan)
         let engine = ThemeSimulatorEngine()
         self.engine = engine
         engine.loadTheme(data: themeData, title: themeTitle) { [weak self] ok in
@@ -54,12 +52,24 @@ final class TourVideoExporter: ObservableObject {
                     self.fail(engine.errorMessage ?? "主题加载失败，无法导出视频")
                     return
                 }
-                self.beginWriting(plan: plan, startAtScene: startAtScene, engine: engine, themeTitle: themeTitle)
+                let layout = engine.themeInfo?.dockLayout
+                    ?? ThemeSimulatorDockProbe.probe(programs: [], flags: 0)
+                var base = ThemeSimulatorState.cockpitDefault
+                base.applyDockLayout(layout)
+                let plan = TourVideoPlan(steps: PreviewTour.buildSteps(baseState: base),
+                                         includeCaptions: includeCaptions)
+                self.progress = TourExportProgress(plan: plan)
+                self.beginWriting(plan: plan,
+                                  baseState: base,
+                                  startAtScene: startAtScene,
+                                  engine: engine,
+                                  themeTitle: themeTitle)
             }
         }
     }
 
     private func beginWriting(plan: TourVideoPlan,
+                              baseState: ThemeSimulatorState,
                               startAtScene: PreviewTourScene?,
                               engine: ThemeSimulatorEngine,
                               themeTitle: String) {
@@ -103,7 +113,7 @@ final class TourVideoExporter: ObservableObject {
             self.writer = writer
             self.writerInput = input
             self.adaptor = adaptor
-            var tour = PreviewTour()
+            var tour = PreviewTour(baseState: baseState)
             if let scene = startAtScene {
                 tour.start(at: scene)
             } else {

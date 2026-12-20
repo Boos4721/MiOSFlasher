@@ -10,6 +10,8 @@ struct SimulatorGestureOverlay: UIViewRepresentable {
     var onDividerDrag: (Double, Bool) -> Void = { _, _ in }
     let onVerticalDrag: (Double) -> Void
     let onSwipe: (Int) -> Void
+    /// Called when a horizontal swipe gesture ends (release) after `onSwipe`.
+    var onSwipeEnded: () -> Void = {}
     let onLongPress: () -> Void
 
     func makeUIView(context: Context) -> GestureCaptureView {
@@ -39,6 +41,7 @@ struct SimulatorGestureOverlay: UIViewRepresentable {
         context.coordinator.onDividerDrag = onDividerDrag
         context.coordinator.onVerticalDrag = onVerticalDrag
         context.coordinator.onSwipe = onSwipe
+        context.coordinator.onSwipeEnded = onSwipeEnded
         context.coordinator.onLongPress = onLongPress
     }
 
@@ -47,6 +50,7 @@ struct SimulatorGestureOverlay: UIViewRepresentable {
                     onDividerDrag: onDividerDrag,
                     onVerticalDrag: onVerticalDrag,
                     onSwipe: onSwipe,
+                    onSwipeEnded: onSwipeEnded,
                     onLongPress: onLongPress)
     }
 
@@ -57,6 +61,7 @@ struct SimulatorGestureOverlay: UIViewRepresentable {
         var onDividerDrag: (Double, Bool) -> Void
         var onVerticalDrag: (Double) -> Void
         var onSwipe: (Int) -> Void
+        var onSwipeEnded: () -> Void
         var onLongPress: () -> Void
         weak var overlay: UIView?
         private var lastTranslation: CGPoint = .zero
@@ -67,11 +72,13 @@ struct SimulatorGestureOverlay: UIViewRepresentable {
              onDividerDrag: @escaping (Double, Bool) -> Void,
              onVerticalDrag: @escaping (Double) -> Void,
              onSwipe: @escaping (Int) -> Void,
+             onSwipeEnded: @escaping () -> Void,
              onLongPress: @escaping () -> Void) {
             self.divider = divider
             self.onDividerDrag = onDividerDrag
             self.onVerticalDrag = onVerticalDrag
             self.onSwipe = onSwipe
+            self.onSwipeEnded = onSwipeEnded
             self.onLongPress = onLongPress
         }
 
@@ -122,11 +129,16 @@ struct SimulatorGestureOverlay: UIViewRepresentable {
                 if draggingDivider {
                     draggingDivider = false
                     onDividerDrag(Double(location.x) / width, false)
-                } else if recognizer.state == .ended, !horizontalSwiped {
-                    let translation = recognizer.translation(in: view)
-                    let totalDx = translation.x
-                    if abs(totalDx) > 40, abs(totalDx) > abs(translation.y) * 1.5 {
-                        onSwipe(totalDx > 0 ? 1 : -1)
+                } else if recognizer.state == .ended {
+                    if horizontalSwiped {
+                        onSwipeEnded()
+                    } else {
+                        let translation = recognizer.translation(in: view)
+                        let totalDx = translation.x
+                        if abs(totalDx) > 40, abs(totalDx) > abs(translation.y) * 1.5 {
+                            onSwipe(totalDx > 0 ? 1 : -1)
+                            onSwipeEnded()
+                        }
                     }
                 }
                 lastTranslation = .zero

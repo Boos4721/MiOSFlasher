@@ -657,7 +657,22 @@ enum UIDemo {
             case "local": if let entry = model.localThemeFiles.first {
                 model.openSimulator(file: entry, autoPlayTour: autoPlayTour)
             }
-            default: model.openSimulator(builtinTheme: .eva, autoPlayTour: autoPlayTour)
+            default:
+                if sim.hasPrefix("doc:"),
+                   let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first {
+                    let name = String(sim.dropFirst("doc:".count))
+                    let url = docs.appendingPathComponent(name)
+                    if let data = try? Data(contentsOf: url) {
+                        model.simulatorRequest = ThemeSimulatorRequest(themeName: name,
+                                                                       data: data,
+                                                                       failureMessage: nil,
+                                                                       autoPlayTour: autoPlayTour)
+                    } else {
+                        model.openSimulator(builtinTheme: .eva, autoPlayTour: autoPlayTour)
+                    }
+                } else {
+                    model.openSimulator(builtinTheme: .eva, autoPlayTour: autoPlayTour)
+                }
             }
         }
 
