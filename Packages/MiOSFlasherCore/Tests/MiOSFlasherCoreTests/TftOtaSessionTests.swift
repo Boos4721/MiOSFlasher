@@ -16,12 +16,16 @@ final class FakeTftLink: OtaLink {
     var batchAck = 1
     var resumeIndex = -1
     var rejectFirstWrite = false
+    var alternateRetransmit = false
+    var alwaysRetransmit = false
+    var writeDelay: TimeInterval = 0
     var withholdReplies = false
     private var acked = 0
 
     func write(_ bytes: [UInt8]) throws { writeQueue.append(contentsOf: bytes) }
 
     func flush() throws {
+        if writeDelay > 0 { Thread.sleep(forTimeInterval: writeDelay) }
         var buffer = writeQueue
         writeQueue = []
         while let popped = NinebotFrame.popIapFrame(buffer) {
@@ -54,6 +58,14 @@ final class FakeTftLink: OtaLink {
             if rejectFirstWrite {
                 rejectFirstWrite = false
                 reply(cmd: NinebotFrame.IapCmd.ack.rawValue, index: 5, payload: LE.u32(acked - 1))
+                return
+            }
+            if alwaysRetransmit {
+                reply(cmd: NinebotFrame.IapCmd.ack.rawValue, index: 5, payload: LE.u32(max(-1, acked - 1)))
+                return
+            }
+            if alternateRetransmit && writeAttempts % 2 == 1 {
+                reply(cmd: NinebotFrame.IapCmd.ack.rawValue, index: 5, payload: LE.u32(max(-1, acked - 1)))
                 return
             }
             acked += 1
@@ -173,5 +185,67 @@ final class TftOtaSessionTests: XCTestCase {
         let writeAcks = link.received.filter { $0.cmd == NinebotFrame.IapCmd.write.rawValue }.count
         let totalPackets = (firmware.count + 127) / 128
         XCTAssertEqual(writeAcks, totalPackets)
+    }
+
+    private func makeInfo(_ firmware: [UInt8]) -> FirmwareValidator.PackageInfo {
+        FirmwareValidator.PackageInfo(firmwareVersion: 132_367,
+                                      totalBytes: firmware.count,
+                                      md5: MD5Hash.hash(firmware),
+                                      partitions: [],
+                                      versionLabel: "2.5.15")
+    }
+
+    /// Alternating successful ACKs and retransmit requests must still terminate
+    /// once the total retransmit budget is exhausted.
+    func testTotalRetransmitCapStopsAlternatingSuccessAndRetransmit() throws {
+        let link = FakeTftLink()
+        link.alternateRetransmit = true
+        let firmware = smallFirmware(4_000)
+        let info = makeInfo(firmware)
+        let limits = TftOtaSession.Limits(maxConsecutiveRetransmits: 10,
+                                          maxTotalRetransmits: 4,
+                                          maxTotalDuration: 60)
+        let session = TftOtaSession(link: link, firmware: firmware, packageInfo: info, limits: limits)
+        XCTAssertThrowsError(try session.run(stage: { _ in }, progress: { _ in })) { error in
+            XCTAssertTrue(error.localizedDescription.contains("重传次数超过上限"),
+                          error.localizedDescription)
+        }
+        XCTAssertFalse(link.resetSeen)
+        // 4 allowed retransmits → 5th trips the cap; 2 writes per retransmit cycle.
+        XCTAssertLessThanOrEqual(link.writeAttempts, 10)
+    }
+
+    func testConsecutiveRetransmitCapIsExplicit() throws {
+        let link = FakeTftLink()
+        link.alwaysRetransmit = true
+        let firmware = smallFirmware(1_000)
+        let info = makeInfo(firmware)
+        let limits = TftOtaSession.Limits(maxConsecutiveRetransmits: 3,
+                                          maxTotalRetransmits: 50,
+                                          maxTotalDuration: 60)
+        let session = TftOtaSession(link: link, firmware: firmware, packageInfo: info, limits: limits)
+        XCTAssertThrowsError(try session.run(stage: { _ in }, progress: { _ in })) { error in
+            XCTAssertTrue(error.localizedDescription.contains("连续请求重传超过上限"),
+                          error.localizedDescription)
+        }
+        XCTAssertEqual(link.writeAttempts, 4)
+    }
+
+    func testTotalDurationCapIsExplicit() throws {
+        let link = FakeTftLink()
+        link.writeDelay = 0.05
+        let firmware = smallFirmware(2_000)
+        let info = makeInfo(firmware)
+        let limits = TftOtaSession.Limits(maxConsecutiveRetransmits: 10,
+                                          maxTotalRetransmits: 50,
+                                          maxTotalDuration: 0.1)
+        let session = TftOtaSession(link: link, firmware: firmware, packageInfo: info, limits: limits)
+        let started = Date()
+        XCTAssertThrowsError(try session.run(stage: { _ in }, progress: { _ in })) { error in
+            XCTAssertTrue(error.localizedDescription.contains("总时长超过上限"),
+                          error.localizedDescription)
+        }
+        XCTAssertLessThan(Date().timeIntervalSince(started), 2.0)
+        XCTAssertFalse(link.resetSeen)
     }
 }

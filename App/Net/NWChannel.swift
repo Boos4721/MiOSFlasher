@@ -161,7 +161,17 @@ final class NWChannel {
             buffer = Data()
             return out
         }
-        return try receiveSome(deadline: Date().addingTimeInterval(timeout))
+        let deadline = Date().addingTimeInterval(timeout)
+        guard let part = try receiveSome(deadline: deadline) else { return nil }
+        if part.isEmpty && isDatagram {
+            // 0 字节 UDP 数据报：短暂退避并返回 nil（让上层计入一次尝试），避免忙等空转。
+            let remaining = deadline.timeIntervalSinceNow
+            if remaining > 0 {
+                Thread.sleep(forTimeInterval: Swift.min(0.01, remaining))
+            }
+            return nil
+        }
+        return part
     }
 
     func readExactly(_ count: Int, timeout: TimeInterval) throws -> Data {

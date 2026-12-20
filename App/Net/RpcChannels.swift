@@ -90,6 +90,8 @@ final class UdpRpcChannel: RpcChannel {
 
     private static let normalTimeout: TimeInterval = 0.75
     private static let flashTimeout: TimeInterval = 2.8
+    private static let maxEmptyDatagramsPerAttempt = 4
+    private static let emptyDatagramBackoff: TimeInterval = 0.01
 
     init(host: String, port: UInt16 = UInt16(MthClient.defaultPort), attempts: Int = 5) {
         channel = NWChannel(host: host, port: port, useUDP: true)
@@ -110,10 +112,19 @@ final class UdpRpcChannel: RpcChannel {
             do {
                 try channel.send(Data(packet))
                 let deadline = Date().addingTimeInterval(timeout)
+                var emptyDatagrams = 0
                 while Date() < deadline {
                     let remaining = max(0.05, deadline.timeIntervalSinceNow)
                     guard let response = try channel.readAvailable(timeout: remaining) else { break }
                     let bytes = [UInt8](response)
+                    if bytes.isEmpty {
+                        // 0 字节 UDP 数据报：计数退避，超过阈值就结束本次尝试，避免空转。
+                        discardedFrames += 1
+                        emptyDatagrams += 1
+                        if emptyDatagrams >= UdpRpcChannel.maxEmptyDatagramsPerAttempt { break }
+                        Thread.sleep(forTimeInterval: UdpRpcChannel.emptyDatagramBackoff)
+                        continue
+                    }
                     if bytes.count >= 24, bytes.u32le(at: 0) == MthClient.magic {
                         return bytes
                     }
@@ -137,10 +148,19 @@ final class UdpRpcChannel: RpcChannel {
             do {
                 try channel.send(Data(packet))
                 let attemptDeadline = min(totalDeadline, Date().addingTimeInterval(perAttempt))
+                var emptyDatagrams = 0
                 while Date() < attemptDeadline {
                     let remaining = max(0.05, attemptDeadline.timeIntervalSinceNow)
                     guard let response = try channel.readAvailable(timeout: remaining) else { break }
                     let bytes = [UInt8](response)
+                    if bytes.isEmpty {
+                        // 0 字节 UDP 数据报：计数退避，超过阈值就结束本次尝试，避免空转。
+                        discardedFrames += 1
+                        emptyDatagrams += 1
+                        if emptyDatagrams >= UdpRpcChannel.maxEmptyDatagramsPerAttempt { break }
+                        Thread.sleep(forTimeInterval: UdpRpcChannel.emptyDatagramBackoff)
+                        continue
+                    }
                     if MthHeader.matches(bytes, op: expectingOp, reqId: reqId) {
                         return bytes
                     }

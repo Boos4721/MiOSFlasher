@@ -9,16 +9,36 @@ public final class TftOtaSession {
         public let bytesPerSecond: Double
     }
 
+    /// Upper bounds that keep a misbehaving dashboard from looping retransmits forever.
+    public struct Limits: Sendable {
+        public let maxConsecutiveRetransmits: Int
+        public let maxTotalRetransmits: Int
+        public let maxTotalDuration: TimeInterval
+
+        public static let `default` = Limits()
+
+        public init(maxConsecutiveRetransmits: Int = 10,
+                    maxTotalRetransmits: Int = 50,
+                    maxTotalDuration: TimeInterval = 300) {
+            self.maxConsecutiveRetransmits = maxConsecutiveRetransmits
+            self.maxTotalRetransmits = maxTotalRetransmits
+            self.maxTotalDuration = maxTotalDuration
+        }
+    }
+
     public static let chunkSize = 128
     private let link: OtaLink
     private let firmware: [UInt8]
     private let packageInfo: FirmwareValidator.PackageInfo
+    private let limits: Limits
     private var rxBuffer = [UInt8]()
 
-    public init(link: OtaLink, firmware: [UInt8], packageInfo: FirmwareValidator.PackageInfo) {
+    public init(link: OtaLink, firmware: [UInt8], packageInfo: FirmwareValidator.PackageInfo,
+                limits: Limits = .default) {
         self.link = link
         self.firmware = firmware
         self.packageInfo = packageInfo
+        self.limits = limits
     }
 
     /// Returns `true` when the dashboard accepted BEGIN/WRITE/CRC/RESET.
@@ -26,6 +46,7 @@ public final class TftOtaSession {
     public func run(stage: @escaping (String) -> Void,
                     progress: @escaping (Progress) -> Void,
                     isCancelled: () -> Bool = { false }) throws -> Bool {
+        let runStart = Date()
         let md5 = packageInfo.md5
         var beginPayload = LE.u32(firmware.count)
         beginPayload.append(contentsOf: md5)
@@ -58,11 +79,16 @@ public final class TftOtaSession {
         let startIndex = packetIndex
         let startTime = Date()
         var retryCount = 0
+        var totalRetransmits = 0
         var lastPercent = -1
         var lastReport = Date.distantPast
 
         while packetIndex < totalPackets {
             if isCancelled() { throw NinebotError.transport("用户取消了刷机") }
+            if Date().timeIntervalSince(runStart) > limits.maxTotalDuration {
+                throw NinebotError.timeout(String(format: "刷机总时长超过上限（%.0f 秒），已中止；请检查 Wi-Fi 连接后重新开始（支持断点续传）",
+                                                  limits.maxTotalDuration))
+            }
             let offset = packetIndex * TftOtaSession.chunkSize
             let length = Swift.min(TftOtaSession.chunkSize, firmware.count - offset)
             let chunk = Array(firmware[offset..<(offset + length)])
@@ -78,11 +104,20 @@ public final class TftOtaSession {
             if needAck {
                 try link.flush()
                 let ack = try readAck(timeout: 15, stage: "TFT Wi-Fi WRITE #\(packetIndex)", isCancelled: isCancelled)
-                if ack.index == 5 && retryCount < 10 {
+                if ack.index == 5 {
+                    totalRetransmits += 1
+                    if totalRetransmits > limits.maxTotalRetransmits {
+                        throw NinebotError.rejected("车机请求重传次数超过上限（\(limits.maxTotalRetransmits) 次），已中止刷机；请保持供电，稍后重新开始（支持断点续传）")
+                    }
+                    if retryCount >= limits.maxConsecutiveRetransmits {
+                        throw NinebotError.rejected("车机连续请求重传超过上限（\(limits.maxConsecutiveRetransmits) 次），已中止刷机；请检查 Wi-Fi 与仪表状态后重试")
+                    }
                     retryCount += 1
                     let acked = ack.payload.count >= 4 ? Int(ack.payload.i32le(at: 0)) : packetIndex
                     let next = (acked < -1 || acked >= totalPackets) ? 0 : acked + 1
-                    stage(String(format: "车机请求重传 (%d/10): 回退至第 %d 包 (acked=%d)", retryCount, next, acked))
+                    stage(String(format: "车机请求重传 (%d/%d，累计 %d/%d): 回退至第 %d 包 (acked=%d)",
+                                 retryCount, limits.maxConsecutiveRetransmits,
+                                 totalRetransmits, limits.maxTotalRetransmits, next, acked))
                     packetIndex = next
                     continue
                 }
