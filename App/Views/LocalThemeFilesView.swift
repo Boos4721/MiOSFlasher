@@ -32,7 +32,7 @@ struct LocalThemeFilesToolbarCard: View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(alignment: .center, spacing: 8) {
                 HStack(spacing: 6) {
-                    StatusBadge(text: "\(summary.count) 个文件", icon: "doc.on.doc", color: Palette.blue)
+                    StatusBadge(text: "\(summary.count) 个文件", icon: "doc.on.doc", color: Palette.toneB)
                     StatusBadge(text: "共 \(FileSizeText.format(summary.totalBytes))",
                                 icon: "internaldrive",
                                 color: Palette.textSecondary)
@@ -44,7 +44,7 @@ struct LocalThemeFilesToolbarCard: View {
                     HStack(spacing: 4) {
                         if model.localThemeFilesLoading {
                             ProgressView()
-                                .progressViewStyle(CircularProgressViewStyle(tint: Palette.blue))
+                                .progressViewStyle(CircularProgressViewStyle(tint: Palette.toneB))
                                 .scaleEffect(0.65)
                         } else {
                             Image(systemName: "arrow.clockwise")
@@ -53,7 +53,7 @@ struct LocalThemeFilesToolbarCard: View {
                         Text(model.localThemeFilesLoading ? "扫描中" : "刷新")
                             .font(.caption.weight(.semibold))
                     }
-                    .foregroundColor(Palette.blue)
+                    .foregroundColor(Palette.toneB)
                     .padding(.horizontal, 10)
                     .padding(.vertical, 7)
                     .frame(minHeight: 32)
@@ -140,11 +140,11 @@ struct LocalThemeFilesToolbarCard: View {
                     Image(systemName: "chevron.down")
                         .font(.caption2.weight(.semibold))
                 }
-                .foregroundColor(Palette.blue)
+                .foregroundColor(Palette.toneB)
                 .padding(.horizontal, 10)
                 .padding(.vertical, 6)
-                .background(Capsule().fill(Palette.blue.opacity(0.12)))
-                .overlay(Capsule().stroke(Palette.blue.opacity(0.35), lineWidth: 1))
+                .background(Capsule().fill(Palette.toneB.opacity(0.12)))
+                .overlay(Capsule().stroke(Palette.toneB.opacity(0.35), lineWidth: 1))
             }
             .accessibilityLabel("排序方式，当前按\(sortOrder.title)")
             Text(sortDirectionText)
@@ -247,7 +247,7 @@ struct LocalThemeFileCard: View {
                 Spacer(minLength: 0)
                 if validating {
                     ProgressView()
-                        .progressViewStyle(CircularProgressViewStyle(tint: Palette.blue))
+                        .progressViewStyle(CircularProgressViewStyle(tint: Palette.toneB))
                         .scaleEffect(0.75)
                         .frame(width: 36, height: 36)
                         .accessibilityLabel("正在校验 \(entry.fileName)")
@@ -259,7 +259,7 @@ struct LocalThemeFileCard: View {
             HStack(spacing: 8) {
                 AppButton(title: entry.isValid ? "上传并启用" : "校验无效",
                           icon: "arrow.up.circle.fill",
-                          tone: entry.isValid ? .success : .danger,
+                          tone: entry.isValid ? .accent : .danger,
                           filled: entry.isValid,
                           compact: true,
                           expand: false,
@@ -375,7 +375,7 @@ struct RenameThemeFileDialog: View {
                 HStack(spacing: 8) {
                     Image(systemName: "pencil")
                         .font(.footnote.weight(.semibold))
-                        .foregroundColor(Palette.blue)
+                        .foregroundColor(Palette.toneB)
                     Text("重命名主题文件")
                         .font(.headline)
                         .foregroundColor(Palette.text)
@@ -519,7 +519,7 @@ struct ThemeValidationDetailView: View {
                 VStack(alignment: .leading, spacing: 6) {
                     Label("flags 解码", systemImage: "flag.fill")
                         .font(.footnote.weight(.semibold))
-                        .foregroundColor(Palette.blue)
+                        .foregroundColor(Palette.toneB)
                     Text(info.flags.bitSummary)
                         .font(.system(.footnote, design: .monospaced))
                         .foregroundColor(Palette.text)

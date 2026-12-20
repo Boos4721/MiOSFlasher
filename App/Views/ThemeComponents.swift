@@ -17,16 +17,16 @@ struct ThemeSlotCard: View {
             HStack(alignment: .top, spacing: 10) {
                 Text("#\(slot.slot)")
                     .font(.system(.footnote, design: .monospaced).weight(.bold))
-                    .foregroundColor(isActive ? Palette.green : Palette.textSecondary)
+                    .foregroundColor(isActive ? Palette.toneA : Palette.textSecondary)
                     .padding(.horizontal, 8)
                     .padding(.vertical, 5)
                     .background(
                         RoundedRectangle(cornerRadius: 8, style: .continuous)
-                            .fill(isActive ? Palette.green.opacity(0.16) : Palette.surfaceInset)
+                            .fill(isActive ? Palette.toneA.opacity(0.16) : Palette.surfaceInset)
                     )
                     .overlay(
                         RoundedRectangle(cornerRadius: 8, style: .continuous)
-                            .stroke(isActive ? Palette.green.opacity(0.45) : Palette.border, lineWidth: 1)
+                            .stroke(isActive ? Palette.toneA.opacity(0.45) : Palette.border, lineWidth: 1)
                     )
                 VStack(alignment: .leading, spacing: 4) {
                     HStack(alignment: .firstTextBaseline, spacing: 6) {
@@ -36,7 +36,7 @@ struct ThemeSlotCard: View {
                             .lineLimit(2)
                             .fixedSize(horizontal: false, vertical: true)
                         if isActive {
-                            StatusBadge(text: "当前", icon: "checkmark.circle.fill", color: Palette.green, filled: true)
+                            StatusBadge(text: "当前", icon: "checkmark.circle.fill", color: Palette.toneA, filled: true)
                                 .layoutPriority(1)
                         }
                     }
@@ -68,13 +68,13 @@ struct ThemeSlotCard: View {
                     .fill(Palette.surface)
                 if isActive {
                     RoundedRectangle(cornerRadius: Layout.slotRadius, style: .continuous)
-                        .fill(Palette.green.opacity(0.075))
+                        .fill(Palette.toneA.opacity(0.075))
                 }
             }
         )
         .overlay(
             RoundedRectangle(cornerRadius: Layout.slotRadius, style: .continuous)
-                .stroke(isActive ? Palette.green : Palette.border, lineWidth: isActive ? 1.8 : 1)
+                .stroke(isActive ? Palette.toneA : Palette.border, lineWidth: isActive ? 1.8 : 1)
         )
         .accessibilityElement(children: .contain)
     }
@@ -111,17 +111,17 @@ struct ThemeSlotCard: View {
             Text("已启用")
                 .font(.footnote.weight(.semibold))
         }
-        .foregroundColor(Palette.green)
+        .foregroundColor(Palette.toneA)
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
         .frame(minHeight: 38)
         .background(
             RoundedRectangle(cornerRadius: Layout.innerRadius, style: .continuous)
-                .fill(Palette.green.opacity(0.12))
+                .fill(Palette.toneA.opacity(0.12))
         )
         .overlay(
             RoundedRectangle(cornerRadius: Layout.innerRadius, style: .continuous)
-                .stroke(Palette.green.opacity(0.35), lineWidth: 1)
+                .stroke(Palette.toneA.opacity(0.35), lineWidth: 1)
         )
         .accessibilityLabel("槽位 \(slot.slot) 当前已启用")
     }
@@ -170,10 +170,10 @@ struct BuiltinSlotCard: View {
         HStack(alignment: .top, spacing: 10) {
             ZStack {
                 RoundedRectangle(cornerRadius: 9, style: .continuous)
-                    .fill(isActive ? Palette.green.opacity(0.16) : Palette.surfaceInset)
+                    .fill(isActive ? Palette.toneA.opacity(0.16) : Palette.surfaceInset)
                 Image(systemName: "shippingbox.fill")
                     .font(.system(size: 13, weight: .semibold))
-                    .foregroundColor(isActive ? Palette.green : Palette.textSecondary)
+                    .foregroundColor(isActive ? Palette.toneA : Palette.textSecondary)
             }
             .frame(width: 32, height: 32)
             .accessibilityHidden(true)
@@ -183,7 +183,7 @@ struct BuiltinSlotCard: View {
                         .font(.subheadline.weight(.semibold))
                         .foregroundColor(Palette.text)
                     if isActive {
-                        StatusBadge(text: "当前", icon: "checkmark.circle.fill", color: Palette.green, filled: true)
+                        StatusBadge(text: "当前", icon: "checkmark.circle.fill", color: Palette.toneA, filled: true)
                             .layoutPriority(1)
                     }
                 }
@@ -202,13 +202,13 @@ struct BuiltinSlotCard: View {
                     .fill(Palette.surface)
                 if isActive {
                     RoundedRectangle(cornerRadius: Layout.slotRadius, style: .continuous)
-                        .fill(Palette.green.opacity(0.075))
+                        .fill(Palette.toneA.opacity(0.075))
                 }
             }
         )
         .overlay(
             RoundedRectangle(cornerRadius: Layout.slotRadius, style: .continuous)
-                .stroke(isActive ? Palette.green : Palette.border, lineWidth: isActive ? 1.8 : 1)
+                .stroke(isActive ? Palette.toneA : Palette.border, lineWidth: isActive ? 1.8 : 1)
         )
     }
 }
@@ -289,7 +289,7 @@ struct BuiltinThemeCard: View {
             }
             AppButton(title: "一键上传并启用",
                       icon: "arrow.up.circle.fill",
-                      tint: style.color,
+                      tone: .accent,
                       filled: true,
                       disabled: model.themeBusy || !hostReady || model.themeConflictReason != nil,
                       accessibilityLabel: "一键上传并启用 \(theme.title) 内置主题") {
@@ -303,12 +303,12 @@ struct BuiltinThemeCard: View {
                 RoundedRectangle(cornerRadius: Layout.slotRadius, style: .continuous)
                     .fill(Palette.surface)
                 RoundedRectangle(cornerRadius: Layout.slotRadius, style: .continuous)
-                    .fill(style.color.opacity(0.09))
+                    .fill(style.color.opacity(0.07))
             }
         )
         .overlay(
             RoundedRectangle(cornerRadius: Layout.slotRadius, style: .continuous)
-                .stroke(style.color.opacity(0.42), lineWidth: 1)
+                .stroke(Palette.toneB.opacity(0.30), lineWidth: 1)
         )
     }
 

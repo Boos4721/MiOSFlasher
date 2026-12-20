@@ -125,9 +125,9 @@ struct FlashStageStepper: View {
                         if state.isFailed {
                             StatusBadge(text: "失败", color: Palette.red)
                         } else if state.isComplete {
-                            StatusBadge(text: "完成", color: Palette.green)
+                            StatusBadge(text: "完成", icon: "checkmark", color: Palette.toneB)
                         } else {
-                            StatusBadge(text: "进行中", color: Palette.blue)
+                            StatusBadge(text: "进行中", color: Palette.toneA)
                         }
                     }
                     Spacer(minLength: 0)
@@ -145,7 +145,7 @@ struct FlashStageStepper: View {
         let iconName: String?
 
         if done {
-            fill = Palette.green
+            fill = Palette.toneB
             stroke = Color.clear
             iconName = "checkmark"
         } else if failedHere {
@@ -153,7 +153,7 @@ struct FlashStageStepper: View {
             stroke = Color.clear
             iconName = "xmark"
         } else if activeHere {
-            fill = Palette.blue
+            fill = Palette.toneA
             stroke = Color.clear
             iconName = "circle.fill"
         } else {
@@ -182,7 +182,7 @@ struct FlashStageStepper: View {
 
     private func connectorColor(after phase: FlashPhase) -> Color {
         if state.isFailed && phase == state.current { return Palette.border }
-        if state.isDone(phase) { return Palette.green.opacity(0.8) }
+        if state.isDone(phase) { return Palette.toneB.opacity(0.8) }
         return Palette.border
     }
 
@@ -230,7 +230,7 @@ struct FlashStatusPanel: View {
                         .foregroundColor(Palette.text)
                         .fixedSize(horizontal: false, vertical: true)
                     ProgressView(value: min(max(progress, 0), 1))
-                        .tint(Palette.green)
+                        .tint(Palette.toneA)
                     Text(stats)
                         .font(.system(.caption2, design: .monospaced))
                         .foregroundColor(Palette.textSecondary)

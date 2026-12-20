@@ -256,7 +256,7 @@ struct ThemeManagerView: View {
                                         } label: {
                                             Label("启用", systemImage: "checkmark")
                                         }
-                                        .tint(Palette.blue)
+                                        .tint(Palette.toneA)
                                         .disabled(model.themeBusy || !hasHost || model.themeConflictReason != nil)
                                     }
                                 }
@@ -270,7 +270,7 @@ struct ThemeManagerView: View {
                     EmptyStateCard(icon: "paintpalette",
                                    title: "尚未读取主题目录",
                                    message: emptyCatalogMessage,
-                                   tint: Palette.amber,
+                                   tint: Palette.toneB,
                                    actionTitle: hasHost ? "读取目录" : "前往连接车机",
                                    actionIcon: hasHost ? "arrow.clockwise" : "bolt.horizontal.circle",
                                    actionDisabled: model.themeBusy || model.themeConflictReason != nil,
@@ -315,7 +315,7 @@ struct ThemeManagerView: View {
                     EmptyStateCard(icon: "doc.badge.plus",
                                    title: "还没有本机 .ntm 主题",
                                    message: "点下方「选择本地 .ntm」从「文件」App 导入；也可以把 .ntm 通过 AirDrop 或「文件」App 放入「我的 iPhone → MIOS Flasher」（含 Inbox），再点刷新。导入后会立即显示在这里并给出校验结果。",
-                                   tint: Palette.blue,
+                                   tint: Palette.toneB,
                                    actionTitle: "选择本地 .ntm",
                                    actionIcon: "square.and.arrow.down",
                                    action: {
@@ -352,21 +352,21 @@ struct ThemeManagerView: View {
                                 } label: {
                                     Label("重命名", systemImage: "pencil")
                                 }
-                                .tint(Palette.blue)
+                                .tint(Palette.toneB)
                                 .disabled(model.themeBusy)
                                 Button {
                                     validateThemeFile(entry)
                                 } label: {
                                     Label("校验", systemImage: "checkmark.shield")
                                 }
-                                .tint(Palette.amber)
+                                .tint(Palette.toneB)
                                 .disabled(validatingFileID == entry.path)
                                 Button {
                                     model.uploadThemeFile(entry)
                                 } label: {
                                     Label("上传", systemImage: "arrow.up.circle")
                                 }
-                                .tint(Palette.green)
+                                .tint(Palette.toneA)
                                 .disabled(!entry.isValid || model.themeBusy || !hasHost || model.themeConflictReason != nil)
                             }
                     }
@@ -464,17 +464,20 @@ struct ThemeOverviewCard: View {
             HStack(alignment: .top, spacing: 12) {
                 ZStack {
                     RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .fill(Palette.amber.opacity(0.16))
+                        .fill(Palette.toneA.opacity(0.16))
                     Image(systemName: "paintpalette.fill")
                         .font(.system(size: 15, weight: .semibold))
-                        .foregroundColor(Palette.amber)
+                        .foregroundColor(Palette.toneA)
                 }
                 .frame(width: 34, height: 34)
                 .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("主题管理")
-                        .font(.headline)
-                        .foregroundColor(Palette.text)
+                    HStack(alignment: .center, spacing: 6) {
+                        DualToneMark(height: 18)
+                        Text("主题管理")
+                            .font(.headline)
+                            .foregroundColor(Palette.text)
+                    }
                     Text("MTH1 / NTM1 · TCP 或 UDP 16869 · 8 槽位 · 单包上限 1 MB")
                         .font(.footnote)
                         .foregroundColor(Palette.textSecondary)
@@ -486,8 +489,8 @@ struct ThemeOverviewCard: View {
             if let catalog = model.catalog {
                 VStack(alignment: .leading, spacing: 6) {
                     HStack(spacing: 6) {
-                        StatusBadge(text: "激活: \(activeLabel)", icon: "checkmark.circle.fill", color: Palette.green)
-                        StatusBadge(text: "已用 \(usedCount)/8", icon: "square.grid.2x2", color: Palette.blue)
+                        StatusBadge(text: "激活: \(activeLabel)", icon: "checkmark.circle.fill", color: Palette.toneA, filled: true)
+                        StatusBadge(text: "已用 \(usedCount)/8", icon: "square.grid.2x2", color: Palette.toneB)
                         Spacer(minLength: 0)
                     }
                     HStack(spacing: 6) {
@@ -551,7 +554,7 @@ struct ThemeTransferCard: View {
                 VStack(alignment: .leading, spacing: 8) {
                     HStack(alignment: .top, spacing: 8) {
                         ProgressView()
-                            .progressViewStyle(CircularProgressViewStyle(tint: Palette.blue))
+                            .progressViewStyle(CircularProgressViewStyle(tint: Palette.toneB))
                             .scaleEffect(0.8)
                         Text(model.themeStage)
                             .font(.footnote.weight(.medium))
@@ -560,19 +563,19 @@ struct ThemeTransferCard: View {
                         Spacer(minLength: 0)
                     }
                     ProgressView(value: min(max(model.themeProgress, 0), 1))
-                        .tint(Palette.blue)
+                        .tint(Palette.toneB)
                     Text("\(Int((model.themeProgress * 100).rounded()))%")
                         .font(.system(.caption2, design: .monospaced))
                         .foregroundColor(Palette.textSecondary)
                 }
                 .padding(12)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background(RoundedRectangle(cornerRadius: Layout.innerRadius, style: .continuous).fill(Palette.blue.opacity(0.09)))
-                .overlay(RoundedRectangle(cornerRadius: Layout.innerRadius, style: .continuous).stroke(Palette.blue.opacity(0.30), lineWidth: 1))
+                .background(RoundedRectangle(cornerRadius: Layout.innerRadius, style: .continuous).fill(Palette.toneB.opacity(0.09)))
+                .overlay(RoundedRectangle(cornerRadius: Layout.innerRadius, style: .continuous).stroke(Palette.toneB.opacity(0.30), lineWidth: 1))
             } else if model.themeProgress >= 1 && model.themeStage.contains("成功") {
                 MessageBanner(tone: .success, message: model.themeStage)
             } else {
-                StatusRow(text: model.themeStage, color: Palette.blue, icon: "arrow.left.arrow.right")
+                StatusRow(text: model.themeStage, color: Palette.toneB, icon: "arrow.left.arrow.right")
             }
         }
     }
@@ -599,7 +602,7 @@ struct ThemeTransferBanner: View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 8) {
                 ProgressView()
-                    .progressViewStyle(CircularProgressViewStyle(tint: Palette.blue))
+                    .progressViewStyle(CircularProgressViewStyle(tint: Palette.toneB))
                     .scaleEffect(0.8)
                 Text(model.themeStage)
                     .font(.footnote.weight(.medium))
@@ -609,17 +612,17 @@ struct ThemeTransferBanner: View {
                 Spacer(minLength: 0)
                 Text("\(Int((model.themeProgress * 100).rounded()))%")
                     .font(.system(.caption, design: .monospaced).weight(.semibold))
-                    .foregroundColor(Palette.blue)
+                    .foregroundColor(Palette.toneB)
             }
             ProgressView(value: min(max(model.themeProgress, 0), 1))
-                .tint(Palette.blue)
+                .tint(Palette.toneB)
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 10)
         .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Palette.surface))
         .overlay(
             RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .stroke(Palette.blue.opacity(0.40), lineWidth: 1)
+                .stroke(Palette.toneB.opacity(0.40), lineWidth: 1)
         )
         .padding(.horizontal, Layout.screenPadding)
         .padding(.top, 6)

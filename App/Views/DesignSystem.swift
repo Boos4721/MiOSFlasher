@@ -3,16 +3,68 @@ import UIKit
 
 // MARK: - Design tokens
 
+private extension Color {
+    /// 24-bit RGB hex, e.g. `Color(hex: 0xFF7A1A)`.
+    init(hex: UInt32) {
+        self.init(red: Double((hex >> 16) & 0xFF) / 255.0,
+                  green: Double((hex >> 8) & 0xFF) / 255.0,
+                  blue: Double(hex & 0xFF) / 255.0)
+    }
+}
+
 extension Palette {
+    // MARK: Dual-tone system (双色主题)
+    /// 色调 A（主色 · EVA 橙）#FF7A1A — 主操作 / 主卡片 / 主按钮 / 当前与选中态。
+    static let toneA = Color(hex: 0xFF7A1A)
+    /// 色调 B（辅色 · NERV 青）#22D3EE — 次级操作 / 信息 / 高亮 / 链接 / 进度。
+    static let toneB = Color(hex: 0x22D3EE)
+
+    // 三套内置主题识别色（仅用于主题卡片图标，卡片框架仍使用双色系统）
+    static let eva = Color(hex: 0xFF991F)
+    static let bmw = Color(hex: 0x4DA3FF)
+    static let ktm = Color(hex: 0xFF6129)
+
     static let bg = Color(red: 0.043, green: 0.055, blue: 0.078)
     static let surface = Color(red: 0.078, green: 0.094, blue: 0.129)
     static let surfaceInset = Color(red: 0.055, green: 0.071, blue: 0.102)
     static let border = Color.white.opacity(0.09)
     static let dividerLine = Color.white.opacity(0.07)
     static let textSecondary = Color(white: 0.68)
-    static let eva = Color(red: 1.00, green: 0.60, blue: 0.16)
-    static let bmw = Color(red: 0.30, green: 0.64, blue: 1.00)
-    static let ktm = Color(red: 1.00, green: 0.38, blue: 0.16)
+}
+
+// MARK: - Dual-tone accents
+
+/// 双色渐变分隔线，用于状态头等处的点缀。
+struct DualToneRule: View {
+    var height: CGFloat = 1
+    var opacity: Double = 0.7
+
+    var body: some View {
+        LinearGradient(
+            colors: [Palette.toneA.opacity(opacity), Palette.toneB.opacity(opacity)],
+            startPoint: .leading,
+            endPoint: .trailing
+        )
+        .frame(height: height)
+        .accessibilityHidden(true)
+    }
+}
+
+/// 双色短竖条：橙色主条 + 青色副条，用于标题旁点缀。
+struct DualToneMark: View {
+    var height: CGFloat = 16
+
+    var body: some View {
+        HStack(alignment: .center, spacing: 2) {
+            Capsule()
+                .fill(Palette.toneA)
+                .frame(width: 3, height: height)
+            Capsule()
+                .fill(Palette.toneB)
+                .frame(width: 3, height: height * 0.62)
+        }
+        .accessibilityHidden(true)
+    }
 }
 
 enum Layout {
@@ -48,11 +100,12 @@ struct PressableButtonStyle: ButtonStyle {
 }
 
 enum AppButtonTone: Equatable {
-    case accent, success, warning, danger, neutral
+    case accent, secondary, success, warning, danger, neutral
 
     var color: Color {
         switch self {
-        case .accent: return Palette.blue
+        case .accent: return Palette.toneA
+        case .secondary: return Palette.toneB
         case .success: return Palette.green
         case .warning: return Palette.amber
         case .danger: return Palette.red
@@ -142,7 +195,7 @@ struct QuickActionTile: View {
             VStack(spacing: 6) {
                 Image(systemName: icon)
                     .font(.system(size: 15, weight: .semibold))
-                    .foregroundColor(disabled ? Palette.muted : Palette.blue)
+                    .foregroundColor(disabled ? Palette.muted : Palette.toneB)
                 Text(title)
                     .font(.caption.weight(.medium))
                     .foregroundColor(disabled ? Palette.muted : Palette.text)
@@ -195,7 +248,7 @@ struct AdaptiveActionRow<Content: View>: View {
 struct StatusBadge: View {
     let text: String
     var icon: String? = nil
-    var color: Color = Palette.blue
+    var color: Color = Palette.toneB
     var filled: Bool = false
 
     var body: some View {
@@ -246,7 +299,7 @@ struct KeyValueRow: View {
                 } label: {
                     Image(systemName: copied ? "checkmark" : "doc.on.doc")
                         .font(.system(size: 12, weight: .semibold))
-                        .foregroundColor(copied ? Palette.green : Palette.blue)
+                        .foregroundColor(copied ? Palette.green : Palette.toneB)
                         .frame(width: 32, height: 32)
                         .contentShape(Rectangle())
                 }
@@ -294,7 +347,7 @@ enum BannerTone: Equatable {
 
     var color: Color {
         switch self {
-        case .info: return Palette.blue
+        case .info: return Palette.toneB
         case .success: return Palette.green
         case .warning: return Palette.amber
         case .error: return Palette.red
@@ -376,14 +429,14 @@ struct SectionCard<Content: View>: View {
     let icon: String
     let title: String
     let subtitle: String?
-    var tint: Color = Palette.blue
+    var tint: Color = Palette.toneA
     @ViewBuilder let content: () -> Content
 
     init(step: String? = nil,
          icon: String,
          title: String,
          subtitle: String? = nil,
-         tint: Color = Palette.blue,
+         tint: Color = Palette.toneA,
          @ViewBuilder content: @escaping () -> Content) {
         self.step = step
         self.icon = icon
@@ -454,7 +507,7 @@ struct ListSectionTitle: View {
                 if let icon = icon {
                     Image(systemName: icon)
                         .font(.caption.weight(.semibold))
-                        .foregroundColor(Palette.blue)
+                        .foregroundColor(Palette.toneB)
                 }
                 Text(title)
                     .font(.footnote.weight(.semibold))
@@ -476,7 +529,7 @@ struct EmptyStateCard: View {
     let icon: String
     let title: String
     let message: String
-    var tint: Color = Palette.muted
+    var tint: Color = Palette.toneB
     var actionTitle: String? = nil
     var actionIcon: String? = nil
     var actionDisabled: Bool = false
@@ -521,7 +574,7 @@ struct LoadingStateCard: View {
     var body: some View {
         HStack(alignment: .center, spacing: 12) {
             ProgressView()
-                .progressViewStyle(CircularProgressViewStyle(tint: Palette.blue))
+                .progressViewStyle(CircularProgressViewStyle(tint: Palette.toneB))
             VStack(alignment: .leading, spacing: 2) {
                 Text(title)
                     .font(.subheadline.weight(.semibold))
@@ -592,7 +645,7 @@ struct LocalFileList: View {
                 } label: {
                     Label("刷新", systemImage: "arrow.clockwise")
                         .font(.caption.weight(.semibold))
-                        .foregroundColor(Palette.blue)
+                        .foregroundColor(Palette.toneB)
                         .frame(minHeight: 32)
                         .contentShape(Rectangle())
                 }
@@ -614,7 +667,7 @@ struct LocalFileList: View {
                             HStack(spacing: 8) {
                                 Image(systemName: "doc")
                                     .font(.footnote)
-                                    .foregroundColor(Palette.blue)
+                                    .foregroundColor(Palette.toneB)
                                 Text(file.name)
                                     .font(.system(.caption, design: .monospaced))
                                     .foregroundColor(Palette.text)
@@ -640,5 +693,13 @@ struct LocalFileList: View {
                 }
             }
         }
+    }
+}
+
+/// Two-tone author signature: "Boos" in tone A (orange), "4721" in tone B (cyan).
+struct SignatureText: View {
+    var body: some View {
+        Text("Boos").foregroundColor(Palette.toneA)
+        + Text("4721").foregroundColor(Palette.toneB)
     }
 }

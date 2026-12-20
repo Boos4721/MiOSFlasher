@@ -1939,8 +1939,9 @@ struct Palette {
     static let stroke = Color(red: 0.18, green: 0.20, blue: 0.24)
     static let text = Color(white: 0.93)
     static let muted = Color(white: 0.55)
-    static let blue = Color(red: 0.28, green: 0.60, blue: 1.0)
+    /// 兼容别名：信息/扫描态沿用双色系统的色调 B（NERV 青）。
+    static let blue = Palette.toneB
     static let green = Color(red: 0.30, green: 0.85, blue: 0.55)
-    static let amber = Color(red: 1.0, green: 0.72, blue: 0.25)
+    static let amber = Color(red: 0.984, green: 0.749, blue: 0.141)
     static let red = Color(red: 1.0, green: 0.36, blue: 0.36)
 }

@@ -77,7 +77,7 @@ struct ConnectionCard: View {
                     icon: "dot.radiowaves.left.and.right",
                     title: "连接车机",
                     subtitle: "BLE + Encryption2 · 读取 SN、版本与车机 Wi-Fi 参数",
-                    tint: Palette.blue) {
+                    tint: Palette.toneA) {
             AdaptiveActionRow {
                 AppButton(title: model.scanning ? "停止扫描" : "扫描车辆",
                           icon: model.scanning ? "stop.circle" : "dot.radiowaves.left.and.right",
@@ -119,7 +119,7 @@ struct ConnectionCard: View {
             } else if model.scanning {
                 HStack(spacing: 10) {
                     ProgressView()
-                        .progressViewStyle(CircularProgressViewStyle(tint: Palette.blue))
+                        .progressViewStyle(CircularProgressViewStyle(tint: Palette.toneB))
                         .scaleEffect(0.8)
                     Text("搜索中... 请确认仪表已上电并在手机蓝牙范围内")
                         .font(.footnote)
@@ -221,10 +221,10 @@ private struct DeviceRow: View {
         HStack(spacing: 10) {
             ZStack {
                 RoundedRectangle(cornerRadius: 9, style: .continuous)
-                    .fill(Palette.blue.opacity(0.14))
+                    .fill(Palette.toneB.opacity(0.14))
                 Image(systemName: "bluetooth")
                     .font(.system(size: 13, weight: .semibold))
-                    .foregroundColor(Palette.blue)
+                    .foregroundColor(Palette.toneB)
             }
             .frame(width: 32, height: 32)
             .accessibilityHidden(true)
@@ -267,7 +267,7 @@ struct WifiCard: View {
                     icon: "wifi",
                     title: "车机 Wi-Fi 通道",
                     subtitle: "TCP 16868 / 16869 · 读取参数、加入热点、测试连通",
-                    tint: Palette.green) {
+                    tint: Palette.toneA) {
             AppButton(title: model.wifiBusy ? "读取中..." : "通过蓝牙读取车机 Wi-Fi 参数",
                       icon: "wifi", tone: .accent, filled: true,
                       disabled: !model.authenticated || model.wifiBusy || model.wifiConflictReason != nil) {
@@ -279,18 +279,18 @@ struct WifiCard: View {
             }
 
             if let info = model.wifiInfo {
-                InsetPanel(tint: Palette.green) {
+                InsetPanel(tint: Palette.toneB) {
                     VStack(alignment: .leading, spacing: 8) {
                         Label("车机热点参数", systemImage: "wifi.router.fill")
                             .font(.footnote.weight(.semibold))
-                            .foregroundColor(Palette.green)
+                            .foregroundColor(Palette.toneB)
                         KeyValueRow(key: "车机 SSID", value: info.ssid.isEmpty ? "(空)" : info.ssid, copyable: true)
                         KeyValueRow(key: "Wi-Fi 密码", value: info.password.isEmpty ? "(空)" : info.password, copyable: true)
                         KeyValueRow(key: "IP / 端口", value: "\(info.ip):\(info.otaPort)", copyable: true)
                     }
                 }
                 AppButton(title: "加入热点", icon: "wifi.router.fill",
-                          tone: .success, filled: true,
+                          tone: .accent, filled: true,
                           disabled: model.wifiBusy || model.wifiConflictReason != nil) {
                     model.joinHotspot()
                 }
@@ -367,9 +367,9 @@ struct WifiCard: View {
                 } label: {
                     Label("操作步骤（6 步）", systemImage: "list.number")
                         .font(.footnote.weight(.semibold))
-                        .foregroundColor(Palette.amber)
+                        .foregroundColor(Palette.toneB)
                 }
-                .accentColor(Palette.amber)
+                .accentColor(Palette.toneB)
             }
         }
     }
@@ -383,7 +383,7 @@ struct WifiCard: View {
             MessageBanner(tone: .error, message: status,
                           guidance: "下一步：确认仪表已上电并广播热点，先点「测试连通」；若仍无法加入，点「复制密码」后在「打开 Wi-Fi 设置」中手动连接。")
         } else {
-            StatusRow(text: status, color: Palette.blue, icon: "wifi")
+            StatusRow(text: status, color: Palette.toneB, icon: "wifi")
         }
     }
 
@@ -391,9 +391,9 @@ struct WifiCard: View {
         HStack(alignment: .top, spacing: 8) {
             Text("\(number)")
                 .font(.system(.caption2, design: .monospaced).weight(.bold))
-                .foregroundColor(Palette.amber)
+                .foregroundColor(Palette.toneB)
                 .frame(width: 18, height: 18)
-                .background(Circle().fill(Palette.amber.opacity(0.16)))
+                .background(Circle().fill(Palette.toneB.opacity(0.16)))
             Text(text)
                 .font(.caption)
                 .foregroundColor(Palette.textSecondary)
@@ -422,7 +422,7 @@ struct OtaCard: View {
                     icon: "arrow.down.circle.fill",
                     title: "刷写 TFT 固件",
                     subtitle: "Wi-Fi OTA · D2X5 包校验 + IAP BEGIN/WRITE/CRC/RESET · 128 B 分块 · 支持断点续传",
-                    tint: Palette.green) {
+                    tint: Palette.toneA) {
             VStack(spacing: 8) {
                 ForEach(model.availableFirmwareChoices) { choice in
                     FirmwareChoiceRow(choice: choice,
@@ -441,7 +441,7 @@ struct OtaCard: View {
                     model.log("正在打开系统文件选择器…")
                     showFirmwarePicker = true
                 }
-                AppButton(title: "校验固件包", icon: "checkmark.shield", tone: .accent,
+                AppButton(title: "校验固件包", icon: "checkmark.shield", tone: .secondary,
                           disabled: model.operation != .idle) {
                     model.inspectFirmware()
                 }
@@ -482,7 +482,7 @@ struct OtaCard: View {
                     VStack(alignment: .leading, spacing: 8) {
                         let result = model.postFlashVerifyResult ?? "刷后核对：仪表重启后请重新连接蓝牙，核对 TFT 版本仍为 2.5.15 (0x025F)。重新认证后会自动核对。"
                         MessageBanner(tone: postFlashTone(result), message: result)
-                        AppButton(title: "核对 TFT 版本", icon: "checkmark.shield", tone: .accent,
+                        AppButton(title: "核对 TFT 版本", icon: "checkmark.shield", tone: .secondary,
                                   disabled: model.flashing || model.operation != .idle) {
                             model.verifyPostFlashVersion()
                         }
@@ -493,7 +493,7 @@ struct OtaCard: View {
             AdaptiveActionRow {
                 AppButton(title: model.flashing ? "刷机中..." : "开始刷机",
                           icon: "arrow.down.circle",
-                          tone: .success, filled: true,
+                          tone: .accent, filled: true,
                           disabled: model.flashing || model.tftIP.isEmpty || model.busy || model.flashConflictReason != nil) {
                     confirmFlash = true
                 }
@@ -565,7 +565,7 @@ private struct FirmwareChoiceRow: View {
             HStack(alignment: .top, spacing: 10) {
                 Image(systemName: selected ? "largecircle.fill.circle" : "circle")
                     .font(.subheadline)
-                    .foregroundColor(selected ? Palette.blue : Palette.muted)
+                    .foregroundColor(selected ? Palette.toneA : Palette.muted)
                     .padding(.top, 1)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(title)
@@ -582,11 +582,11 @@ private struct FirmwareChoiceRow: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(
                 RoundedRectangle(cornerRadius: Layout.innerRadius, style: .continuous)
-                    .fill(selected ? Palette.blue.opacity(0.13) : Palette.surfaceInset)
+                    .fill(selected ? Palette.toneA.opacity(0.13) : Palette.surfaceInset)
             )
             .overlay(
                 RoundedRectangle(cornerRadius: Layout.innerRadius, style: .continuous)
-                    .stroke(selected ? Palette.blue.opacity(0.55) : Palette.border, lineWidth: 1)
+                    .stroke(selected ? Palette.toneA.opacity(0.55) : Palette.border, lineWidth: 1)
             )
             .contentShape(Rectangle())
         }

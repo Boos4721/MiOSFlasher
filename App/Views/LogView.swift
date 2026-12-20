@@ -41,13 +41,16 @@ struct LogScreen: View {
     }
 
     private var headerTitle: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text("运行日志")
-                .font(.headline)
-                .foregroundColor(Palette.text)
-            Text("共 \(model.logs.count) 条 · 自动滚动")
-                .font(.caption)
-                .foregroundColor(Palette.textSecondary)
+        HStack(alignment: .center, spacing: 8) {
+            DualToneMark(height: 24)
+            VStack(alignment: .leading, spacing: 2) {
+                Text("运行日志")
+                    .font(.headline)
+                    .foregroundColor(Palette.text)
+                Text("共 \(model.logs.count) 条 · 自动滚动")
+                    .font(.caption)
+                    .foregroundColor(Palette.textSecondary)
+            }
         }
     }
 
@@ -93,9 +96,11 @@ struct LogScreen: View {
 
     private var footer: some View {
         VStack(spacing: 3) {
-            Text("MIOS Flasher · boos4721 · v1.6.1 · \(model.buildLabel)")
+            (Text("MIOS Flasher · ").foregroundColor(Palette.textSecondary)
+             + Text("Boos").foregroundColor(Palette.toneA)
+             + Text("4721").foregroundColor(Palette.toneB)
+             + Text(" · v1.6.1 · \(model.buildLabel)").foregroundColor(Palette.textSecondary))
                 .font(.caption2.weight(.semibold))
-                .foregroundColor(Palette.textSecondary)
             Text("协议移植自 miosflasher_v1.6.1.apk (com.mios.flasher) · 仅用于自车仪表固件/主题维护")
                 .font(.caption2)
                 .foregroundColor(Palette.muted)
@@ -137,6 +142,7 @@ private struct LogRowsView: View, Equatable {
     private func color(for line: String) -> Color {
         if line.contains("[ERR]") { return Palette.red }
         if line.contains("[WARN]") { return Palette.amber }
+        if line.contains("[热点]") || line.contains("[Wi-Fi 信息]") { return Palette.toneB }
         return Palette.textSecondary
     }
 }

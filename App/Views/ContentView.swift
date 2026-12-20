@@ -17,9 +17,7 @@ struct ContentView: View {
             Palette.bg.ignoresSafeArea()
             VStack(spacing: 0) {
                 StatusHeaderView()
-                Rectangle()
-                    .fill(Palette.dividerLine)
-                    .frame(height: 1)
+                DualToneRule(opacity: 0.75)
                 TabView(selection: $selectedTab) {
                     FlashHomeView()
                         .tag(AppTab.flash)
@@ -31,9 +29,9 @@ struct ContentView: View {
                         .tag(AppTab.logs)
                         .tabItem { Label("日志", systemImage: "text.alignleft") }
                 }
-                .tint(Palette.blue)
             }
         }
+        .tint(Palette.toneA)
         .preferredColorScheme(.dark)
         .onAppear {
             model.refreshLocalFiles()
@@ -148,6 +146,16 @@ struct StatusHeaderView: View {
                 .fill(tone.opacity(0.16))
                 .frame(width: 34, height: 34)
             Circle()
+                .strokeBorder(
+                    LinearGradient(
+                        colors: [Palette.toneA, Palette.toneB],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    ),
+                    lineWidth: 1.5
+                )
+                .frame(width: 34, height: 34)
+            Circle()
                 .fill(tone)
                 .frame(width: 9, height: 9)
         }
@@ -176,9 +184,10 @@ struct StatusHeaderView: View {
                 .foregroundColor(Palette.muted)
                 .lineLimit(1)
                 .minimumScaleFactor(0.85)
-            Text("MIOS Flasher · by boos4721")
+            (Text("MIOS Flasher · by ").foregroundColor(Palette.muted.opacity(0.85))
+             + Text("Boos").foregroundColor(Palette.toneA)
+             + Text("4721").foregroundColor(Palette.toneB))
                 .font(.caption2)
-                .foregroundColor(Palette.muted.opacity(0.85))
                 .lineLimit(1)
                 .minimumScaleFactor(0.7)
         }
