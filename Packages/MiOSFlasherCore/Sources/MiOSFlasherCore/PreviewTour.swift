@@ -12,6 +12,10 @@ public enum PreviewTourScene: Int, CaseIterable, Equatable, Sendable {
     case volumeHUD
     case signals
     case navigation
+    case settingsPage
+    case musicPage
+    case batteryPage
+    case phonePage
     case returnCruise
 
     public var title: String {
@@ -26,6 +30,10 @@ public enum PreviewTourScene: Int, CaseIterable, Equatable, Sendable {
         case .volumeHUD: return "音量 HUD"
         case .signals: return "转向/双闪"
         case .navigation: return "导航投屏"
+        case .settingsPage: return "设置页"
+        case .musicPage: return "音乐页"
+        case .batteryPage: return "电量页"
+        case .phonePage: return "电话页"
         case .returnCruise: return "回到驾驶舱"
         }
     }
@@ -159,6 +167,13 @@ public struct PreviewTour: Equatable, Sendable {
         state.callContact = ""
         state.volumeDirection = 0
         state.volumeTrigger = volumeTriggerCounter
+        state.dockPage = .home
+        state.menuPopT = 0
+        state.musicProgressSeconds = baseState.musicProgressSeconds
+        state.settings = ThemeSimulatorSettingsState(category: 0,
+                                                     rowInCategory: 0,
+                                                     editing: false,
+                                                     values: baseState.settings.values)
 
         let scene = PreviewTourScene.allCases[sceneIndex]
         let t = Swift.min(Swift.max(0, sceneElapsed), scene.duration)
@@ -213,6 +228,55 @@ public struct PreviewTour: Equatable, Sendable {
             state.gear = .d
             state.speedKmh = 42
             state.naviMode = true
+            state.dockPage = .navigation
+            state.menuPopT = dockPop(t)
+        case .settingsPage:
+            state.gear = .d
+            state.speedKmh = 42
+            state.dockPage = .settings
+            state.menuPopT = dockPop(t)
+            var settings = state.settings
+            settings.selectCategory(0)
+            if t >= 1.0 {
+                settings.selectRow(1) // 能量回收
+            }
+            if t >= 1.8 {
+                let row = 1
+                let next = (settings.value(forRow: row) + 1) % ThemeSimulatorSettingsCatalog.optionCount(row: row)
+                settings.setValue(next, forRow: row)
+            }
+            settings.setEditing(t >= 1.8 && t < 2.4)
+            state.settings = settings
+        case .musicPage:
+            state.gear = .d
+            state.speedKmh = 42
+            state.dockPage = .music
+            state.menuPopT = dockPop(t)
+            state.musicPlaying = true
+            let duration = ThemeSimulatorBridge.musicDurationSeconds
+            state.musicProgressSeconds = Swift.min(duration,
+                                                   baseState.musicProgressSeconds + 24 * (t / 3.0))
+        case .batteryPage:
+            state.gear = .d
+            state.speedKmh = 42
+            state.dockPage = .battery
+            state.menuPopT = dockPop(t)
+            state.charging = t >= 1.5
+            state.batteryPercent = Swift.min(100, baseState.batteryPercent + 0.8 * (t / 3.0))
+        case .phonePage:
+            state.gear = .d
+            state.speedKmh = 42
+            state.dockPage = .phone
+            state.menuPopT = dockPop(t)
+            state.callContact = PreviewTour.callContact
+            state.incomingCall = true
+            if t < 1.5 {
+                state.callState = 1
+                state.callElapsedSeconds = 0
+            } else {
+                state.callState = 2
+                state.callElapsedSeconds = t - 1.5
+            }
         case .returnCruise:
             state.gear = .d
             if t < 2.0 {
@@ -222,6 +286,10 @@ public struct PreviewTour: Equatable, Sendable {
             }
         }
         return state
+    }
+
+    private func dockPop(_ t: Double) -> Double {
+        Swift.min(1, Swift.max(0, t / 0.2))
     }
 
     private func cruiseSpeed(_ t: Double) -> Double {

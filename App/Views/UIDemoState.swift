@@ -68,6 +68,10 @@ enum UIDemo {
         case "volumeHUD": scene = .volumeHUD
         case "signals": scene = .signals
         case "navigation": scene = .navigation
+        case "settingsPage": scene = .settingsPage
+        case "musicPage": scene = .musicPage
+        case "batteryPage": scene = .batteryPage
+        case "phonePage": scene = .phonePage
         case "returnCruise": scene = .returnCruise
         default: scene = nil
         }
@@ -91,6 +95,18 @@ enum UIDemo {
             state.incomingCall = true
         case "navi":
             state.naviMode = true
+            state.dockPage = .navigation
+        case "settings":
+            state.dockPage = .settings
+        case "music":
+            state.dockPage = .music
+        case "battery":
+            state.dockPage = .battery
+        case "phone":
+            state.dockPage = .phone
+            state.callState = 1
+            state.incomingCall = true
+            state.callContact = PreviewTour.callContact
         case "volume":
             state.volumePercent = 70
             state.volumeTrigger = 3

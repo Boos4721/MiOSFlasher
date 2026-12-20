@@ -41,6 +41,14 @@ public struct ThemeSimulatorState: Equatable, Sendable {
     public var naviMode: Bool
     public var animationPlaying: Bool
     public var timeSeconds: Double
+    /// Active dashboard bottom-dock page.
+    public var dockPage: ThemeSimulatorDockPage
+    /// Dock pop animation value (0...1); fed to `NR_MENU_POP_T` via `opts.pop`.
+    public var menuPopT: Double
+    /// Settings page state (`PROG_MODAL_SET`).
+    public var settings: ThemeSimulatorSettingsState
+    /// Current music playback position in seconds (0...musicDurationSeconds).
+    public var musicProgressSeconds: Double
 
     public init(speedKmh: Double = 0,
                 gear: ThemeSimulatorGear = .p,
@@ -63,7 +71,11 @@ public struct ThemeSimulatorState: Equatable, Sendable {
                 weatherFlag: Int = 1,
                 naviMode: Bool = false,
                 animationPlaying: Bool = true,
-                timeSeconds: Double = 0) {
+                timeSeconds: Double = 0,
+                dockPage: ThemeSimulatorDockPage = .home,
+                menuPopT: Double = 0,
+                settings: ThemeSimulatorSettingsState = ThemeSimulatorSettingsState(),
+                musicProgressSeconds: Double = ThemeSimulatorBridge.defaultMusicProgressSeconds) {
         self.speedKmh = speedKmh
         self.gear = gear
         self.batteryPercent = batteryPercent
@@ -86,6 +98,16 @@ public struct ThemeSimulatorState: Equatable, Sendable {
         self.naviMode = naviMode
         self.animationPlaying = animationPlaying
         self.timeSeconds = timeSeconds
+        self.dockPage = dockPage
+        self.menuPopT = menuPopT
+        self.settings = settings
+        self.musicProgressSeconds = musicProgressSeconds
+    }
+
+    /// Effective page considering the legacy `naviMode` flag.
+    public var effectiveDockPage: ThemeSimulatorDockPage {
+        if naviMode { return .navigation }
+        return dockPage
     }
 
     /// Thumbnail / default cockpit frame: D gear, 42 km/h, battery 86%, daytime.
@@ -251,20 +273,72 @@ public struct ThemeSimulatorRenderOptions: Equatable, Sendable, Encodable {
     public var modal: Int?
     public var cardAnim: Double
     public var standby: Bool
+    public var setCat: Int?
+    public var setRow: Int?
+    public var setFocus: Int?
+    public var setEdit: Int?
+    /// Sparse global-row value overrides; encoded as a JSON object keyed by row index.
+    public var setVals: [Int: Int]?
 
-    public init(dock: Int = 2, pop: Double = 0, modal: Int? = nil, cardAnim: Double = 1, standby: Bool = false) {
+    public init(dock: Int = 2,
+                pop: Double = 0,
+                modal: Int? = nil,
+                cardAnim: Double = 1,
+                standby: Bool = false,
+                setCat: Int? = nil,
+                setRow: Int? = nil,
+                setFocus: Int? = nil,
+                setEdit: Int? = nil,
+                setVals: [Int: Int]? = nil) {
         self.dock = dock
         self.pop = pop
         self.modal = modal
         self.cardAnim = cardAnim
         self.standby = standby
+        self.setCat = setCat
+        self.setRow = setRow
+        self.setFocus = setFocus
+        self.setEdit = setEdit
+        self.setVals = setVals
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case dock, pop, modal, cardAnim, standby, setCat, setRow, setFocus, setEdit, setVals
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(dock, forKey: .dock)
+        try container.encode(pop, forKey: .pop)
+        try container.encodeIfPresent(modal, forKey: .modal)
+        try container.encode(cardAnim, forKey: .cardAnim)
+        try container.encode(standby, forKey: .standby)
+        try container.encodeIfPresent(setCat, forKey: .setCat)
+        try container.encodeIfPresent(setRow, forKey: .setRow)
+        try container.encodeIfPresent(setFocus, forKey: .setFocus)
+        try container.encodeIfPresent(setEdit, forKey: .setEdit)
+        if let setVals = setVals {
+            var encoded: [String: Int] = [:]
+            for (row, value) in setVals {
+                encoded[String(row)] = value
+            }
+            try container.encode(encoded, forKey: .setVals)
+        }
     }
 }
 
 public enum ThemeSimulatorBridge {
+    public static let batteryModalProgram = 3 // NTM.PROG_MODAL_PWR
+    public static let musicModalProgram = 4 // NTM.PROG_MODAL_MUSIC
+    public static let msgModalProgram = 6 // NTM.PROG_MODAL_MSG
     public static let naviModalProgram = 7 // NTM.PROG_MODAL_NAVI
+    public static let settingsModalProgram = 9 // NTM.PROG_MODAL_SET
+    public static let popupProgram = 10 // NTM.PROG_POPUP
+    public static let popupFlag: UInt32 = 1024 // NTM.FLAG_HAS_POPUP
     public static let defaultWarmupFrames = 6
     public static let defaultFrameInterval = 1.0 / 30.0
+    public static let defaultMusicProgressSeconds: Double = 92
+    public static let musicDurationSeconds: Double = 238
 
     public static func telemetry(for state: ThemeSimulatorState) -> ThemeSimulatorTelemetry {
         let gearId: Int
@@ -313,7 +387,14 @@ public enum ThemeSimulatorBridge {
         let volume = Int(Swift.min(100, Swift.max(0, state.volumePercent)).rounded())
         let weather = Swift.min(17, Swift.max(0, state.weatherType))
         let weatherFlag = state.weatherFlag == 0 ? 0 : 1
-        let popupActive = state.incomingCall
+        let page = state.effectiveDockPage
+        let callPopupActive = state.incomingCall || page.usesCallPopup
+        let popupActive = callPopupActive
+        let contact = state.callContact.isEmpty && callPopupActive
+            ? ThemeSimulatorBridge.defaultCallContact
+            : state.callContact
+        let musicDuration = ThemeSimulatorBridge.musicDurationSeconds
+        let musicProgress = Swift.min(musicDuration, Swift.max(0, state.musicProgressSeconds))
         return ThemeSimulatorTelemetry(
             timeSeconds: state.timeSeconds,
             speed: speed,
@@ -341,9 +422,9 @@ public enum ThemeSimulatorBridge {
             btConn: 1,
             musicConn: 1,
             musicPlay: state.musicPlaying ? 1 : 0,
-            musicProg: 92,
-            musicDur: 238,
-            musicRatio: 92.0 / 238.0,
+            musicProg: musicProgress,
+            musicDur: musicDuration,
+            musicRatio: musicDuration > 0 ? musicProgress / musicDuration : 0,
             turnL: turnL,
             turnR: turnR,
             hazard: hazard ? 1 : 0,
@@ -373,7 +454,7 @@ public enum ThemeSimulatorBridge {
             reverseState: reverseState,
             callState: Swift.min(2, Swift.max(0, state.callState)),
             callElapsedS: Swift.max(0, state.callElapsedSeconds),
-            callContact: state.callContact,
+            callContact: contact,
             volumePct: volume,
             volumeTrig: Swift.max(0, state.volumeTrigger),
             volumeDir: state.volumeDirection == 0 ? 0 : 1,
@@ -387,12 +468,20 @@ public enum ThemeSimulatorBridge {
         )
     }
 
+    public static let defaultCallContact = "驾驶员 (138****8888)"
+
     public static func renderOptions(for state: ThemeSimulatorState) -> ThemeSimulatorRenderOptions {
-        ThemeSimulatorRenderOptions(dock: 2,
-                                    pop: 0,
-                                    modal: state.naviMode ? naviModalProgram : nil,
-                                    cardAnim: 1,
-                                    standby: false)
+        let page = state.effectiveDockPage
+        let settings = state.settings
+        return ThemeSimulatorRenderOptions(dock: page.dockIndex,
+                                           pop: Swift.min(1.0, Swift.max(0, state.menuPopT)),
+                                           modal: page.modalProgram,
+                                           cardAnim: 1,
+                                           standby: false,
+                                           setCat: settings.category,
+                                           setRow: settings.globalRow,
+                                           setEdit: settings.editing ? 1 : 0,
+                                           setVals: settings.values)
     }
 
     public static func encodeTelemetry(_ telemetry: ThemeSimulatorTelemetry) -> String {

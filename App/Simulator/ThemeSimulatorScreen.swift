@@ -11,6 +11,7 @@ struct ThemeSimulatorScreen: View {
     @State private var state = UIDemo.simulatorInitialState
     @State private var tour = PreviewTour(baseState: UIDemo.simulatorInitialState)
     @State private var tourTicker = Timer.publish(every: PreviewTour.tickInterval, on: .main, in: .common).autoconnect()
+    @State private var popAnimating = false
     @Environment(\.verticalSizeClass) private var verticalSizeClass
 
     private static let weatherNames = [
@@ -27,10 +28,13 @@ struct ThemeSimulatorScreen: View {
                     let landscape = geo.size.width > geo.size.height
                     if landscape {
                         HStack(alignment: .top, spacing: 0) {
-                            canvasPane
-                                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                                .padding(.horizontal, 10)
-                                .padding(.vertical, 8)
+                            VStack(spacing: 6) {
+                                canvasPane
+                                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                                dockBar
+                            }
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 8)
                             Rectangle()
                                 .fill(Palette.border)
                                 .frame(width: 1)
@@ -40,6 +44,9 @@ struct ThemeSimulatorScreen: View {
                     } else {
                         VStack(spacing: 0) {
                             canvasPane
+                                .padding(.horizontal, Layout.screenPadding)
+                                .padding(.top, 8)
+                            dockBar
                                 .padding(.horizontal, Layout.screenPadding)
                                 .padding(.top, 8)
                             controlsPane
@@ -62,7 +69,11 @@ struct ThemeSimulatorScreen: View {
             engine.apply(newState)
         }
         .onReceive(tourTicker) { _ in
-            advanceTour()
+            if tour.status == .playing {
+                advanceTour()
+            } else {
+                tickDockPop()
+            }
         }
         .onChange(of: engine.errorMessage) { message in
             if message != nil {
@@ -88,6 +99,7 @@ struct ThemeSimulatorScreen: View {
     // MARK: Tour driving
 
     private func startTour() {
+        popAnimating = false
         tour = PreviewTour(baseState: state)
         if let demo = UIDemo.simulatorTourDemo, let scene = demo.scene {
             tour.start(at: scene, elapsed: demo.elapsed)
@@ -118,6 +130,7 @@ struct ThemeSimulatorScreen: View {
     }
 
     private func resumeTour() {
+        popAnimating = false
         tour.resume()
         if let snapshot = tour.currentState {
             state = snapshot
@@ -126,6 +139,15 @@ struct ThemeSimulatorScreen: View {
 
     private func stopTour() {
         tour.stop()
+    }
+
+    private func tickDockPop() {
+        guard popAnimating else { return }
+        let next = min(1.0, state.menuPopT + PreviewTour.tickInterval * 5.0)
+        popAnimating = next < 1.0
+        if next != state.menuPopT {
+            state.menuPopT = next
+        }
     }
 
     // MARK: Top bar
@@ -249,6 +271,95 @@ struct ThemeSimulatorScreen: View {
         )
         .accessibilityElement(children: .contain)
         .accessibilityLabel("854 × 480 主题模拟画面")
+    }
+
+    // MARK: Dock bar
+
+    private var dockBar: some View {
+        VStack(spacing: 4) {
+            HStack(spacing: 4) {
+                ForEach(ThemeSimulatorDockPage.allCases, id: \.self) { page in
+                    dockTab(page)
+                }
+            }
+            .padding(.horizontal, 6)
+            .padding(.vertical, 6)
+            .background(
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .fill(Palette.surface)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .stroke(Palette.border, lineWidth: 1)
+            )
+            if let hint = activePageUnavailableHint {
+                Text(hint)
+                    .font(.caption2.weight(.semibold))
+                    .foregroundColor(Palette.textSecondary)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 4)
+                    .background(Capsule().fill(Palette.surfaceInset))
+                    .overlay(Capsule().stroke(Palette.border, lineWidth: 1))
+                    .accessibilityLabel(hint)
+            }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("仪表底栏页面切换")
+    }
+
+    private func dockTab(_ page: ThemeSimulatorDockPage) -> some View {
+        let selected = state.effectiveDockPage == page
+        return Button {
+            selectDockPage(page)
+        } label: {
+            VStack(spacing: 3) {
+                Image(systemName: dockIcon(page))
+                    .font(.system(size: 13, weight: .semibold))
+                Text(page.title)
+                    .font(.system(size: 10, weight: .semibold))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+            }
+            .foregroundColor(selected ? Palette.onFill : Palette.textSecondary)
+            .frame(maxWidth: .infinity, minHeight: 42)
+            .background(
+                RoundedRectangle(cornerRadius: Layout.innerRadius, style: .continuous)
+                    .fill(selected ? Palette.toneA : Palette.surfaceInset)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: Layout.innerRadius, style: .continuous)
+                    .stroke(selected ? Palette.toneA : Palette.border, lineWidth: 1)
+            )
+            .contentShape(RoundedRectangle(cornerRadius: Layout.innerRadius, style: .continuous))
+        }
+        .buttonStyle(PressableButtonStyle())
+        .accessibilityLabel(page == .home ? "仪表/主页" : page.title)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+
+    private func dockIcon(_ page: ThemeSimulatorDockPage) -> String {
+        switch page {
+        case .home: return "speedometer"
+        case .navigation: return "location.north.fill"
+        case .music: return "music.note"
+        case .settings: return "gearshape.fill"
+        case .battery: return "bolt.fill"
+        case .phone: return "phone.fill"
+        }
+    }
+
+    private var activePageUnavailableHint: String? {
+        let page = state.effectiveDockPage
+        guard page != .home, let info = engine.themeInfo else { return nil }
+        if page == .phone {
+            let hasProgram = info.hasProgram(ThemeSimulatorBridge.popupProgram)
+            let hasFlag = info.flags == 0 || (info.flags & ThemeSimulatorBridge.popupFlag) != 0
+            return (hasProgram && hasFlag) ? nil : "该主题无此页面"
+        }
+        if let modal = page.modalProgram {
+            return info.hasProgram(modal) ? nil : "该主题无此页面"
+        }
+        return nil
     }
 
     // MARK: Tour overlay
@@ -385,6 +496,7 @@ struct ThemeSimulatorScreen: View {
     private var controlsPane: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 10) {
+                activePageCard
                 drivingCard
                 lightsCard
                 musicCard
@@ -397,6 +509,292 @@ struct ThemeSimulatorScreen: View {
             .padding(.bottom, 24)
         }
         .background(Palette.bg)
+    }
+
+    @ViewBuilder
+    private var activePageCard: some View {
+        switch state.effectiveDockPage {
+        case .home:
+            EmptyView()
+        case .settings:
+            settingsPageCard
+        case .music:
+            musicPageCard
+        case .battery:
+            batteryPageCard
+        case .phone:
+            phonePageCard
+        case .navigation:
+            navigationPageCard
+        }
+    }
+
+    private var settingsPageCard: some View {
+        SimulatorControlCard(title: "设置页操作", icon: "gearshape.fill", tint: Palette.toneA) {
+            VStack(alignment: .leading, spacing: 10) {
+                Text("类目")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundColor(Palette.text)
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 6) {
+                        ForEach(Array(ThemeSimulatorSettingsCatalog.categories.enumerated()), id: \.offset) { index, category in
+                            SimulatorChip(title: category.title,
+                                          isOn: state.settings.category == index,
+                                          color: Palette.toneA) {
+                                updateSettings { $0.selectCategory(index) }
+                            }
+                        }
+                    }
+                }
+
+                if !state.settings.hasRow {
+                    Text("该分类无设置项（设备信息由主题直接渲染）。")
+                        .font(.caption2)
+                        .foregroundColor(Palette.muted)
+                        .fixedSize(horizontal: false, vertical: true)
+                } else {
+                    Text("行选择（当前：第 \(state.settings.globalRow + 1) 行 / \(state.settings.currentCategory.title)）")
+                        .font(.footnote.weight(.semibold))
+                        .foregroundColor(Palette.text)
+                    AdaptiveActionRow {
+                        AppButton(title: "上一行", icon: "arrow.up", tone: .secondary, compact: true, expand: true) {
+                            updateSettings { $0.moveRow(by: -1) }
+                        }
+                        AppButton(title: "下一行", icon: "arrow.down", tone: .secondary, compact: true, expand: true) {
+                            updateSettings { $0.moveRow(by: 1) }
+                        }
+                    }
+                    VStack(spacing: 4) {
+                        ForEach(0..<state.settings.rowCount, id: \.self) { index in
+                            settingRowButton(index: index)
+                        }
+                    }
+
+                    if let definition = state.settings.currentDefinition {
+                        VStack(alignment: .leading, spacing: 6) {
+                            HStack(spacing: 6) {
+                                Text(definition.title)
+                                    .font(.footnote.weight(.semibold))
+                                    .foregroundColor(Palette.text)
+                                Spacer(minLength: 4)
+                                SimulatorChip(title: state.settings.editing ? "确认" : "编辑",
+                                              icon: state.settings.editing ? "checkmark.circle.fill" : "pencil",
+                                              isOn: state.settings.editing,
+                                              color: Palette.green) {
+                                    updateSettings { $0.toggleEditing() }
+                                }
+                                .frame(width: 104)
+                            }
+                            Text(definition.detail)
+                                .font(.caption2)
+                                .foregroundColor(Palette.textSecondary)
+                            Text("当前值：\(ThemeSimulatorSettingsCatalog.optionLabel(row: state.settings.globalRow, value: state.settings.currentValue))")
+                                .font(.system(.caption, design: .monospaced).weight(.semibold))
+                                .foregroundColor(Palette.toneA)
+                            settingValueControls
+                        }
+                        .padding(10)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(
+                            RoundedRectangle(cornerRadius: Layout.innerRadius, style: .continuous)
+                                .fill(Palette.surfaceInset)
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: Layout.innerRadius, style: .continuous)
+                                .stroke(Palette.border, lineWidth: 1)
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    private func settingRowButton(index: Int) -> some View {
+        let row = state.settings.firstRow + index
+        let definition = ThemeSimulatorSettingsCatalog.definition(row: row)
+        let selected = state.settings.rowInCategory == index
+        let valueLabel = ThemeSimulatorSettingsCatalog.optionLabel(row: row, value: state.settings.value(forRow: row))
+        return Button {
+            updateSettings { $0.selectRow(index) }
+        } label: {
+            HStack(spacing: 8) {
+                Text(definition?.title ?? "第 \(row + 1) 行")
+                    .font(.caption.weight(selected ? .bold : .semibold))
+                    .foregroundColor(Palette.text)
+                    .lineLimit(1)
+                Spacer(minLength: 4)
+                Text(valueLabel)
+                    .font(.system(.caption2, design: .monospaced).weight(.semibold))
+                    .foregroundColor(selected ? Palette.toneA : Palette.textSecondary)
+                    .lineLimit(1)
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 7)
+            .frame(maxWidth: .infinity, minHeight: 32)
+            .background(
+                RoundedRectangle(cornerRadius: Layout.innerRadius - 2, style: .continuous)
+                    .fill(selected ? Palette.toneA.opacity(0.16) : Palette.surfaceInset)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: Layout.innerRadius - 2, style: .continuous)
+                    .stroke(selected ? Palette.toneA.opacity(0.6) : Palette.border, lineWidth: 1)
+            )
+        }
+        .buttonStyle(PressableButtonStyle())
+        .accessibilityLabel("\(definition?.title ?? "设置行")：\(valueLabel)")
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+
+    @ViewBuilder
+    private var settingValueControls: some View {
+        let row = state.settings.globalRow
+        let optionCount = state.settings.currentOptionCount
+        if optionCount <= 1 {
+            Text("该行无可调数值。")
+                .font(.caption2)
+                .foregroundColor(Palette.muted)
+        } else if optionCount <= 6 {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 6) {
+                    ForEach(0..<optionCount, id: \.self) { value in
+                        SimulatorChip(title: ThemeSimulatorSettingsCatalog.optionLabel(row: row, value: value),
+                                      isOn: state.settings.currentValue == value,
+                                      color: Palette.toneA) {
+                            setSettingValue(value)
+                        }
+                    }
+                }
+            }
+        } else {
+            HStack(spacing: 8) {
+                AppButton(title: "上一值", icon: "minus", tone: .secondary, compact: true, expand: true) {
+                    cycleSettingValue(by: -1)
+                }
+                AppButton(title: "下一值", icon: "plus", tone: .secondary, compact: true, expand: true) {
+                    cycleSettingValue(by: 1)
+                }
+            }
+        }
+    }
+
+    private var musicPageCard: some View {
+        SimulatorControlCard(title: "音乐页", icon: "music.note", tint: Palette.toneB) {
+            VStack(alignment: .leading, spacing: 10) {
+                SimulatorChip(title: state.musicPlaying ? "暂停播放" : "继续播放",
+                              icon: state.musicPlaying ? "pause.fill" : "play.fill",
+                              isOn: state.musicPlaying,
+                              color: Palette.toneB) {
+                    toggleMusic()
+                }
+                HStack {
+                    Text("播放进度")
+                        .font(.footnote.weight(.semibold))
+                        .foregroundColor(Palette.text)
+                    Spacer()
+                    Text("\(formattedMusicTime(state.musicProgressSeconds)) / \(formattedMusicTime(ThemeSimulatorBridge.musicDurationSeconds))")
+                        .font(.system(.footnote, design: .monospaced).weight(.semibold))
+                        .foregroundColor(Palette.toneB)
+                }
+                Slider(value: bind(\.musicProgressSeconds),
+                       in: 0...ThemeSimulatorBridge.musicDurationSeconds,
+                       step: 1)
+                    .tint(Palette.toneB)
+                    .accessibilityLabel("音乐播放进度")
+            }
+        }
+    }
+
+    private var batteryPageCard: some View {
+        SimulatorControlCard(title: "电量页", icon: "bolt.fill", tint: Palette.green) {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack {
+                    Text("电量")
+                        .font(.footnote.weight(.semibold))
+                        .foregroundColor(Palette.text)
+                    Spacer()
+                    Text("\(Int(state.batteryPercent.rounded()))%")
+                        .font(.system(.footnote, design: .monospaced).weight(.semibold))
+                        .foregroundColor(Palette.green)
+                }
+                Slider(value: bind(\.batteryPercent), in: 0...100, step: 1)
+                    .tint(Palette.green)
+                    .accessibilityLabel("电量页电量百分比")
+                SimulatorChip(title: state.charging ? "充电中：开" : "充电中：关",
+                              icon: "bolt.fill",
+                              isOn: state.charging,
+                              color: Palette.green) {
+                    toggleCharging()
+                }
+                if state.charging {
+                    Text("剩余充电时间约 \(Int(ThemeSimulatorBridge.telemetry(for: state).chargeRemMin.rounded())) 分钟（EXT 估算模型）。")
+                        .font(.caption2)
+                        .foregroundColor(Palette.muted)
+                }
+            }
+        }
+    }
+
+    private var phonePageCard: some View {
+        SimulatorControlCard(title: "电话页", icon: "phone.fill", tint: Palette.green) {
+            VStack(alignment: .leading, spacing: 10) {
+                Text("通话状态（EXT285）")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundColor(Palette.text)
+                AdaptiveActionRow {
+                    SimulatorChip(title: "空闲",
+                                  icon: "phone.down",
+                                  isOn: state.callState == 0,
+                                  color: Palette.green) {
+                        selectCallState(0)
+                    }
+                    SimulatorChip(title: "响铃",
+                                  icon: "phone.arrow.down.left",
+                                  isOn: state.callState == 1,
+                                  color: Palette.amber) {
+                        selectCallState(1)
+                    }
+                    SimulatorChip(title: "通话中",
+                                  icon: "phone.fill",
+                                  isOn: state.callState == 2,
+                                  color: Palette.green) {
+                        selectCallState(2)
+                    }
+                }
+                if state.callState == 2 {
+                    HStack {
+                        Text("通话计时（EXT286）")
+                            .font(.footnote.weight(.semibold))
+                            .foregroundColor(Palette.text)
+                        Spacer()
+                        Text(formattedCallElapsed)
+                            .font(.system(.footnote, design: .monospaced).weight(.semibold))
+                            .foregroundColor(Palette.green)
+                    }
+                    Slider(value: bind(\.callElapsedSeconds), in: 0...600, step: 1)
+                        .tint(Palette.green)
+                        .accessibilityLabel("电话页通话计时秒数")
+                }
+                Text("电话页由主题来电弹窗渲染（PROG_POPUP · SRC=6 · EXT285/286）。")
+                    .font(.caption2)
+                    .foregroundColor(Palette.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
+    private var navigationPageCard: some View {
+        SimulatorControlCard(title: "导航页", icon: "location.north.fill", tint: Palette.toneA) {
+            VStack(alignment: .leading, spacing: 6) {
+                Text("导航投屏页由主题的 PROG_MODAL_NAVI 程序绘制。")
+                    .font(.caption2)
+                    .foregroundColor(Palette.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                Text("模拟器保持零投屏覆盖占位（CAST 状态为空），不注入模拟地图图层。")
+                    .font(.caption2)
+                    .foregroundColor(Palette.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
     }
 
     private var drivingCard: some View {
@@ -525,6 +923,21 @@ struct ThemeSimulatorScreen: View {
                 }
 
                 HStack {
+                    Text("播放进度")
+                        .font(.footnote.weight(.semibold))
+                        .foregroundColor(Palette.text)
+                    Spacer()
+                    Text("\(formattedMusicTime(state.musicProgressSeconds)) / \(formattedMusicTime(ThemeSimulatorBridge.musicDurationSeconds))")
+                        .font(.system(.footnote, design: .monospaced).weight(.semibold))
+                        .foregroundColor(Palette.toneB)
+                }
+                Slider(value: bind(\.musicProgressSeconds),
+                       in: 0...ThemeSimulatorBridge.musicDurationSeconds,
+                       step: 1)
+                    .tint(Palette.toneB)
+                    .accessibilityLabel("音乐播放进度")
+
+                HStack {
                     Text("音量")
                         .font(.footnote.weight(.semibold))
                         .foregroundColor(Palette.text)
@@ -606,7 +1019,7 @@ struct ThemeSimulatorScreen: View {
     private var popupCard: some View {
         SimulatorControlCard(title: "弹窗与导航", icon: "rectangle.on.rectangle", tint: Palette.toneA) {
             VStack(alignment: .leading, spacing: 8) {
-                Toggle(isOn: bind(\.naviMode)) {
+                Toggle(isOn: naviPageBinding) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("导航模式（PROG_MODAL_NAVI）")
                             .font(.footnote.weight(.semibold))
@@ -683,6 +1096,54 @@ struct ThemeSimulatorScreen: View {
     private func bind<Value>(_ keyPath: WritableKeyPath<ThemeSimulatorState, Value>) -> Binding<Value> {
         Binding(get: { state[keyPath: keyPath] },
                 set: { newValue in state[keyPath: keyPath] = newValue })
+    }
+
+    private func selectDockPage(_ page: ThemeSimulatorDockPage) {
+        var next = state
+        next.dockPage = page
+        next.naviMode = (page == .navigation)
+        next.menuPopT = 0
+        if page == .phone && next.callContact.isEmpty {
+            next.callContact = PreviewTour.callContact
+        }
+        state = next
+        popAnimating = true
+    }
+
+    private func updateSettings(_ transform: (inout ThemeSimulatorSettingsState) -> Void) {
+        var next = state
+        transform(&next.settings)
+        state = next
+    }
+
+    private func setSettingValue(_ value: Int) {
+        updateSettings { $0.setCurrentValue(value) }
+    }
+
+    private func cycleSettingValue(by delta: Int) {
+        updateSettings { $0.cycleCurrentValue(by: delta) }
+    }
+
+    private func formattedMusicTime(_ seconds: Double) -> String {
+        let total = max(0, Int(seconds.rounded()))
+        return String(format: "%d:%02d", total / 60, total % 60)
+    }
+
+    private var naviPageBinding: Binding<Bool> {
+        Binding(get: { state.effectiveDockPage == .navigation },
+                set: { isOn in
+                    var next = state
+                    if isOn {
+                        next.dockPage = .navigation
+                        next.naviMode = true
+                        next.menuPopT = 0
+                    } else if next.dockPage == .navigation || next.naviMode {
+                        next.dockPage = .home
+                        next.naviMode = false
+                    }
+                    state = next
+                    if isOn { popAnimating = true }
+                })
     }
 
     private func toggleCharging() {

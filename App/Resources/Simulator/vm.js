@@ -232,6 +232,7 @@ const SET_DEFS = [
   [2,'外部主题管理','切换内置或 /data 外部主题',null],
   [3,'退出设置','返回主驾驶舱界面',['返回']],
 ];
+const SET_VALS_DEFAULT = [0,1,1,1,1,2,0,1,1,3,0,0,1,1,0,1,2,0,1,0];
 
 class NtmVM {
   constructor(pkg, gfx) {
@@ -252,7 +253,8 @@ class NtmVM {
     this.naviStepM = 350; this.naviRemM = 4200; this.naviRemS = 720; this.naviLights = 2;
     this.msgVisible = 0b01001; this.msgSel = 0; this.smsgRaw = '138****8888 来电';
     this.setCat = 0; this.setRow = 0; this.setFocus = 1; this.setEdit = 0; this.setScrollY = 0;
-    this.setVals = [0,1,1,1,1,2,0,1,1,3,0,0,1,1,0,1,2,0,1,0];
+    this.setVals = SET_VALS_DEFAULT.slice();
+    this.setNavAnim = 0; this.setRowAnim = 0; this.setFocusAnim = 1;
     this.sysZeroRam = 0; this.sysFps = 60; this.sysRenderMs = 5; this.sysRotateMs = 2;
     this.castPhase = 0; this.castErr = 0; this.castHint = 0;
     this.indBeamMode = 1; this.indPosLight = 1; this.indCruise = 0; this.indAbsMode = 1;
@@ -287,6 +289,49 @@ class NtmVM {
   reset() {
     this.reg.fill(0); this.state.fill(0); this.chargeState.fill(0); this.popupState.fill(0); this.arg.fill(0);
     this.bootActive = 0; this.bootTime = 0; this.wasCharging = 0; this.chargeTime = 0;
+  }
+  applySettingsOpts(opts) {
+    if (!opts) return;
+    if (opts.setCat !== undefined) {
+      const cat = Math.max(0, Math.min(3, Math.floor(Number(opts.setCat) || 0)));
+      if (cat !== this.setCat) { this.setCat = cat; this.setEdit = 0; }
+      const first = SET_CAT_FIRST[cat], cnt = SET_CAT_COUNT[cat];
+      if (cnt === 0) this.setRow = first;
+      else if (!(this.setRow >= first && this.setRow < first + cnt)) this.setRow = first;
+    }
+    if (opts.setRow !== undefined) {
+      const cat = Math.max(0, Math.min(3, this.setCat));
+      const first = SET_CAT_FIRST[cat], cnt = SET_CAT_COUNT[cat];
+      let row = Math.floor(Number(opts.setRow) || 0);
+      row = cnt > 0 ? Math.max(first, Math.min(first + cnt - 1, row)) : first;
+      this.setRow = row;
+    }
+    if (opts.setFocus !== undefined) this.setFocus = Number(opts.setFocus) >= 0.5 ? 1 : 0;
+    if (opts.setEdit !== undefined) {
+      const cat = Math.max(0, Math.min(3, this.setCat));
+      const cnt = SET_CAT_COUNT[cat];
+      this.setEdit = (cnt > 0 && Number(opts.setEdit) >= 0.5) ? 1 : 0;
+    }
+    if (opts.setVals !== undefined && opts.setVals && typeof opts.setVals === 'object') {
+      this.setVals = SET_VALS_DEFAULT.slice();
+      for (const k of Object.keys(opts.setVals)) {
+        const i = parseInt(k, 10);
+        if (!(i >= 0 && i < 20)) continue;
+        const defOpts = SET_DEFS[i][3];
+        const nopts = i === 18 ? 2 : (defOpts ? defOpts.length : 1);
+        let v = Math.floor(Number(opts.setVals[k]) || 0);
+        v = nopts > 1 ? ((v % nopts) + nopts) % nopts : 0;
+        this.setVals[i] = v;
+      }
+    }
+    const cat = Math.max(0, Math.min(3, this.setCat));
+    const first = SET_CAT_FIRST[cat], cnt = SET_CAT_COUNT[cat];
+    if (cnt === 0) this.setRow = first;
+    const rowInCat = cnt > 0 ? Math.max(0, this.setRow - first) : 0;
+    this.setNavAnim = cat;
+    this.setRowAnim = rowInCat;
+    this.setFocusAnim = this.setFocus;
+    this.setScrollY = rowInCat * 48;
   }
   pushPowerSample(w) { this.pwrCurve[this.pwrCurveHead] = w; this.pwrCurveHead = (this.pwrCurveHead + 1) % 96; }
 
@@ -748,9 +793,9 @@ class NtmVM {
     if (id === EXT.SET_CAT_COUNT) return cnt;
     if (id === EXT.SET_SCROLL_Y) return this.setScrollY;
     if (id === EXT.SET_SCROLL_RATIO) return cnt > 1 ? rowInCat / Math.max(1, cnt - 1) : 0;
-    if (id === EXT.SET_FOCUS_ANIM) return this.setFocus;
-    if (id === EXT.SET_NAV_ANIM) return cat;
-    if (id === EXT.SET_ROW_ANIM) return rowInCat;
+    if (id === EXT.SET_FOCUS_ANIM) return this.setFocusAnim;
+    if (id === EXT.SET_NAV_ANIM) return this.setNavAnim;
+    if (id === EXT.SET_ROW_ANIM) return this.setRowAnim;
     if (id === EXT.SET_SEG_ANIM) return (this.setRow >= 0 && this.setRow < 20) ? this.setVals[this.setRow] : 0;
     if (id === EXT.SET_PAGE_TRANS) return 1;
     if (id === EXT.SET_THEME_IDX) return this.setVals[18];
@@ -1277,6 +1322,7 @@ class NtmVM {
     const modalProg = (opts.modal === undefined ? null : opts.modal);
     const cardAnim = opts.cardAnim !== undefined ? opts.cardAnim : 1;
     this.lastOps = 0;
+    this.applySettingsOpts(opts);
     this.gfx.beginFrame();
     const charging = (telem.charging || 0) >= 0.5;
     let standby = opts.standby;
@@ -1299,7 +1345,17 @@ class NtmVM {
     }
     if (modalProg !== null) {
       this.bootActive = 0;
-      this.populateRegs(telem, dt, dock, 0, cardAnim);
+      // Theme lacks this modal program: keep the live cockpit and dock cursor
+      // highlight instead of dimming over a blank page.
+      if (!this.pkg.progs.has(modalProg)) {
+        this.populateRegs(telem, dt, dock, pop, 0);
+        this.execProg(NTM.PROG_COCKPIT);
+        if (this.pkg.flags & NTM.FLAG_LEFT_MENU) this.execProg(NTM.PROG_LEFT_MENU);
+        maybePopup();
+        this.gfx.endFrame();
+        return;
+      }
+      this.populateRegs(telem, dt, dock, pop, cardAnim);
       this.execProg(NTM.PROG_COCKPIT);
       this.fillRectAlpha(0, 0, NTM.CANVAS_W, NTM.CANVAS_H, [12, 5, 12, Math.floor(0.65 * cardAnim * 255)]);
       this.execProg(modalProg);

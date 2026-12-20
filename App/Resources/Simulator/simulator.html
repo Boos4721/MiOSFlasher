@@ -138,13 +138,14 @@
           title: parsed.title || '',
           slug: parsed.slug || '',
           size: blob.length,
-          flags: parsed.flags || 0
+          flags: parsed.flags || 0,
+          programs: Array.from(parsed.progs.keys()).sort(function (a, b) { return a - b; })
         };
         if (lastTelem) {
           api.setPlaying(playing);
           try { renderNow(lastTelem, lastOpts, 1 / 30); } catch (e2) { reportError('渲染失败: ' + (e2 && e2.message ? e2.message : e2)); }
         }
-        post({ type: 'loaded', title: info.title, slug: info.slug, size: info.size, flags: info.flags });
+        post({ type: 'loaded', title: info.title, slug: info.slug, size: info.size, flags: info.flags, programs: info.programs });
         return JSON.stringify(info);
       } catch (e) {
         var msg = (e && e.message) ? e.message : String(e);

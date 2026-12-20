@@ -22,6 +22,21 @@ struct SimulatorThemeInfo: Equatable {
     let slug: String
     let size: Int
     let flags: UInt32
+    let programs: Set<Int>
+
+    init(title: String, slug: String, size: Int, flags: UInt32, programs: Set<Int> = []) {
+        self.title = title
+        self.slug = slug
+        self.size = size
+        self.flags = flags
+        self.programs = programs
+    }
+
+    /// True when the theme provides `program` (or when the program list is
+    /// unavailable and we cannot rule it out).
+    func hasProgram(_ program: Int) -> Bool {
+        programs.isEmpty || programs.contains(program)
+    }
 }
 
 private final class WeakScriptMessageHandler: NSObject, WKScriptMessageHandler {
@@ -263,9 +278,15 @@ final class ThemeSimulatorEngine: NSObject, ObservableObject {
             let size = (object["size"] as? NSNumber)?.intValue ?? 0
             let flagsNumber = object["flags"] as? NSNumber
             let flags = UInt32(truncatingIfNeeded: flagsNumber?.uint64Value ?? 0)
-            return (true, SimulatorThemeInfo(title: title, slug: slug, size: size, flags: flags), nil)
+            let programs = parsePrograms(object["programs"])
+            return (true, SimulatorThemeInfo(title: title, slug: slug, size: size, flags: flags, programs: programs), nil)
         }
         return (false, nil, object["error"] as? String ?? "主题包无效")
+    }
+
+    private static func parsePrograms(_ value: Any?) -> Set<Int> {
+        guard let array = value as? [Any] else { return [] }
+        return Set(array.compactMap { ($0 as? NSNumber)?.intValue })
     }
 
     private func pushStateNow() {
@@ -308,7 +329,8 @@ final class ThemeSimulatorEngine: NSObject, ObservableObject {
             let slug = payload["slug"] as? String ?? ""
             let size = (payload["size"] as? NSNumber)?.intValue ?? 0
             let flags = UInt32(truncatingIfNeeded: (payload["flags"] as? NSNumber)?.uint64Value ?? 0)
-            themeInfo = SimulatorThemeInfo(title: title, slug: slug, size: size, flags: flags)
+            let programs = ThemeSimulatorEngine.parsePrograms(payload["programs"])
+            themeInfo = SimulatorThemeInfo(title: title, slug: slug, size: size, flags: flags, programs: programs)
         case "error", "jsexception":
             isLoading = false
             let message = payload["message"] as? String ?? "未知错误"
