@@ -1,14 +1,70 @@
 import Foundation
+import CoreMedia
+
+/// 演示视频 / 路测合成视频的帧率选项（30 / 60，默认 60）。
+public enum TourVideoFPS: Int, CaseIterable, Equatable, Sendable, Identifiable {
+    case fps30 = 30
+    case fps60 = 60
+
+    /// 默认 60 fps；30 fps 标注「文件更小」。
+    public static let defaultValue: TourVideoFPS = .fps60
+
+    public var id: Int { rawValue }
+    public var title: String { "\(rawValue) fps" }
+
+    /// 选项说明（30 fps 突出「文件更小」）。
+    public var detail: String {
+        switch self {
+        case .fps30: return "文件更小 · 导出更快"
+        case .fps60: return "更流畅 · 文件更大"
+        }
+    }
+
+    public var shortNote: String {
+        switch self {
+        case .fps30: return "文件更小"
+        case .fps60: return "更流畅"
+        }
+    }
+
+    public static func normalized(_ rawValue: Int) -> TourVideoFPS {
+        TourVideoFPS(rawValue: rawValue) ?? .defaultValue
+    }
+}
+
+/// 导出帧率偏好（UserDefaults 持久化，演示视频与路测合成共用）。
+public struct VideoExportFPSPreference {
+    public static let storageKey = "mios.videoExport.fps"
+
+    private let defaults: UserDefaults
+
+    public init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+    }
+
+    public var fps: TourVideoFPS {
+        get {
+            guard defaults.object(forKey: Self.storageKey) != nil else { return .defaultValue }
+            return TourVideoFPS.normalized(defaults.integer(forKey: Self.storageKey))
+        }
+        nonmutating set { defaults.set(newValue.rawValue, forKey: Self.storageKey) }
+    }
+}
 
 /// Pure frame sequencing for exporting the one-tap preview tour as MP4.
 ///
 /// Deterministic fixed-dt stepping mirrors `captureFrame`: frame `n` is at
 /// `n * dt`, the tour advances by `dt` per frame, and the captions follow the
-/// scene boundary at the same timestamps.
+/// scene boundary at the same timestamps. `fps` is honored end-to-end: the VM
+/// fixed step is `1/fps`, the AVAssetWriter presentation times use timescale
+/// `fps`, and `frameCount == round(duration * fps)`.
 public struct TourVideoPlan: Equatable, Sendable {
     public static let width = 854
     public static let height = 480
-    public static let fps = 30
+    /// 支持的导出帧率：30 / 60。
+    public static let supportedFPS: [Int] = TourVideoFPS.allCases.map(\.rawValue)
+    /// 默认帧率：60（与 `TourVideoFPS.defaultValue` 一致）。
+    public static let fps = TourVideoFPS.defaultValue.rawValue
 
     /// 每一幕的时长（与 `PreviewTourScene.duration` 一致，倒车幕 4s）。
     public let sceneDurations: [Double]
@@ -101,6 +157,12 @@ public struct TourVideoPlan: Equatable, Sendable {
     /// Frame timestamp in seconds.
     public func time(forFrame frame: Int) -> Double {
         Double(frame) * frameInterval
+    }
+
+    /// AVAssetWriter presentation time for `frame`: timescale is always the
+    /// chosen `fps`, so frame `n` lands at `n / fps` seconds.
+    public func presentationTime(forFrame frame: Int) -> CMTime {
+        CMTime(value: CMTimeValue(frame), timescale: CMTimeScale(fps))
     }
 
     public func estimatedOutputFrames(after step: Int) -> Int {

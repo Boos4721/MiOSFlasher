@@ -1,20 +1,33 @@
 import XCTest
+import AVFoundation
+import CoreVideo
 @testable import MiOSFlasherCore
 
 final class TourVideoExportTests: XCTestCase {
     func testFrameCountAndDurationMath() {
-        // 16 scenes (incl. N1 night mode) × 3 s = 48 s; 30 fps => 1440 frames.
+        // 17 scenes (incl. N1 night mode): 16 × 3 s + reverse 4 s = 52 s.
+        // Default is 60 fps => 52 × 60 = 3120 frames.
         let plan = TourVideoPlan()
         XCTAssertEqual(plan.sceneCount, PreviewTourScene.allCases.count)
         XCTAssertEqual(plan.sceneCount, 17)
         XCTAssertEqual(plan.sceneDurations.first ?? 0, 3.0, accuracy: 0.0001)
         XCTAssertEqual(plan.sceneDurations[PreviewTourScene.reverse.rawValue], 4.0, accuracy: 0.0001)
         XCTAssertEqual(plan.sceneDuration, 52.0 / 17.0, accuracy: 0.0001)
-        XCTAssertEqual(plan.frameCount, 1560)
+        XCTAssertEqual(plan.fps, 60, "默认导出 60 fps")
+        XCTAssertEqual(plan.frameCount, 3120)
         XCTAssertEqual(plan.duration, 52.0, accuracy: 0.0001)
-        XCTAssertEqual(plan.fps, 30)
-        XCTAssertEqual(plan.frameInterval, 1.0 / 30.0, accuracy: 0.000001)
+        XCTAssertEqual(plan.frameInterval, 1.0 / 60.0, accuracy: 0.000001)
         XCTAssertEqual(plan.duration, Double(plan.frameCount) / Double(plan.fps), accuracy: 0.000001)
+
+        // 30 fps option: same 52 s => 1560 frames.
+        let plan30 = TourVideoPlan(fps: 30)
+        XCTAssertEqual(plan30.fps, 30)
+        XCTAssertEqual(plan30.frameCount, 1560)
+        XCTAssertEqual(plan30.duration, 52.0, accuracy: 0.0001)
+        XCTAssertEqual(plan30.frameInterval, 1.0 / 30.0, accuracy: 0.000001)
+        XCTAssertEqual(plan30.time(forFrame: 30), 1.0, accuracy: 0.000001)
+        XCTAssertEqual(plan.time(forFrame: 60), 1.0, accuracy: 0.000001,
+                       "60 fps 的 dt=1/60：第 60 帧恰好 1 秒")
 
         // Odd durations round to nearest frame and stay consistent.
         let short = TourVideoPlan(sceneCount: 4, sceneDuration: 2.55, fps: 30)
@@ -23,6 +36,60 @@ final class TourVideoExportTests: XCTestCase {
         let odd = TourVideoPlan(sceneCount: 1, sceneDuration: 1.0, fps: 24)
         XCTAssertEqual(odd.frameCount, 24)
         XCTAssertEqual(odd.duration, 1.0, accuracy: 0.000001)
+
+        // frameCount == round(duration × fps) for both selectable fps values.
+        for fps in TourVideoFPS.allCases {
+            for duration in [1.0, 4.0, 10.0, 24.0, 52.0] {
+                let p = TourVideoPlan(sceneCount: 1, sceneDuration: duration, fps: fps.rawValue)
+                XCTAssertEqual(p.frameCount, Int((duration * Double(fps.rawValue)).rounded()),
+                               "\(duration)s @ \(fps.rawValue)fps")
+                XCTAssertEqual(p.frameCount, Int(p.duration * Double(fps.rawValue)))
+            }
+        }
+    }
+
+    func testFPSOptionsDefaultsAndPersistence() {
+        XCTAssertEqual(TourVideoFPS.allCases, [.fps30, .fps60])
+        XCTAssertEqual(TourVideoFPS.fps60.rawValue, 60)
+        XCTAssertEqual(TourVideoFPS.defaultValue, .fps60, "默认 60 fps")
+        XCTAssertEqual(TourVideoPlan.fps, 60)
+        XCTAssertEqual(TourVideoPlan.supportedFPS, [30, 60])
+        XCTAssertEqual(TourVideoFPS.fps30.shortNote, "文件更小")
+        XCTAssertEqual(TourVideoFPS.fps30.title, "30 fps")
+        XCTAssertEqual(TourVideoFPS.fps60.title, "60 fps")
+        XCTAssertEqual(TourVideoFPS.normalized(60), .fps60)
+        XCTAssertEqual(TourVideoFPS.normalized(30), .fps30)
+        XCTAssertEqual(TourVideoFPS.normalized(24), .fps60, "非法值回退默认 60")
+        XCTAssertEqual(TourVideoFPS.normalized(0), .fps60)
+
+        let suiteName = "TourVideoExportTests.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let pref = VideoExportFPSPreference(defaults: defaults)
+        XCTAssertEqual(pref.fps, .fps60, "未设置时默认 60")
+        pref.fps = .fps30
+        XCTAssertEqual(pref.fps, .fps30)
+        // 重新打开仍保留选择
+        let reopened = VideoExportFPSPreference(defaults: defaults)
+        XCTAssertEqual(reopened.fps, .fps30)
+        reopened.fps = .fps60
+        XCTAssertEqual(VideoExportFPSPreference(defaults: defaults).fps, .fps60)
+    }
+
+    func testPresentationTimeUsesChosenFPS() {
+        for fps in TourVideoFPS.allCases {
+            let plan = TourVideoPlan(fps: fps.rawValue)
+            XCTAssertEqual(plan.presentationTime(forFrame: 0), CMTime(value: 0, timescale: CMTimeScale(fps.rawValue)))
+            XCTAssertEqual(plan.presentationTime(forFrame: 1), CMTime(value: 1, timescale: CMTimeScale(fps.rawValue)))
+            let mid = plan.presentationTime(forFrame: fps.rawValue)
+            XCTAssertEqual(mid.value, CMTimeValue(fps.rawValue))
+            XCTAssertEqual(mid.timescale, CMTimeScale(fps.rawValue))
+            XCTAssertEqual(CMTimeGetSeconds(mid), 1.0, accuracy: 0.000001)
+            let last = plan.presentationTime(forFrame: plan.frameCount - 1)
+            XCTAssertLessThan(CMTimeGetSeconds(last), plan.duration)
+            XCTAssertGreaterThanOrEqual(CMTimeGetSeconds(last),
+                                        plan.duration - plan.frameInterval - 0.000001)
+        }
     }
 
     func testSceneIndexAtFrameBoundaries() {
@@ -34,21 +101,26 @@ final class TourVideoExportTests: XCTestCase {
         XCTAssertEqual(plan.sceneIndex(forFrame: 99999), 14, "clamps past the end")
         XCTAssertEqual(plan.sceneIndex(forFrame: -5), 0)
         XCTAssertEqual(plan.time(forFrame: 90), 3.0, accuracy: 0.000001)
+
+        let plan60 = TourVideoPlan(sceneCount: 15, sceneDuration: 3.0, fps: 60)
+        XCTAssertEqual(plan60.sceneIndex(forFrame: 179), 0)
+        XCTAssertEqual(plan60.sceneIndex(forFrame: 180), 1, "60 fps: frame 180 at 3.0s starts scene 1")
+        XCTAssertEqual(plan60.caption(forFrame: 180), "驾驶舱巡航")
     }
 
     func testCaptionsFollowSceneTitleAndToggle() {
         let plan = TourVideoPlan(includeCaptions: true)
         XCTAssertEqual(plan.caption(forFrame: 0), "开机动画")
-        XCTAssertEqual(plan.caption(forFrame: 90), "驾驶舱巡航")
-        XCTAssertEqual(plan.caption(forFrame: 180), "全屏加速")
-        XCTAssertEqual(plan.caption(forFrame: 270), "换挡")
-        XCTAssertEqual(plan.caption(forFrame: 360), "倒车")
-        XCTAssertEqual(plan.caption(forFrame: 479), "倒车")
-        XCTAssertEqual(plan.caption(forFrame: 480), "充电")
-        XCTAssertEqual(plan.caption(forFrame: 1380), "夜间模式")
-        XCTAssertEqual(plan.caption(forFrame: 1559), "回到驾驶舱")
-        XCTAssertEqual(plan.sceneIndex(forFrame: 360), PreviewTourScene.reverse.rawValue)
-        XCTAssertEqual(plan.sceneIndex(forFrame: 480), PreviewTourScene.charging.rawValue)
+        XCTAssertEqual(plan.caption(forFrame: 180), "驾驶舱巡航")
+        XCTAssertEqual(plan.caption(forFrame: 360), "全屏加速")
+        XCTAssertEqual(plan.caption(forFrame: 540), "换挡")
+        XCTAssertEqual(plan.caption(forFrame: 720), "倒车")
+        XCTAssertEqual(plan.caption(forFrame: 959), "倒车")
+        XCTAssertEqual(plan.caption(forFrame: 960), "充电")
+        XCTAssertEqual(plan.caption(forFrame: 2760), "夜间模式")
+        XCTAssertEqual(plan.caption(forFrame: 3119), "回到驾驶舱")
+        XCTAssertEqual(plan.sceneIndex(forFrame: 720), PreviewTourScene.reverse.rawValue)
+        XCTAssertEqual(plan.sceneIndex(forFrame: 960), PreviewTourScene.charging.rawValue)
         let withCaptions = TourVideoPlan(sceneCount: 16, sceneDuration: 3.0, fps: 30, includeCaptions: true)
         XCTAssertEqual(withCaptions.caption(forFrame: 0), "开机动画")
         XCTAssertEqual(withCaptions.caption(forFrame: 90), "驾驶舱巡航")
@@ -57,6 +129,7 @@ final class TourVideoExportTests: XCTestCase {
         let noCaptions = TourVideoPlan(includeCaptions: false)
         XCTAssertNil(noCaptions.caption(forFrame: 0))
         XCTAssertNil(noCaptions.caption(forFrame: 90))
+        XCTAssertNil(noCaptions.caption(forFrame: 180))
     }
 
     func testProgressFractionAndClamping() {
@@ -101,6 +174,115 @@ final class TourVideoExportTests: XCTestCase {
     func testConstantsMatchCaptureCanvas() {
         XCTAssertEqual(TourVideoPlan.width, 854)
         XCTAssertEqual(TourVideoPlan.height, 480)
-        XCTAssertEqual(TourVideoPlan.fps, 30)
+        XCTAssertEqual(TourVideoPlan.fps, 60)
+    }
+
+    // MARK: - Exported file read-back (AVAssetWriter -> AVAsset track)
+
+    /// Writes a short synthetic clip at the chosen fps using plan timestamps,
+    /// then reads it back with TourVideoFileProbe: nominalFrameRate ≈ chosen fps
+    /// and decoded frame count == duration × fps.
+    func testExportedFileReadBackMatchesChosenFPS() throws {
+        let fm = FileManager.default
+        let dir = fm.temporaryDirectory.appendingPathComponent("TourVideoReadBack-\(UUID().uuidString)")
+        try fm.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: dir) }
+
+        for fpsOption in TourVideoFPS.allCases {
+            let fps = fpsOption.rawValue
+            let seconds = 1.0
+            let plan = TourVideoPlan(sceneCount: 1, sceneDuration: seconds, fps: fps)
+            XCTAssertEqual(plan.frameCount, Int(seconds * Double(fps)))
+            let url = dir.appendingPathComponent("readback-\(fps).mp4")
+            let written = try writeSyntheticClip(url: url, plan: plan)
+            XCTAssertEqual(written, plan.frameCount, "writer appended frameCount frames @ \(fps)fps")
+
+            let info = try TourVideoFileProbe.inspect(url: url)
+            XCTAssertEqual(Double(info.nominalFrameRate), Double(fps), accuracy: 1.0,
+                           "read-back nominalFrameRate ≈ \(fps) (actual \(info.nominalFrameRate))")
+            XCTAssertEqual(info.frameCount, plan.frameCount,
+                           "read-back frame count == duration × fps @ \(fps)fps")
+            XCTAssertEqual(info.frameCount, Int((plan.duration * Double(fps)).rounded()))
+            XCTAssertEqual(info.durationSeconds, plan.duration, accuracy: 0.05)
+            XCTAssertEqual(Int(info.naturalWidth), TourVideoPlan.width)
+            XCTAssertEqual(Int(info.naturalHeight), TourVideoPlan.height)
+            print("[READBACK] \(fps)fps file: nominalFrameRate=\(info.nominalFrameRate) frames=\(info.frameCount) duration=\(info.durationSeconds)s timescale=\(info.timescale)")
+        }
+    }
+
+    private func writeSyntheticClip(url: URL, plan: TourVideoPlan) throws -> Int {
+        try? FileManager.default.removeItem(at: url)
+        let writer = try AVAssetWriter(outputURL: url, fileType: .mp4)
+        let settings: [String: Any] = [
+            AVVideoCodecKey: AVVideoCodecType.h264,
+            AVVideoWidthKey: TourVideoPlan.width,
+            AVVideoHeightKey: TourVideoPlan.height,
+        ]
+        let input = AVAssetWriterInput(mediaType: .video, outputSettings: settings)
+        input.expectsMediaDataInRealTime = false
+        let attributes: [String: Any] = [
+            kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
+            kCVPixelBufferWidthKey as String: TourVideoPlan.width,
+            kCVPixelBufferHeightKey as String: TourVideoPlan.height,
+        ]
+        let adaptor = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: input,
+                                                            sourcePixelBufferAttributes: attributes)
+        XCTAssertTrue(writer.canAdd(input))
+        writer.add(input)
+        XCTAssertTrue(writer.startWriting())
+        writer.startSession(atSourceTime: .zero)
+
+        var appended = 0
+        for frame in 0..<plan.frameCount {
+            while !input.isReadyForMoreMediaData {
+                usleep(1000)
+            }
+            guard let buffer = makeBuffer(frame: frame, fps: plan.fps) else {
+                XCTFail("pixel buffer alloc failed")
+                break
+            }
+            let time = plan.presentationTime(forFrame: frame)
+            XCTAssertEqual(time.timescale, CMTimeScale(plan.fps))
+            XCTAssertTrue(adaptor.append(buffer, withPresentationTime: time))
+            appended += 1
+        }
+        input.markAsFinished()
+        let done = XCTestExpectation(description: "finishWriting")
+        writer.finishWriting { done.fulfill() }
+        wait(for: [done], timeout: 30)
+        XCTAssertEqual(writer.status, .completed, "writer error: \(String(describing: writer.error))")
+        return appended
+    }
+
+    private func makeBuffer(frame: Int, fps: Int) -> CVPixelBuffer? {
+        var buffer: CVPixelBuffer?
+        let attributes: [String: Any] = [
+            kCVPixelBufferCGImageCompatibilityKey as String: true,
+            kCVPixelBufferCGBitmapContextCompatibilityKey as String: true,
+        ]
+        let status = CVPixelBufferCreate(kCFAllocatorDefault,
+                                         TourVideoPlan.width,
+                                         TourVideoPlan.height,
+                                         kCVPixelFormatType_32BGRA,
+                                         attributes as CFDictionary,
+                                         &buffer)
+        guard status == kCVReturnSuccess, let pixelBuffer = buffer else { return nil }
+        CVPixelBufferLockBaseAddress(pixelBuffer, [])
+        defer { CVPixelBufferUnlockBaseAddress(pixelBuffer, []) }
+        if let base = CVPixelBufferGetBaseAddress(pixelBuffer) {
+            let bytesPerRow = CVPixelBufferGetBytesPerRow(pixelBuffer)
+            let height = CVPixelBufferGetHeight(pixelBuffer)
+            let ptr = base.assumingMemoryBound(to: UInt8.self)
+            let shade = UInt8((frame * 4) % 255)
+            for y in stride(from: 0, to: height, by: 8) {
+                let row = ptr + y * bytesPerRow
+                for x in stride(from: 0, to: TourVideoPlan.width, by: 4) {
+                    row[x * 4] = shade
+                    row[x * 4 + 1] = UInt8(x % 255)
+                    row[x * 4 + 2] = UInt8(y % 255)
+                }
+            }
+        }
+        return pixelBuffer
     }
 }
