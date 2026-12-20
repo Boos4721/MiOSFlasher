@@ -217,7 +217,7 @@ struct ThemeManagerView: View {
 
                 if let catalog = model.catalog {
                     ListSectionTitle(title: "已安装主题",
-                                     subtitle: "共 \(usedCount) 个外部主题 · 8 个槽位 · 左滑可启用或删除",
+                                     subtitle: "共 \(usedCount) 个外部主题 · 8 个槽位 ",
                                      icon: "list.bullet.rectangle")
                         .cardRow(top: 10, bottom: 2)
 
@@ -244,23 +244,6 @@ struct ThemeManagerView: View {
                                           onActivate: { model.selectSlot(slot.slot) },
                                           onDelete: { pendingDeletion = .slot(slot) })
                                 .cardRow()
-                                .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-                                    Button(role: .destructive) {
-                                        pendingDeletion = .slot(slot)
-                                    } label: {
-                                        Label("删除", systemImage: "trash")
-                                    }
-                                    .disabled(model.themeBusy || !hasHost || model.themeConflictReason != nil)
-                                    if catalog.activeSlot != slot.slot {
-                                        Button {
-                                            model.selectSlot(slot.slot)
-                                        } label: {
-                                            Label("启用", systemImage: "checkmark")
-                                        }
-                                        .tint(Palette.toneA)
-                                        .disabled(model.themeBusy || !hasHost || model.themeConflictReason != nil)
-                                    }
-                                }
                         }
                     }
                 } else if model.themeBusy {
@@ -298,7 +281,7 @@ struct ThemeManagerView: View {
                 }
 
                 ListSectionTitle(title: "本机主题文件",
-                                 subtitle: "Documents（含 Inbox）中的 .ntm · 左滑或 ⋯ 菜单操作",
+                                 subtitle: "Documents（含 Inbox）中的 .ntm · ⋯ 菜单操作",
                                  icon: "folder.fill")
                     .cardRow(top: 12, bottom: 2)
                     .id("local-theme-files")
@@ -345,35 +328,6 @@ struct ThemeManagerView: View {
                                            onShare: { fileSheet = .share(entry) },
                                            onDelete: { pendingDeletion = .file(entry) })
                             .cardRow()
-                            .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-                                Button(role: .destructive) {
-                                    pendingDeletion = .file(entry)
-                                } label: {
-                                    Label("删除", systemImage: "trash")
-                                }
-                                .disabled(model.themeBusy)
-                                Button {
-                                    renameTarget = entry
-                                } label: {
-                                    Label("重命名", systemImage: "pencil")
-                                }
-                                .tint(Palette.toneB)
-                                .disabled(model.themeBusy)
-                                Button {
-                                    validateThemeFile(entry)
-                                } label: {
-                                    Label("校验", systemImage: "checkmark.shield")
-                                }
-                                .tint(Palette.toneB)
-                                .disabled(validatingFileID == entry.path)
-                                Button {
-                                    model.uploadThemeFile(entry)
-                                } label: {
-                                    Label("上传", systemImage: "arrow.up.circle")
-                                }
-                                .tint(Palette.toneA)
-                                .disabled(!entry.isValid || model.themeBusy || !hasHost || model.themeConflictReason != nil)
-                            }
                     }
                 }
 
