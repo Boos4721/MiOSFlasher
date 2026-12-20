@@ -4,6 +4,18 @@ import Combine
 import UIKit
 import MiOSFlasherCore
 
+private enum SimulatorPresetSheet: Identifiable {
+    case importer
+    case share(SimulatorPresetShareItem)
+
+    var id: String {
+        switch self {
+        case .importer: return "importer"
+        case .share(let item): return item.id.uuidString
+        }
+    }
+}
+
 struct ThemeSimulatorScreen: View {
     let request: ThemeSimulatorRequest
     let onClose: () -> Void
@@ -48,6 +60,16 @@ struct ThemeSimulatorScreen: View {
     @State private var compareErrorB: String?
     @State private var showComparePicker = false
     @State private var shareAsset: ThemeShareAsset?
+    // 场景预设
+    private let presetStore = SimulatorPresetStore()
+    @State private var presets: [SimulatorPreset] = []
+    @State private var appliedPresetID: UUID?
+    @State private var presetFeedback: String?
+    @State private var presetFeedbackIsError = false
+    @State private var presetFeedbackTask: Task<Void, Never>?
+    @State private var presetNameRequest: SimulatorPresetNameRequest?
+    @State private var presetPendingDelete: SimulatorPreset?
+    @State private var presetSheet: SimulatorPresetSheet?
     @State private var compareTicker = Timer.publish(every: 1.0 / 30.0, on: .main, in: .common).autoconnect()
     @State private var compareLastTickAt: Date?
 
@@ -111,11 +133,46 @@ struct ThemeSimulatorScreen: View {
                     }
                 }
             }
+            if let request = presetNameRequest {
+                SimulatorPresetNameDialog(title: request.title,
+                                          message: request.message,
+                                          initialName: request.initialName,
+                                          confirmTitle: request.confirmTitle,
+                                          existingNames: existingPresetNames(for: request),
+                                          onCancel: { presetNameRequest = nil },
+                                          onConfirm: { name in
+                                              confirmPresetName(request, name: name)
+                                          })
+                    .id(request.id)
+            }
+        }
+        .confirmationDialog("删除预设「\(presetPendingDelete?.name ?? "")」？",
+                            isPresented: Binding(get: { presetPendingDelete != nil },
+                                                 set: { if !$0 { presetPendingDelete = nil } }),
+                            titleVisibility: .visible) {
+            Button("删除", role: .destructive) {
+                if let preset = presetPendingDelete {
+                    deletePreset(preset)
+                }
+                presetPendingDelete = nil
+            }
+            Button("取消", role: .cancel) {
+                presetPendingDelete = nil
+            }
+        } message: {
+            Text("删除后无法恢复；内置预设不可删除。")
         }
         .onAppear {
             syncDayNightOnOpen()
             engine.setPlaying(state.animationPlaying)
             state.powerState = .on
+            presets = presetStore.load()
+            if let name = UIDemo.simulatorPresetName,
+               let preset = presets.first(where: {
+                   $0.name == name || $0.id.uuidString.caseInsensitiveCompare(name) == .orderedSame
+               }) {
+                applyPreset(preset, announce: false)
+            }
             let manualOpen = !request.autoPlayTour && request.replayRecording == nil && !request.liveCoPilot
             if manualOpen && !UIDemo.simulatorSkipsAutoBoot {
                 // 主题载入后自动播放 PROG_BOOT：先把开机请求令牌送入首个状态。
@@ -921,6 +978,7 @@ struct ThemeSimulatorScreen: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 10) {
                     compareEntryCard
+                    presetsPanel
                     powerCard.id("power")
                     activePageCard.id("page")
                     inputInjectionCard
@@ -1868,6 +1926,146 @@ struct ThemeSimulatorScreen: View {
         musicLastTick = Date()
     }
 
+    // MARK: Scene presets
+
+    private var presetsPanel: some View {
+        SimulatorPresetsPanel(presets: presets,
+                              appliedPresetID: appliedPresetID,
+                              feedback: presetFeedback,
+                              feedbackIsError: presetFeedbackIsError,
+                              onApply: { applyPreset($0) },
+                              onRequestSave: { presetNameRequest = SimulatorPresetNameRequest(mode: .save) },
+                              onRequestRename: { presetNameRequest = SimulatorPresetNameRequest(mode: .rename($0)) },
+                              onDelete: { presetPendingDelete = $0 },
+                              onExport: { exportPreset($0) },
+                              onImport: { presetSheet = .importer })
+            .id("presets")
+            .sheet(item: $presetSheet) { sheet in
+                presetSheetContent(sheet)
+            }
+    }
+
+    @ViewBuilder
+    private func presetSheetContent(_ sheet: SimulatorPresetSheet) -> some View {
+        switch sheet {
+        case .importer:
+            DocumentPicker(onPick: { url in
+                presetSheet = nil
+                importPreset(from: url)
+            }, onCancel: {
+                presetSheet = nil
+            })
+        case .share(let item):
+            ShareSheet(items: [item.url])
+        }
+    }
+
+    private func applyPreset(_ preset: SimulatorPreset, announce: Bool = true) {
+        if tour.status == .playing { tour.pauseForInteraction() }
+        if replayActive || request.liveCoPilot { stopReplayOrLive() }
+        booting = false
+        let next = preset.applied(to: state)
+        dayNight = DayNightSession(flag: next.weatherFlag, userOverrode: true)
+        gestureLastWrittenSpeed = next.speedKmh
+        state = next
+        syncMusicClockFromState()
+        popAnimating = next.activeDockEntryID != nil
+        appliedPresetID = preset.id
+        if announce {
+            showPresetFeedback("已应用预设「\(preset.name)」", error: false)
+        }
+    }
+
+    private func existingPresetNames(for request: SimulatorPresetNameRequest) -> Set<String> {
+        switch request.mode {
+        case .save:
+            return Set(presets.map(\.name))
+        case .rename(let preset):
+            return Set(presets.filter { $0.id != preset.id }.map(\.name))
+        }
+    }
+
+    private func confirmPresetName(_ request: SimulatorPresetNameRequest, name: String) {
+        presetNameRequest = nil
+        switch request.mode {
+        case .save:
+            do {
+                let preset = try presetStore.saveCurrent(name: name, from: state)
+                presets = presetStore.load()
+                appliedPresetID = preset.id
+                showPresetFeedback("已保存预设「\(preset.name)」", error: false)
+            } catch {
+                showPresetFeedback("保存失败：\(error.localizedDescription)", error: true)
+            }
+        case .rename(let preset):
+            do {
+                let renamed = try presetStore.rename(id: preset.id, to: name)
+                presets = presetStore.load()
+                if appliedPresetID == preset.id { appliedPresetID = renamed.id }
+                showPresetFeedback("已重命名为「\(renamed.name)」", error: false)
+            } catch {
+                showPresetFeedback("重命名失败：\(error.localizedDescription)", error: true)
+            }
+        }
+    }
+
+    private func deletePreset(_ preset: SimulatorPreset) {
+        do {
+            _ = try presetStore.delete(id: preset.id)
+            presets = presetStore.load()
+            if appliedPresetID == preset.id { appliedPresetID = nil }
+            showPresetFeedback("已删除预设「\(preset.name)」", error: false)
+        } catch {
+            showPresetFeedback("删除失败：\(error.localizedDescription)", error: true)
+        }
+    }
+
+    private func exportPreset(_ preset: SimulatorPreset) {
+        do {
+            let data = try presetStore.exportData(for: preset)
+            let dir = FileManager.default.temporaryDirectory
+                .appendingPathComponent("MiOSFlasherPresets", isDirectory: true)
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            let safeName = preset.name
+                .replacingOccurrences(of: "/", with: "_")
+                .replacingOccurrences(of: "\\", with: "_")
+                .replacingOccurrences(of: ":", with: "_")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            let fileName = "simulator-preset-\(safeName.isEmpty ? "preset" : safeName).json"
+            let url = dir.appendingPathComponent(fileName)
+            try data.write(to: url, options: .atomic)
+            presetSheet = .share(SimulatorPresetShareItem(url: url))
+        } catch {
+            showPresetFeedback("导出失败：\(error.localizedDescription)", error: true)
+        }
+    }
+
+    private func importPreset(from url: URL) {
+        do {
+            let data = try Data(contentsOf: url)
+            let imported = try presetStore.importData(data)
+            presets = presetStore.load()
+            if imported.count == 1, let first = imported.first {
+                showPresetFeedback("已导入预设「\(first.name)」", error: false)
+            } else {
+                showPresetFeedback("已导入 \(imported.count) 个预设", error: false)
+            }
+        } catch {
+            showPresetFeedback("导入失败：\(error.localizedDescription)", error: true)
+        }
+    }
+
+    private func showPresetFeedback(_ message: String, error: Bool) {
+        presetFeedback = message
+        presetFeedbackIsError = error
+        presetFeedbackTask?.cancel()
+        presetFeedbackTask = Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 3_000_000_000)
+            guard !Task.isCancelled else { return }
+            presetFeedback = nil
+        }
+    }
+
     // MARK: State helpers
 
     private func bind<Value>(_ keyPath: WritableKeyPath<ThemeSimulatorState, Value>) -> Binding<Value> {
@@ -2462,7 +2660,7 @@ struct SimulatorWebView: UIViewRepresentable {
 
 // MARK: - Small controls
 
-private struct SimulatorControlCard<Content: View>: View {
+struct SimulatorControlCard<Content: View>: View {
     let title: String
     let icon: String
     var tint: Color = Palette.toneA
@@ -2494,7 +2692,7 @@ private struct SimulatorControlCard<Content: View>: View {
     }
 }
 
-private struct SimulatorChip: View {
+struct SimulatorChip: View {
     let title: String
     var icon: String? = nil
     let isOn: Bool

@@ -151,6 +151,10 @@ final class SimulatorDebugCapture {
             Scene(name: "standby_charge", state: standbyCharge, frames: 8),
             Scene(name: "charging_on", state: chargingOn, frames: 8)
         ]
+        for preset in SimulatorPresetStore.builtInPresets {
+            let applied = preset.applied(to: .cockpitDefault)
+            scenes.append(Scene(name: SimulatorDebugCapture.presetSlug(preset), state: applied, frames: 6))
+        }
         scenes.append(contentsOf: dockProbeScenes(engine: engine))
         capture(index: 0, scenes: scenes, engine: engine, outDir: outDir, manifest: []) { [weak self] manifest in
             guard let self else { return }
@@ -330,6 +334,16 @@ final class SimulatorDebugCapture {
         sequences.append(tourGearSequence())
         sequences.append(tourVolumeSequence())
         return sequences
+    }
+
+    private static func presetSlug(_ preset: SimulatorPreset) -> String {
+        switch preset.name {
+        case "夜间通勤": return "preset_night_commute"
+        case "高速巡航": return "preset_highway_cruise"
+        case "充电中": return "preset_charging"
+        case "来电响铃": return "preset_incoming_call"
+        default: return "preset_\(preset.id.uuidString.prefix(8))"
+        }
     }
 
     private static func dockSlug(_ entry: ThemeSimulatorDockEntry) -> String {

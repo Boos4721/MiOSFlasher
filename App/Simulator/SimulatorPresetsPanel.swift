@@ -1,0 +1,310 @@
+import SwiftUI
+import MiOSFlasherCore
+
+struct SimulatorPresetNameRequest: Identifiable {
+    enum Mode {
+        case save
+        case rename(SimulatorPreset)
+    }
+
+    let id = UUID()
+    let mode: Mode
+
+    var title: String {
+        switch mode {
+        case .save: return "保存当前为预设"
+        case .rename: return "重命名预设"
+        }
+    }
+
+    var confirmTitle: String {
+        switch mode {
+        case .save: return "保存"
+        case .rename: return "保存名称"
+        }
+    }
+
+    var initialName: String {
+        switch mode {
+        case .save: return ""
+        case .rename(let preset): return preset.name
+        }
+    }
+
+    var message: String {
+        switch mode {
+        case .save:
+            return "记录当前模拟器场景（档位、车速、电量、天气/日夜、来电、设置、音乐音量等），之后点击即可一键还原。"
+        case .rename(let preset):
+            return "当前名称：\(preset.name)"
+        }
+    }
+}
+
+struct SimulatorPresetShareItem: Identifiable {
+    let id = UUID()
+    let url: URL
+}
+
+/// 模拟器「场景预设」面板：点击应用，长按重命名/删除/导出，内置预设不可删除或重命名。
+struct SimulatorPresetsPanel: View {
+    let presets: [SimulatorPreset]
+    let appliedPresetID: UUID?
+    let feedback: String?
+    let feedbackIsError: Bool
+    let onApply: (SimulatorPreset) -> Void
+    let onRequestSave: () -> Void
+    let onRequestRename: (SimulatorPreset) -> Void
+    let onDelete: (SimulatorPreset) -> Void
+    let onExport: (SimulatorPreset) -> Void
+    let onImport: () -> Void
+
+    var body: some View {
+        SimulatorControlCard(title: "场景预设", icon: "bookmark.fill", tint: Palette.toneA) {
+            VStack(alignment: .leading, spacing: 8) {
+                Text("点击预设立即应用当前场景（档位/车速/电量/天气/日夜/设置/音量等）；长按可导出 JSON，用户预设还可重命名/删除。内置预设不可删除或重命名。")
+                    .font(.caption2)
+                    .foregroundColor(Palette.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                VStack(spacing: 6) {
+                    ForEach(presets) { preset in
+                        presetRow(preset)
+                    }
+                }
+                AdaptiveActionRow {
+                    AppButton(title: "保存当前为预设",
+                              icon: "plus.circle.fill",
+                              tone: .accent,
+                              compact: true,
+                              expand: true,
+                              accessibilityLabel: "保存当前为预设") {
+                        onRequestSave()
+                    }
+                    AppButton(title: "导入预设",
+                              icon: "square.and.arrow.down",
+                              tone: .secondary,
+                              compact: true,
+                              expand: true,
+                              accessibilityLabel: "导入预设 JSON") {
+                        onImport()
+                    }
+                }
+                if let feedback = feedback {
+                    MessageBanner(tone: feedbackIsError ? .error : .success, message: feedback)
+                        .accessibilityIdentifier("simulator-preset-feedback")
+                }
+            }
+        }
+        .accessibilityIdentifier("simulator-presets-card")
+    }
+
+    private func presetRow(_ preset: SimulatorPreset) -> some View {
+        let selected = appliedPresetID == preset.id
+        return Button {
+            onApply(preset)
+        } label: {
+            HStack(spacing: 8) {
+                Image(systemName: preset.isBuiltIn ? "star.fill" : "bookmark.fill")
+                    .font(.caption.weight(.semibold))
+                    .foregroundColor(preset.isBuiltIn ? Palette.toneB : Palette.toneA)
+                    .frame(width: 18)
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: 6) {
+                        Text(preset.name)
+                            .font(.caption.weight(selected ? .bold : .semibold))
+                            .foregroundColor(Palette.text)
+                            .lineLimit(1)
+                        if preset.isBuiltIn {
+                            Text("内置")
+                                .font(.system(size: 9, weight: .bold))
+                                .foregroundColor(Palette.toneB)
+                                .padding(.horizontal, 5)
+                                .padding(.vertical, 2)
+                                .background(Capsule().fill(Palette.toneB.opacity(0.14)))
+                        }
+                        if selected {
+                            Image(systemName: "checkmark.circle.fill")
+                                .font(.caption2)
+                                .foregroundColor(Palette.green)
+                        }
+                        Spacer(minLength: 0)
+                    }
+                    Text(preset.summary)
+                        .font(.caption2)
+                        .foregroundColor(Palette.textSecondary)
+                        .lineLimit(2)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Image(systemName: "play.circle.fill")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundColor(Palette.toneA)
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 7)
+            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+            .background(
+                RoundedRectangle(cornerRadius: Layout.innerRadius - 2, style: .continuous)
+                    .fill(selected ? Palette.toneA.opacity(0.16) : Palette.surfaceInset)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: Layout.innerRadius - 2, style: .continuous)
+                    .stroke(selected ? Palette.toneA.opacity(0.6) : Palette.border, lineWidth: 1)
+            )
+            .contentShape(RoundedRectangle(cornerRadius: Layout.innerRadius - 2, style: .continuous))
+        }
+        .buttonStyle(PressableButtonStyle())
+        .contextMenu {
+            Button {
+                onExport(preset)
+            } label: {
+                Label("导出 JSON", systemImage: "square.and.arrow.up")
+            }
+            if !preset.isBuiltIn {
+                Button {
+                    onRequestRename(preset)
+                } label: {
+                    Label("重命名", systemImage: "pencil")
+                }
+                Button(role: .destructive) {
+                    onDelete(preset)
+                } label: {
+                    Label("删除", systemImage: "trash")
+                }
+            }
+        }
+        .accessibilityLabel("\(preset.name)：\(preset.summary)")
+        .accessibilityHint(preset.isBuiltIn ? "内置预设，点击应用，长按可导出" : "点击应用，长按可重命名、删除或导出")
+        .accessibilityAddTraits(selected ? .isSelected : [])
+        .accessibilityIdentifier("simulator-preset-\(preset.isBuiltIn ? preset.name : preset.id.uuidString)")
+    }
+}
+
+struct SimulatorPresetNameDialog: View {
+    let title: String
+    let message: String
+    let initialName: String
+    let confirmTitle: String
+    let existingNames: Set<String>
+    let onCancel: () -> Void
+    let onConfirm: (String) -> Void
+
+    @State private var text: String
+    @State private var attemptedSubmit = false
+    @FocusState private var focused: Bool
+
+    init(title: String,
+         message: String,
+         initialName: String,
+         confirmTitle: String,
+         existingNames: Set<String>,
+         onCancel: @escaping () -> Void,
+         onConfirm: @escaping (String) -> Void) {
+        self.title = title
+        self.message = message
+        self.initialName = initialName
+        self.confirmTitle = confirmTitle
+        self.existingNames = existingNames
+        self.onCancel = onCancel
+        self.onConfirm = onConfirm
+        _text = State(initialValue: initialName)
+    }
+
+    private var trimmedName: String {
+        text.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private var errorText: String? {
+        if trimmedName.isEmpty {
+            return attemptedSubmit ? "预设名称不能为空。" : nil
+        }
+        if trimmedName.count > SimulatorPreset.maxNameLength {
+            return "预设名称不超过 \(SimulatorPreset.maxNameLength) 个字符。"
+        }
+        if existingNames.contains(trimmedName) {
+            return "已存在同名预设，请换一个名称。"
+        }
+        return nil
+    }
+
+    private var validName: String? {
+        guard errorText == nil, !trimmedName.isEmpty else { return nil }
+        return trimmedName
+    }
+
+    var body: some View {
+        ZStack {
+            Palette.scrim
+                .ignoresSafeArea()
+            VStack(alignment: .leading, spacing: 14) {
+                HStack(spacing: 8) {
+                    Image(systemName: "bookmark.fill")
+                        .font(.footnote.weight(.semibold))
+                        .foregroundColor(Palette.toneA)
+                    Text(title)
+                        .font(.headline)
+                        .foregroundColor(Palette.text)
+                    Spacer(minLength: 0)
+                }
+                Text(message)
+                    .font(.caption)
+                    .foregroundColor(Palette.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                TextField("预设名称", text: $text)
+                    .font(.footnote)
+                    .foregroundColor(Palette.text)
+                    .focused($focused)
+                    .submitLabel(.done)
+                    .onSubmit(submit)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 10)
+                    .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Palette.surfaceInset))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                            .stroke(errorText == nil ? Palette.border : Palette.red.opacity(0.6), lineWidth: 1)
+                    )
+                    .accessibilityLabel("预设名称")
+                    .accessibilityIdentifier("simulator-preset-name-field")
+                if let error = errorText {
+                    Text(error)
+                        .font(.caption)
+                        .foregroundColor(Palette.red)
+                        .fixedSize(horizontal: false, vertical: true)
+                } else {
+                    Text("最多 \(SimulatorPreset.maxNameLength) 个字符；保存后可随时在预设列表中长按重命名或删除。")
+                        .font(.caption)
+                        .foregroundColor(Palette.muted)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                AdaptiveActionRow {
+                    AppButton(title: "取消", tone: .neutral) {
+                        onCancel()
+                    }
+                    AppButton(title: confirmTitle,
+                              icon: "checkmark",
+                              tone: .accent,
+                              filled: true,
+                              disabled: validName == nil,
+                              accessibilityLabel: confirmTitle) {
+                        submit()
+                    }
+                }
+            }
+            .padding(16)
+            .frame(maxWidth: 360)
+            .background(
+                RoundedRectangle(cornerRadius: Layout.cardRadius, style: .continuous)
+                    .fill(Palette.surface)
+                    .shadow(color: Palette.cardShadow, radius: 24, x: 0, y: 10)
+            )
+            .overlay(RoundedRectangle(cornerRadius: Layout.cardRadius, style: .continuous).stroke(Palette.border, lineWidth: 1))
+            .padding(.horizontal, 24)
+            .onAppear { focused = true }
+        }
+    }
+
+    private func submit() {
+        attemptedSubmit = true
+        guard let name = validName else { return }
+        onConfirm(name)
+    }
+}

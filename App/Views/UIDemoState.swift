@@ -201,6 +201,16 @@ enum UIDemo {
         #endif
     }
 
+    /// 截图演示：打开模拟器时自动应用指定名称/ID 的场景预设（仅 DEBUG）。
+    static var simulatorPresetName: String? {
+        #if DEBUG
+        let value = ProcessInfo.processInfo.environment["MIOS_UI_DEMO_SIM_PRESET"]
+        return (value?.isEmpty ?? true) ? nil : value
+        #else
+        return nil
+        #endif
+    }
+
     /// 截图演示：`MIOS_UI_DEMO_BOOT=0` 可跳过主题载入后的自动开机动画（仅 DEBUG）。
     static var simulatorSkipsAutoBoot: Bool {
         #if DEBUG

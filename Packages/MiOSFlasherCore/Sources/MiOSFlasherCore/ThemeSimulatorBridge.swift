@@ -124,6 +124,11 @@ public struct ThemeSimulatorState: Equatable, Sendable {
     /// READY 手动覆盖：nil = 随档位（P/H 关、骑行档开）；非 nil = 用户手动指定，
     /// 换档时由 UI 清除覆盖回到随档位。经 bridge 下发 NR_READY。
     public var readyOverride: Bool?
+    /// 胎压 / 胎温（NR_F_TP_BAR / NR_R_TP_BAR / NR_F_TP_TEMP / NR_R_TP_TEMP）。
+    public var frontTirePressureBar: Double
+    public var rearTirePressureBar: Double
+    public var frontTireTempC: Double
+    public var rearTireTempC: Double
 
     public init(speedKmh: Double = 0,
                 gear: ThemeSimulatorGear = .p,
@@ -167,7 +172,11 @@ public struct ThemeSimulatorState: Equatable, Sendable {
                 bootRequest: Int = 0,
                 bootSkip: Int = 0,
                 settingsEditPulse: Int = 0,
-                readyOverride: Bool? = nil) {
+                readyOverride: Bool? = nil,
+                frontTirePressureBar: Double = 2.4,
+                rearTirePressureBar: Double = 2.5,
+                frontTireTempC: Double = 28,
+                rearTireTempC: Double = 30) {
         self.speedKmh = speedKmh
         self.gear = gear
         self.batteryPercent = batteryPercent
@@ -211,6 +220,10 @@ public struct ThemeSimulatorState: Equatable, Sendable {
         self.bootSkip = bootSkip
         self.settingsEditPulse = settingsEditPulse
         self.readyOverride = readyOverride
+        self.frontTirePressureBar = frontTirePressureBar
+        self.rearTirePressureBar = rearTirePressureBar
+        self.frontTireTempC = frontTireTempC
+        self.rearTireTempC = rearTireTempC
     }
 
     /// 生效的 READY：手动覆盖优先，否则随档位（P/H 关，其余开）。
@@ -604,10 +617,10 @@ public enum ThemeSimulatorBridge {
             ready: ready,
             hillHold: hill,
             nitroAct: state.gear == .x2 ? 1 : 0,
-            fTpBar: 2.4,
-            rTpBar: 2.5,
-            fTpTemp: 28,
-            rTpTemp: 30,
+            fTpBar: state.frontTirePressureBar,
+            rTpBar: state.rearTirePressureBar,
+            fTpTemp: state.frontTireTempC,
+            rTpTemp: state.rearTireTempC,
             ambTemp: 18,
             odoKm: state.odoKm,
             tripKm: state.tripKm,
