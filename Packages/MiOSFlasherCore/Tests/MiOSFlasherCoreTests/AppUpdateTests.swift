@@ -242,7 +242,7 @@ final class AppUpdateTests: XCTestCase {
 
     // MARK: - Persistence, throttle, ignore
 
-    func testAutoCheckAndThrottle() {
+    func testAutoCheckEveryLaunchWithoutThrottle() {
         let defaults = suite()
         let store = AppUpdateStore(defaults: defaults)
         XCTAssertTrue(store.autoCheckEnabled, "默认开启自动检查")
@@ -250,13 +250,13 @@ final class AppUpdateTests: XCTestCase {
         XCTAssertTrue(store.shouldAutoCheck(now: t0), "首次无记录应检查")
 
         store.markChecked(at: t0)
-        XCTAssertFalse(store.shouldAutoCheck(now: t0.addingTimeInterval(23 * 3600)))
-        XCTAssertFalse(store.shouldAutoCheck(now: t0.addingTimeInterval(24 * 3600 - 1)))
-        XCTAssertTrue(store.shouldAutoCheck(now: t0.addingTimeInterval(24 * 3600)))
-        XCTAssertTrue(store.shouldAutoCheck(now: t0.addingTimeInterval(48 * 3600)))
+        XCTAssertTrue(store.shouldAutoCheck(now: t0), "每次启动都检查：同一时刻也不节流")
+        XCTAssertTrue(store.shouldAutoCheck(now: t0.addingTimeInterval(1)), "节流已移除")
+        XCTAssertTrue(store.shouldAutoCheck(now: t0.addingTimeInterval(23 * 3600)))
+        XCTAssertTrue(store.shouldAutoCheck(now: t0.addingTimeInterval(24 * 3600 + 5)))
 
         store.autoCheckEnabled = false
-        XCTAssertFalse(store.shouldAutoCheck(now: t0.addingTimeInterval(100 * 3600)))
+        XCTAssertFalse(store.shouldAutoCheck(now: t0.addingTimeInterval(100 * 3600)), "关闭开关后不检查")
         store.autoCheckEnabled = true
         XCTAssertTrue(store.shouldAutoCheck(now: t0.addingTimeInterval(100 * 3600)))
 
@@ -264,6 +264,13 @@ final class AppUpdateTests: XCTestCase {
         let reopened = AppUpdateStore(defaults: defaults)
         XCTAssertEqual(reopened.lastCheckAt, t0)
         XCTAssertTrue(reopened.autoCheckEnabled)
+    }
+
+    func testLaunchUpdatePolicyDirect() {
+        XCTAssertTrue(LaunchUpdatePolicy.shouldAutoCheck(autoCheckEnabled: true))
+        XCTAssertFalse(LaunchUpdatePolicy.shouldAutoCheck(autoCheckEnabled: false))
+        XCTAssertFalse(LaunchUpdatePolicy.shouldSurfaceFailure(manual: false), "自动检查失败必须静默")
+        XCTAssertTrue(LaunchUpdatePolicy.shouldSurfaceFailure(manual: true), "手动检查可展示失败")
     }
 
     func testIgnoredVersionPersistence() {

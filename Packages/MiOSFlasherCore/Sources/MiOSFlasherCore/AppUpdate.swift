@@ -566,7 +566,8 @@ public enum AppUpdatePromptPolicy: Equatable, Sendable {
     case forced
 }
 
-/// App 更新偏好、缓存、忽略版本与 24 小时节流（UserDefaults 持久化）。
+/// App 更新偏好、缓存、忽略版本与上次检查时间（UserDefaults 持久化）。
+/// 自动检查每次启动都会执行（不再使用 24 小时节流），仅受设置开关控制。
 public struct AppUpdateStore {
     public static let autoCheckKey = "mios.appUpdate.autoCheck"
     public static let lastCheckKey = "mios.appUpdate.lastCheckAt"
@@ -574,8 +575,6 @@ public struct AppUpdateStore {
     public static let routeKey = "mios.appUpdate.downloadRoute"
     public static let cacheKey = "mios.appUpdate.cachedRelease"
     public static let cacheTimeKey = "mios.appUpdate.cachedAt"
-    /// 自动检查节流：24 小时。
-    public static let checkInterval: TimeInterval = 24 * 60 * 60
     /// 缓存有效期：7 天（与 NinebotDebug 一致）。
     public static let cacheDuration: TimeInterval = 7 * 24 * 60 * 60
 
@@ -612,10 +611,9 @@ public struct AppUpdateStore {
         nonmutating set { defaults.set(newValue.rawValue, forKey: Self.routeKey) }
     }
 
+    /// 启动检查策略：开启时每次启动都检查，不再按上次检查时间节流。
     public func shouldAutoCheck(now: Date = Date()) -> Bool {
-        guard autoCheckEnabled else { return false }
-        guard let last = lastCheckAt else { return true }
-        return now.timeIntervalSince(last) >= Self.checkInterval
+        LaunchUpdatePolicy.shouldAutoCheck(autoCheckEnabled: autoCheckEnabled)
     }
 
     public func markChecked(at date: Date = Date()) {
