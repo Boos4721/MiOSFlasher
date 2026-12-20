@@ -251,7 +251,7 @@ jobs:
             out/update.json
 
   backfill_update_manifest:
-    if: github.event_name == 'workflow_dispatch' && github.event.inputs.backfill_tag != ''
+    if: (github.event_name == 'workflow_dispatch' && github.event.inputs.backfill_tag != '') || (github.event_name == 'push' && github.ref == 'refs/heads/main')
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
@@ -260,10 +260,28 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
+      - name: Resolve backfill tag (dispatch input or .github/backfill-tag.txt marker)
+        id: resolve
+        env:
+          INPUT_TAG: ${{ steps.resolve.outputs.tag }}
+        run: |
+          TAG="$INPUT_TAG"
+          if [ -z "$TAG" ] && [ -f .github/backfill-tag.txt ]; then
+            TAG="$(tr -d "[:space:]" < .github/backfill-tag.txt)"
+          fi
+          if [ -n "$TAG" ]; then
+            echo "should_run=true" >> "$GITHUB_OUTPUT"
+            echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          else
+            echo "should_run=false" >> "$GITHUB_OUTPUT"
+            echo "no backfill tag; skipping"
+          fi
+
       - name: Backfill update.json into existing release (idempotent, IPAs untouched)
+        if: steps.resolve.outputs.should_run == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ github.event.inputs.backfill_tag }}
+          TAG: ${{ steps.resolve.outputs.tag }}
           REPOSITORY: ${{ github.repository }}
         run: |
           set -euo pipefail
