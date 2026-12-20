@@ -82,8 +82,10 @@ struct StatusHeaderView: View {
 
     private var vehicleText: String {
         if let identity = model.identity {
-            let modelName = identity.modelName ?? "未知车型"
-            return "\(modelName) · \(identity.serial)"
+            if let modelName = identity.modelName {
+                return "\(identity.serial) · \(modelName)"
+            }
+            return identity.serial
         }
         if !model.bluetoothReady { return "请先在系统设置中开启蓝牙" }
         if model.scanning { return "正在扫描附近车辆…" }

@@ -23,23 +23,42 @@ public enum VehicleModelCatalog {
         "2HDC": ["N3 70c"],
     ]
 
+    private static func isSerialShaped(_ normalized: String) -> Bool {
+        guard normalized.count == 14 else { return false }
+        return normalized.unicodeScalars.allSatisfy { scalar in
+            (0x30...0x39).contains(scalar.value) || (0x41...0x5A).contains(scalar.value)
+        }
+    }
+
+    /// True when `raw` (after trim + uppercase) is a 14-character `[A-Z0-9]` serial.
+    public static func isSerial(_ raw: String?) -> Bool {
+        guard let raw = raw else { return false }
+        return isSerialShaped(raw.trimmingCharacters(in: .whitespacesAndNewlines).uppercased())
+    }
+
     public static func displayName(serial: String?) -> String? {
         guard let serial = serial else { return nil }
         let normalized = serial.trimmingCharacters(in: .whitespaces).uppercased()
         guard normalized.count >= 4 else { return nil }
         let prefix = String(normalized.prefix(4))
-        guard let names = models[prefix], !names.isEmpty else { return nil }
-        var seen = [String]()
-        for name in names where !seen.contains(name) {
-            seen.append(name)
+        if let names = models[prefix], !names.isEmpty {
+            var seen = [String]()
+            for name in names where !seen.contains(name) {
+                seen.append(name)
+            }
+            return seen.joined(separator: " / ")
         }
-        return seen.joined(separator: " / ")
+        guard isSerialShaped(normalized) else { return nil }
+        return "九号车型 · \(prefix)"
     }
 
     public static func looksLikeNinebotName(_ name: String?) -> Bool {
         guard let name = name, !name.isEmpty else { return false }
         let upper = name.trimmingCharacters(in: .whitespaces).uppercased()
         if upper.hasPrefix("NB") || upper.hasPrefix("NINEBOT") || upper.hasPrefix("SEGWAY") {
+            return true
+        }
+        if isSerialShaped(upper) {
             return true
         }
         guard upper.count >= 4 else { return false }

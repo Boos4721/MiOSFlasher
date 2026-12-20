@@ -136,7 +136,7 @@ struct ConnectionCard: View {
                 InsetPanel {
                     VStack(alignment: .leading, spacing: 8) {
                         KeyValueRow(key: "车辆 SN", value: identity.serial, copyable: true)
-                        KeyValueRow(key: "车型", value: identity.modelName ?? "未知")
+                        KeyValueRow(key: "车型", value: identity.modelName ?? "九号车型")
                         KeyValueRow(key: "车辆密钥",
                                     value: identity.savedKeyOnVehicle ? "已保存 (可自动登录)" : "未保存 (需临时配对)",
                                     valueColor: identity.savedKeyOnVehicle ? Palette.green : Palette.amber)
@@ -230,13 +230,16 @@ private struct DeviceRow: View {
             .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
                 Text(device.name.isEmpty ? "(无名称)" : device.name)
-                    .font(.system(.footnote, design: .monospaced).weight(.semibold))
+                    .font(.system(.subheadline, design: .monospaced).weight(.semibold))
                     .foregroundColor(Palette.text)
                     .lineLimit(1)
+                    .minimumScaleFactor(0.62)
                     .truncationMode(.middle)
-                Text(device.modelName ?? "未识别车型")
+                Text(device.modelName ?? (device.looksLikeNinebot ? "九号设备（连接后读取 SN）" : "非九号设备"))
                     .font(.caption2)
                     .foregroundColor(Palette.textSecondary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
             }
             Spacer(minLength: 4)
             Text("\(device.rssi) dBm")

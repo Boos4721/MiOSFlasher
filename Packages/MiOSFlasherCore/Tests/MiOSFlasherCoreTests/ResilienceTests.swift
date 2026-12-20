@@ -56,12 +56,12 @@ final class ResilienceTests: XCTestCase {
         frame[3] = 4
         frame[5] = 0x5B
         frame[6] = 1
-        for (index, byte) in Array("23DAB2611J4580".utf8).enumerated() {
+        for (index, byte) in Array("23DG0000000001".utf8).enumerated() {
             frame[23 + index] = byte
         }
         let resolved = NinebotText.resolveSerial(responseFrame: frame, deviceName: "Ninebot")
         XCTAssertEqual(resolved?.source, "0x5B 应答")
-        XCTAssertEqual(String(decoding: resolved!.bytes, as: UTF8.self), "23DAB2611J4580")
+        XCTAssertEqual(String(decoding: resolved!.bytes, as: UTF8.self), "23DG0000000001")
     }
 
     /// Truncated reply (no SN segment at all) must fall back to the advertised
@@ -74,9 +74,9 @@ final class ResilienceTests: XCTestCase {
         for (index, byte) in [UInt8](repeating: 0x7F, count: 16).enumerated() {
             frame[7 + index] = byte
         }
-        let resolved = NinebotText.resolveSerial(responseFrame: frame, deviceName: "23dab2611j4580")
+        let resolved = NinebotText.resolveSerial(responseFrame: frame, deviceName: "23dg0000000001")
         XCTAssertEqual(resolved?.source, "蓝牙广播名")
-        XCTAssertEqual(String(decoding: resolved!.bytes, as: UTF8.self), "23DAB2611J4580")
+        XCTAssertEqual(String(decoding: resolved!.bytes, as: UTF8.self), "23DG0000000001")
     }
 
     /// A reply whose SN sits two bytes later than documented (tail-length
@@ -88,12 +88,12 @@ final class ResilienceTests: XCTestCase {
         for (index, byte) in [UInt8](repeating: 0x9A, count: 16).enumerated() {
             frame[7 + index] = byte
         }
-        for (index, byte) in Array("23DAB2611J4580".utf8).enumerated() {
+        for (index, byte) in Array("23DG0000000001".utf8).enumerated() {
             frame[25 + index] = byte
         }
         let resolved = NinebotText.resolveSerial(responseFrame: frame, deviceName: "Ninebot")
         XCTAssertEqual(resolved?.source, "0x5B 应答内扫描")
-        XCTAssertEqual(String(decoding: resolved!.bytes, as: UTF8.self), "23DAB2611J4580")
+        XCTAssertEqual(String(decoding: resolved!.bytes, as: UTF8.self), "23DG0000000001")
     }
 
     func testSerialUnresolvableReturnsNil() {
@@ -110,8 +110,8 @@ final class ResilienceTests: XCTestCase {
         let made = try VehicleIdentity.make(savedKeyOnVehicle: false,
                                            authParameter: auth,
                                            responseFrame: frame,
-                                           deviceName: "23DAB2611J4580")
-        XCTAssertEqual(made.identity.serial, "23DAB2611J4580")
+                                           deviceName: "23DG0000000001")
+        XCTAssertEqual(made.identity.serial, "23DG0000000001")
         XCTAssertEqual(made.source, "蓝牙广播名")
         XCTAssertEqual(made.identity.serialBytes.count, 14)
     }
