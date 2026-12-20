@@ -10,23 +10,42 @@ public struct TourVideoPlan: Equatable, Sendable {
     public static let height = 480
     public static let fps = 30
 
+    /// 每一幕的时长（与 `PreviewTourScene.duration` 一致，倒车幕 4s）。
+    public let sceneDurations: [Double]
     public let sceneCount: Int
+    /// 平均幕时长（兼容旧调用；统一时长计划下即每幕时长）。
     public let sceneDuration: Double
     public let frameCount: Int
     public let duration: Double
     public let fps: Int
     public let includeCaptions: Bool
 
-    public init(sceneCount: Int = PreviewTourScene.allCases.count,
-                sceneDuration: Double = PreviewTourScene.cruise.duration,
+    /// 默认计划：使用巡览各幕真实时长（含开机动画 3s 与倒车 4s）。
+    public init(fps: Int = TourVideoPlan.fps, includeCaptions: Bool = true) {
+        self.init(sceneDurations: PreviewTourScene.allCases.map(\.duration),
+                  fps: fps,
+                  includeCaptions: includeCaptions)
+    }
+
+    /// 统一时长计划（测试 / 自定义场景数）。
+    public init(sceneCount: Int,
+                sceneDuration: Double,
                 fps: Int = TourVideoPlan.fps,
                 includeCaptions: Bool = true) {
         let safeScenes = max(1, sceneCount)
         let safeDuration = max(0.001, sceneDuration)
+        self.init(sceneDurations: Array(repeating: safeDuration, count: safeScenes),
+                  fps: fps,
+                  includeCaptions: includeCaptions)
+    }
+
+    public init(sceneDurations: [Double], fps: Int = TourVideoPlan.fps, includeCaptions: Bool = true) {
+        let durations = (sceneDurations.isEmpty ? [3.0] : sceneDurations).map { max(0.001, $0) }
         let safeFPS = max(1, fps)
-        let total = safeDuration * Double(safeScenes)
-        self.sceneCount = safeScenes
-        self.sceneDuration = safeDuration
+        let total = durations.reduce(0, +)
+        self.sceneDurations = durations
+        self.sceneCount = durations.count
+        self.sceneDuration = total / Double(durations.count)
         self.fps = safeFPS
         self.includeCaptions = includeCaptions
         // Rounded frame count so duration == frameCount / fps exactly.
@@ -38,10 +57,15 @@ public struct TourVideoPlan: Equatable, Sendable {
 
     /// Scene index shown on frame `frame` (clamped).
     public func sceneIndex(forFrame frame: Int) -> Int {
-        guard sceneDuration > 0 else { return 0 }
+        guard sceneCount > 0 else { return 0 }
+        guard frame > 0 else { return 0 }
         let t = Double(frame) * frameInterval
-        let index = Int(t / sceneDuration)
-        return min(max(0, index), sceneCount - 1)
+        var start = 0.0
+        for (index, d) in sceneDurations.enumerated() {
+            if t < start + d - 1e-9 { return index }
+            start += d
+        }
+        return sceneCount - 1
     }
 
     public func caption(forFrame frame: Int) -> String? {

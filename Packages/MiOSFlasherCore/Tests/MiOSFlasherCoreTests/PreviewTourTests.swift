@@ -4,23 +4,31 @@ import XCTest
 final class PreviewTourTests: XCTestCase {
     private let base = ThemeSimulatorState.cockpitDefault
 
+    private func sample(_ scene: PreviewTourScene, elapsed: Double) -> ThemeSimulatorState {
+        var tour = PreviewTour(baseState: base)
+        let safe = min(max(0, elapsed), scene.duration - 0.000_002)
+        tour.start(at: scene, elapsed: safe)
+        return tour.currentState!
+    }
+
     func testSceneOrderAndDurationsMatchScript() {
         let scenes = PreviewTourScene.allCases
         XCTAssertEqual(scenes.map(\.title), [
-            "驾驶舱巡航", "全屏加速", "换挡", "倒车", "充电",
+            "开机动画", "驾驶舱巡航", "全屏加速", "换挡", "倒车", "充电",
             "来电响铃", "通话中", "音量 HUD", "转向/双闪", "导航投屏",
             "设置页", "音乐页", "电量页", "电话页", "夜间模式", "回到驾驶舱"
         ])
-        XCTAssertEqual(scenes.map(\.rawValue), Array(0..<16))
+        XCTAssertEqual(scenes.map(\.rawValue), Array(0..<17))
+        XCTAssertEqual(scenes.first, .boot)
         for scene in scenes {
-            XCTAssertGreaterThanOrEqual(scene.duration, 2.5, "\(scene) duration too short")
-            XCTAssertLessThanOrEqual(scene.duration, 3.0, "\(scene) duration too long")
+            let expected = scene == .reverse ? 4.0 : 3.0
+            XCTAssertEqual(scene.duration, expected, accuracy: 0.0001, "\(scene)")
         }
     }
 
     func testCruiseSpeedRampIsMonotonicThrough42To88() {
         var tour = PreviewTour(baseState: base)
-        tour.start()
+        tour.start(at: .cruise)
         XCTAssertEqual(tour.status, .playing)
         XCTAssertEqual(tour.currentScene, .cruise)
         var previous = 0.0
@@ -34,64 +42,149 @@ final class PreviewTourTests: XCTestCase {
             XCTAssertEqual(tour.currentScene, .cruise)
         }
         XCTAssertEqual(speeds.first ?? -1, 0, accuracy: 0.0001)
-        let mid = tour.currentState
-        XCTAssertNotNil(mid)
-        // Scene-local time 1.5 s passes through 42 km/h; sample via a fresh tour.
+        XCTAssertGreaterThan(speeds.last ?? 0, 84)
+
         var midTour = PreviewTour(baseState: base)
-        midTour.start()
+        midTour.start(at: .cruise)
         let at42 = midTour.tick(dt: 1.5)!
         XCTAssertEqual(at42.speedKmh, 42, accuracy: 0.001)
         let near88 = midTour.tick(dt: 1.4)!
         XCTAssertGreaterThan(near88.speedKmh, 84)
-        XCTAssertGreaterThan(speeds.last ?? 0, 84)
+        let ended = sample(.cruise, elapsed: PreviewTourScene.cruise.duration)
+        XCTAssertEqual(ended.speedKmh, 88, accuracy: 0.01)
     }
 
-    func testBoostSceneExceeds60Sustained() {
+    func testBoostSceneRaisesSpeedPowerAndHandsOffContinuously() {
         var tour = PreviewTour(baseState: base)
-        tour.start()
-        tour.tick(dt: 3.0)
-        XCTAssertEqual(tour.currentScene, .boost)
-        for _ in 0..<29 {
+        tour.start(at: .boost)
+        let start = tour.currentState!
+        XCTAssertEqual(start.gear, .d)
+        XCTAssertEqual(start.speedKmh, 88, accuracy: 0.001)
+        let startTelemetry = ThemeSimulatorBridge.telemetry(for: start)
+        XCTAssertEqual(startTelemetry.gearId, 3)
+        XCTAssertEqual(startTelemetry.ready, 1)
+        XCTAssertEqual(startTelemetry.nitroAct, 0)
+
+        var previousPower = startTelemetry.powerW
+        for _ in 0..<25 {
             let state = tour.tick(dt: 0.1)!
             XCTAssertEqual(state.gear, .d)
             XCTAssertGreaterThan(state.speedKmh, 60)
             let telemetry = ThemeSimulatorBridge.telemetry(for: state)
             XCTAssertGreaterThan(telemetry.speed, 60)
-            XCTAssertEqual(tour.currentScene, .boost)
+            XCTAssertGreaterThanOrEqual(telemetry.powerW, previousPower, "boost power must follow speed")
+            previousPower = telemetry.powerW
         }
+        let peak = tour.currentState!
+        XCTAssertEqual(peak.speedKmh, 94, accuracy: 0.01)
+        let peakTelemetry = ThemeSimulatorBridge.telemetry(for: peak)
+        XCTAssertGreaterThan(peakTelemetry.powerW, 6500, "boost should reach the peak power zone")
+        XCTAssertGreaterThan(peakTelemetry.peakPwrW, 6500)
+        XCTAssertGreaterThan(peakTelemetry.powerW, startTelemetry.powerW + 300)
+
+        // Boost end → gear scene start: speed continuous, gear scene starts at A (94 km/h).
+        let shiftStart = sample(.shift, elapsed: 0)
+        XCTAssertEqual(shiftStart.speedKmh, peak.speedKmh, accuracy: 0.01)
+        XCTAssertEqual(shiftStart.gear, .a)
+        XCTAssertEqual(ThemeSimulatorBridge.telemetry(for: shiftStart).gearId, 1)
     }
 
-    func testShiftSceneSwitchesX1ToX2AtSpeed() {
+    func testGearSceneShowsAESDX1X2ProgressionThenDecelToD() {
         var tour = PreviewTour(baseState: base)
         tour.start(at: .shift)
-        let start = tour.currentState!
-        XCTAssertEqual(start.gear, .x1)
-        XCTAssertGreaterThan(start.speedKmh, 60)
-        XCTAssertEqual(ThemeSimulatorBridge.telemetry(for: start).gearId, 5)
+        let a = tour.currentState!
+        XCTAssertEqual(a.gear, .a)
+        XCTAssertEqual(ThemeSimulatorBridge.telemetry(for: a).gearId, 1)
+        XCTAssertEqual(ThemeSimulatorBridge.telemetry(for: a).ready, 1)
+        XCTAssertEqual(ThemeSimulatorBridge.telemetry(for: a).powerW, 0, "A neutral has no drive power")
 
-        let early = tour.tick(dt: 1.4)!
-        XCTAssertEqual(early.gear, .x1)
-        let late = tour.tick(dt: 0.2)!
-        XCTAssertEqual(late.gear, .x2)
-        XCTAssertGreaterThan(late.speedKmh, early.speedKmh)
-        let telemetry = ThemeSimulatorBridge.telemetry(for: late)
-        XCTAssertEqual(telemetry.gearId, 6)
-        XCTAssertEqual(telemetry.nitroAct, 1)
+        let e = sample(.shift, elapsed: 0.5)
+        XCTAssertEqual(e.gear, .e)
+        XCTAssertEqual(ThemeSimulatorBridge.telemetry(for: e).gearId, 2)
+        XCTAssertEqual(ThemeSimulatorBridge.telemetry(for: e).ready, 1)
+
+        let d = sample(.shift, elapsed: 0.85)
+        XCTAssertEqual(d.gear, .d)
+        XCTAssertEqual(ThemeSimulatorBridge.telemetry(for: d).gearId, 3)
+
+        let s = sample(.shift, elapsed: 1.2)
+        XCTAssertEqual(s.gear, .s)
+        XCTAssertEqual(ThemeSimulatorBridge.telemetry(for: s).gearId, 4)
+
+        let x1 = sample(.shift, elapsed: 1.55)
+        XCTAssertEqual(x1.gear, .x1)
+        let x1Telemetry = ThemeSimulatorBridge.telemetry(for: x1)
+        XCTAssertEqual(x1Telemetry.gearId, 5)
+        XCTAssertEqual(x1Telemetry.nosPct, 100)
+        XCTAssertEqual(x1Telemetry.nitroAct, 0, "X1 is nitro-ready, not firing")
+
+        let x2 = sample(.shift, elapsed: 1.85)
+        XCTAssertEqual(x2.gear, .x2)
+        let x2Telemetry = ThemeSimulatorBridge.telemetry(for: x2)
+        XCTAssertEqual(x2Telemetry.gearId, 6)
+        XCTAssertEqual(x2Telemetry.nitroAct, 1, "X2 fires nitro_act")
+        XCTAssertEqual(x2.speedKmh, 104, accuracy: 0.01)
+
+        // Power semantics: E low, S high, X2 nitro above D at the same speed.
+        let eState = sample(.shift, elapsed: 0.5)
+        let dState = sample(.shift, elapsed: 0.85)
+        let sState = sample(.shift, elapsed: 1.2)
+        let ePower = ThemeSimulatorBridge.telemetry(for: eState).powerW
+        let dPower = ThemeSimulatorBridge.telemetry(for: dState).powerW
+        let sPower = ThemeSimulatorBridge.telemetry(for: sState).powerW
+        XCTAssertLessThan(ePower, dPower)
+        XCTAssertGreaterThan(sPower, dPower)
+
+        // Deceleration tail: 104 → 0 over ~1s, gear back to D.
+        let decelMid = sample(.shift, elapsed: 2.5)
+        XCTAssertEqual(decelMid.gear, .d)
+        XCTAssertGreaterThan(decelMid.speedKmh, 0)
+        XCTAssertLessThan(decelMid.speedKmh, 104)
+        let decelEarly = sample(.shift, elapsed: 2.05)
+        let decelLate = sample(.shift, elapsed: 2.95)
+        XCTAssertLessThan(decelLate.speedKmh, decelEarly.speedKmh)
+        let end = sample(.shift, elapsed: PreviewTourScene.shift.duration)
+        XCTAssertEqual(end.gear, .d)
+        XCTAssertEqual(end.speedKmh, 0, accuracy: 0.01)
     }
 
-    func testReverseSceneSetsExt198ReverseState() {
+    func testReverseSceneStationaryThenShiftThenCreepAndStop() {
         var tour = PreviewTour(baseState: base)
         tour.start(at: .reverse)
-        let state = tour.currentState!
-        XCTAssertEqual(state.gear, .r)
-        let telemetry = ThemeSimulatorBridge.telemetry(for: state)
-        XCTAssertEqual(telemetry.reverseState, 1)
-        XCTAssertEqual(telemetry.gearId, 3)
-        XCTAssertEqual(telemetry.ready, 1)
-        let later = tour.tick(dt: 2.0)!
-        XCTAssertEqual(later.gear, .r)
-        XCTAssertLessThanOrEqual(later.speedKmh, 8)
-        XCTAssertEqual(ThemeSimulatorBridge.telemetry(for: later).reverseState, 1)
+        let stationary = tour.currentState!
+        XCTAssertEqual(stationary.gear, .d, "reverse scene opens stationary in D before shifting")
+        XCTAssertEqual(stationary.speedKmh, 0, accuracy: 0.001)
+        let telemetry0 = ThemeSimulatorBridge.telemetry(for: stationary)
+        XCTAssertEqual(telemetry0.reverseState, 0)
+        XCTAssertEqual(telemetry0.gearId, 3)
+
+        let stillStationary = tour.tick(dt: 0.5)!
+        XCTAssertEqual(stillStationary.gear, .d)
+        XCTAssertEqual(stillStationary.speedKmh, 0, accuracy: 0.001)
+
+        let shifted = tour.tick(dt: 0.2)! // t = 0.7
+        XCTAssertEqual(shifted.gear, .r)
+        XCTAssertEqual(shifted.speedKmh, 0, accuracy: 0.001)
+        let shiftedTelemetry = ThemeSimulatorBridge.telemetry(for: shifted)
+        XCTAssertEqual(shiftedTelemetry.reverseState, 1)
+        XCTAssertEqual(shiftedTelemetry.gearId, 3)
+        XCTAssertEqual(shiftedTelemetry.ready, 1)
+
+        let creeping = tour.tick(dt: 0.5)! // t = 1.2
+        XCTAssertEqual(creeping.gear, .r)
+        XCTAssertGreaterThan(creeping.speedKmh, 0)
+        XCTAssertLessThanOrEqual(creeping.speedKmh, 5)
+
+        let holding = tour.tick(dt: 1.0)! // t = 2.2
+        XCTAssertEqual(holding.gear, .r)
+        XCTAssertEqual(holding.speedKmh, 5, accuracy: 0.001)
+        XCTAssertEqual(ThemeSimulatorBridge.telemetry(for: holding).reverseState, 1)
+
+        let end = sample(.reverse, elapsed: PreviewTourScene.reverse.duration)
+        XCTAssertEqual(end.gear, .d, "reverse scene brakes and returns to D stationary")
+        XCTAssertEqual(end.speedKmh, 0, accuracy: 0.01)
+        let endTelemetry = ThemeSimulatorBridge.telemetry(for: end)
+        XCTAssertEqual(endTelemetry.reverseState, 0)
     }
 
     func testChargingSceneRaisesBatterySlowly() {
@@ -119,16 +212,20 @@ final class PreviewTourTests: XCTestCase {
         XCTAssertEqual(ringing.callElapsedSeconds, 0)
         XCTAssertTrue(ringing.incomingCall)
         XCTAssertFalse(ringing.callContact.isEmpty)
+        XCTAssertEqual(ringing.speedKmh, 0, accuracy: 0.001, "call scene starts from standstill")
+        XCTAssertFalse(ringing.charging)
         let ringingTelemetry = ThemeSimulatorBridge.telemetry(for: ringing)
         XCTAssertEqual(ringingTelemetry.callState, 1)
         XCTAssertEqual(ringingTelemetry.callElapsedS, 0)
         XCTAssertEqual(ringingTelemetry.popupActive, 1)
 
-        let stillRinging = tour.tick(dt: 1.0)!
-        XCTAssertEqual(stillRinging.callState, 1)
+        let accelerated = tour.tick(dt: 1.5)!
+        XCTAssertEqual(accelerated.callState, 1)
+        XCTAssertEqual(accelerated.speedKmh, 42, accuracy: 0.001)
+        XCTAssertFalse(accelerated.charging)
         XCTAssertEqual(tour.currentScene, .incomingCall)
 
-        tour.tick(dt: 2.0) // wraps into in-call
+        tour.tick(dt: 1.6) // wraps into in-call
         XCTAssertEqual(tour.currentScene, .inCall)
         var previousElapsed = 0.0
         for _ in 0..<10 {
@@ -144,33 +241,65 @@ final class PreviewTourTests: XCTestCase {
         }
         XCTAssertGreaterThan(previousElapsed, 0.5)
 
-        let after = tour.tick(dt: 2.5)!
+        let after = tour.tick(dt: 2.0)!
         XCTAssertEqual(tour.currentScene, .volumeHUD)
         XCTAssertEqual(after.callState, 0)
         XCTAssertFalse(after.incomingCall)
         XCTAssertEqual(after.callElapsedSeconds, 0)
     }
 
-    func testVolumeSceneFiresTriggerAndAutoHideWindow() {
+    func testVolumeSceneStepsWithTriggerEdgesAndStartsAt40() {
         var tour = PreviewTour(baseState: base)
         tour.start(at: .volumeHUD)
         let start = tour.currentState!
-        XCTAssertEqual(start.volumeTrigger, base.volumeTrigger + 1)
+        XCTAssertEqual(start.volumePercent, 40, accuracy: 0.001, "volume scene always starts at 40")
         XCTAssertEqual(start.volumeDirection, 1)
-        XCTAssertEqual(start.volumePercent, base.volumePercent, accuracy: 0.001)
+        let startTrigger = start.volumeTrigger
+        XCTAssertEqual(startTrigger, base.volumeTrigger + 1)
 
-        let mid = tour.tick(dt: 0.5)!
-        XCTAssertGreaterThan(mid.volumePercent, start.volumePercent)
-        XCTAssertEqual(mid.volumeTrigger, start.volumeTrigger, "trigger fires once per scene entry")
+        // 0.3s step: 40 → 50, trigger edge.
+        let step1 = tour.tick(dt: 0.35)!
+        XCTAssertEqual(step1.volumePercent, 50, accuracy: 0.001)
+        XCTAssertEqual(step1.volumeDirection, 1)
+        XCTAssertEqual(step1.volumeTrigger, startTrigger + 1)
+
+        // 0.9s step: 50 → 60, trigger edge.
+        let step2 = tour.tick(dt: 0.55)!
+
+        XCTAssertEqual(step2.volumePercent, 60, accuracy: 0.001)
+        XCTAssertEqual(step2.volumeDirection, 1)
+        XCTAssertEqual(step2.volumeTrigger, step1.volumeTrigger + 1)
+
+        // 1.5s step: 60 → 70, trigger edge.
+        let step3 = tour.tick(dt: 0.6)!
+        XCTAssertEqual(step3.volumePercent, 70, accuracy: 0.001)
+        XCTAssertEqual(step3.volumeDirection, 1)
+        XCTAssertEqual(step3.volumeTrigger, step2.volumeTrigger + 1)
+        XCTAssertEqual(step3.volumeTrigger, startTrigger + 3, "three +10 steps each have a trigger edge")
+
+        // 2.1s step: 70 → 60, direction down, trigger edge.
+        let step4 = tour.tick(dt: 0.6)!
+        XCTAssertEqual(step4.volumePercent, 60, accuracy: 0.001)
+        XCTAssertEqual(step4.volumeDirection, 0)
+        XCTAssertEqual(step4.volumeTrigger, step3.volumeTrigger + 1)
         XCTAssertEqual(tour.currentScene, .volumeHUD)
+
+        // Base 100 still starts at 40 and steps up/down within range.
+        var highBase = base
+        highBase.volumePercent = 100
+        var highTour = PreviewTour(baseState: highBase)
+        highTour.start(at: .volumeHUD)
+        XCTAssertEqual(highTour.currentState!.volumePercent, 40, accuracy: 0.001)
+        highTour.tick(dt: 1.6)
+        XCTAssertEqual(highTour.currentState!.volumePercent, 70, accuracy: 0.001)
 
         // Second loop entry increments the trigger again so the theme re-shows the HUD.
         var secondLoop = PreviewTour(baseState: base)
         secondLoop.start(at: .volumeHUD)
         let firstTrigger = secondLoop.currentState!.volumeTrigger
-        secondLoop.tick(dt: Double(PreviewTourScene.allCases.count) * 3.0)
+        secondLoop.tick(dt: 52.0)
         XCTAssertEqual(secondLoop.currentScene, .volumeHUD)
-        XCTAssertEqual(secondLoop.currentState!.volumeTrigger, firstTrigger + 1)
+        XCTAssertGreaterThan(secondLoop.currentState!.volumeTrigger, firstTrigger + 3)
     }
 
     func testSignalsScenePhasesLeftRightHazard() {
@@ -200,7 +329,7 @@ final class PreviewTourTests: XCTestCase {
         XCTAssertEqual(options.modal, ThemeSimulatorBridge.naviModalProgram)
     }
 
-    func testReturnCruiseDeceleratesThenWrapsToFirstScene() {
+    func testReturnCruiseDeceleratesThenWrapsToBoot() {
         var tour = PreviewTour(baseState: base)
         tour.start(at: .returnCruise)
         let start = tour.currentState!
@@ -215,12 +344,29 @@ final class PreviewTourTests: XCTestCase {
         XCTAssertEqual(slowing.gear, .d)
 
         let wrapped = tour.tick(dt: 0.6)!
-        XCTAssertEqual(tour.currentScene, .cruise)
+        XCTAssertEqual(tour.currentScene, .boot)
         XCTAssertEqual(tour.completedLoops, 1)
         XCTAssertEqual(tour.sceneIndex, 0)
         XCTAssertEqual(tour.sceneElapsed, 0.1, accuracy: 0.0001)
-        XCTAssertEqual(wrapped.gear, .d)
-        XCTAssertEqual(wrapped.speedKmh, 2.8, accuracy: 0.001)
+        XCTAssertEqual(wrapped.gear, .p)
+        XCTAssertEqual(wrapped.speedKmh, 0, accuracy: 0.001)
+    }
+
+    func testBootSceneStartsStationaryAndIncrementsBootToken() {
+        var tour = PreviewTour(baseState: base)
+        tour.start()
+        XCTAssertEqual(tour.currentScene, .boot, "tour starts with 开机动画 as scene 0")
+        let boot = tour.currentState!
+        XCTAssertEqual(boot.gear, .p)
+        XCTAssertEqual(boot.speedKmh, 0)
+        XCTAssertEqual(boot.powerState, .on)
+        XCTAssertEqual(boot.bootRequest, base.bootRequest + 1)
+
+        let handoff = tour.tick(dt: 3.0)!
+        XCTAssertEqual(tour.currentScene, .cruise)
+        XCTAssertEqual(handoff.gear, .d)
+        XCTAssertEqual(handoff.speedKmh, 0, accuracy: 0.001)
+        XCTAssertEqual(handoff.bootRequest, base.bootRequest + 1, "boot token stays stable through the loop")
     }
 
     func testLoopWrapWalksAllScenesInOrderAndWraps() {
@@ -228,33 +374,39 @@ final class PreviewTourTests: XCTestCase {
         tour.start()
         var visited: [PreviewTourScene] = [tour.currentScene!]
         for _ in 0..<(PreviewTourScene.allCases.count - 1) {
-            tour.tick(dt: 3.0)
+            let scene = tour.currentScene!
+            tour.tick(dt: scene.duration)
             visited.append(tour.currentScene!)
         }
         XCTAssertEqual(visited, PreviewTourScene.allCases)
         XCTAssertEqual(tour.completedLoops, 0)
 
-        tour.tick(dt: 3.0)
-        XCTAssertEqual(tour.currentScene, .cruise)
+        let lastScene = tour.currentScene!
+        let bootTokenBefore = tour.currentState!.bootRequest
+        tour.tick(dt: lastScene.duration)
+        XCTAssertEqual(tour.currentScene, .boot)
         XCTAssertEqual(tour.completedLoops, 1)
         XCTAssertEqual(tour.sceneElapsed, 0, accuracy: 0.0001)
+        XCTAssertEqual(tour.currentState!.bootRequest, bootTokenBefore + 1)
     }
 
     func testLargeTickWrapsMultipleScenes() {
         var tour = PreviewTour(baseState: base)
         tour.start()
-        let state = tour.tick(dt: 33.5)!
-        XCTAssertEqual(tour.currentScene, .musicPage)
+        // boot+cruise+boost+shift = 12s, reverse = 4s (16), charging 19, incomingCall 22,
+        // inCall 25, volumeHUD 28, signals 31, navigation 34, settingsPage starts at 34.
+        let state = tour.tick(dt: 34.5)!
+        XCTAssertEqual(tour.currentScene, .settingsPage)
         XCTAssertEqual(tour.completedLoops, 0)
         XCTAssertEqual(tour.sceneElapsed, 0.5, accuracy: 0.0001)
-        XCTAssertEqual(state.dockPage, .music)
+        XCTAssertEqual(state.dockPage, .settings)
         XCTAssertEqual(state.speedKmh, 42, accuracy: 0.001)
-        XCTAssertEqual(state.musicProgressSeconds, base.musicProgressSeconds + 4, accuracy: 0.001)
+        XCTAssertEqual(state.musicProgressSeconds, base.musicProgressSeconds, accuracy: 0.001)
     }
 
     func testPauseOnInteractionFreezesAndResumeContinuesCurrentScene() {
         var tour = PreviewTour(baseState: base)
-        tour.start()
+        tour.start(at: .cruise)
         let before = tour.tick(dt: 0.5)!
         XCTAssertEqual(tour.sceneElapsed, 0.5, accuracy: 0.0001)
         XCTAssertEqual(before.speedKmh, 14, accuracy: 0.001)
@@ -264,10 +416,9 @@ final class PreviewTourTests: XCTestCase {
         XCTAssertTrue(tour.status.isPaused)
         XCTAssertFalse(tour.status.isPlaying)
         XCTAssertNil(tour.tick(dt: 1.0), "paused-by-interaction tour must not advance")
-        XCTAssertEqual(tour.sceneIndex, 0)
+        XCTAssertEqual(tour.sceneIndex, PreviewTourScene.cruise.rawValue)
         XCTAssertEqual(tour.sceneElapsed, 0.5, accuracy: 0.0001)
         XCTAssertEqual(tour.currentState, before)
-        // Repeated interactions keep the tour paused at the same point.
         tour.pauseForInteraction()
         XCTAssertEqual(tour.status, .pausedByInteraction)
 
@@ -281,7 +432,7 @@ final class PreviewTourTests: XCTestCase {
 
     func testExplicitPausePlayAndStopResetsToManual() {
         var tour = PreviewTour(baseState: base)
-        tour.start()
+        tour.start(at: .cruise)
         tour.tick(dt: 0.4)
         tour.pause()
         XCTAssertEqual(tour.status, .paused)
@@ -302,13 +453,13 @@ final class PreviewTourTests: XCTestCase {
 
         tour.start()
         XCTAssertEqual(tour.status, .playing)
-        XCTAssertEqual(tour.currentScene, .cruise)
+        XCTAssertEqual(tour.currentScene, .boot)
         XCTAssertEqual(tour.currentState?.speedKmh ?? -1, 0, accuracy: 0.001)
     }
 
     func testTickWithoutPositiveDeltaDoesNotAdvance() {
         var tour = PreviewTour(baseState: base)
-        tour.start()
+        tour.start(at: .cruise)
         let first = tour.tick(dt: 0)!
         XCTAssertEqual(tour.sceneElapsed, 0)
         XCTAssertEqual(first.speedKmh, 0, accuracy: 0.001)
@@ -329,7 +480,7 @@ final class PreviewTourTests: XCTestCase {
             XCTAssertEqual(tour.currentScene, scene)
         }
         tour.tick(dt: 3.0)
-        XCTAssertEqual(tour.currentScene, .cruise)
+        XCTAssertEqual(tour.currentScene, .boot)
         XCTAssertEqual(tour.completedLoops, 1)
     }
 
@@ -397,12 +548,13 @@ final class PreviewTourTests: XCTestCase {
         let batteryStart = battery.currentState!
         XCTAssertEqual(batteryStart.dockPage, .battery)
         XCTAssertFalse(batteryStart.charging)
+        XCTAssertEqual(batteryStart.speedKmh, 42, accuracy: 0.001)
         XCTAssertEqual(ThemeSimulatorBridge.renderOptions(for: batteryStart).modal,
                        ThemeSimulatorBridge.batteryModalProgram)
         XCTAssertEqual(ThemeSimulatorBridge.renderOptions(for: batteryStart).dock, 3)
         let batteryLater = battery.tick(dt: 1.6)!
-        XCTAssertTrue(batteryLater.charging)
-        XCTAssertEqual(ThemeSimulatorBridge.telemetry(for: batteryLater).charging, 1)
+        XCTAssertFalse(batteryLater.charging, "battery page only shows battery info, never charging while moving")
+        XCTAssertEqual(ThemeSimulatorBridge.telemetry(for: batteryLater).charging, 0)
         XCTAssertGreaterThan(batteryLater.batteryPercent, batteryStart.batteryPercent)
 
         var phone = PreviewTour(baseState: base)
@@ -465,5 +617,75 @@ final class PreviewTourTests: XCTestCase {
         XCTAssertEqual(tour.currentScene, .nightMode)
         tour.tick(dt: 1.0)
         XCTAssertEqual(tour.currentScene, .returnCruise)
+    }
+
+    // MARK: Continuity & invariants
+
+    func testAdjacentSceneBoundariesKeepSpeedContinuous() {
+        let scenes = PreviewTourScene.allCases
+        for (index, scene) in scenes.enumerated() {
+            let next = scenes[(index + 1) % scenes.count]
+            let endState = sample(scene, elapsed: scene.duration)
+            let startState = sample(next, elapsed: 0)
+            XCTAssertLessThanOrEqual(abs(endState.speedKmh - startState.speedKmh), 0.5,
+                                     "\(scene) → \(next) speed jump: \(endState.speedKmh) → \(startState.speedKmh)")
+            // Gear changes while moving are only allowed inside the gear showcase scene
+            // (boost D → gear A at 94 km/h) and inside `shift` itself.
+            if scene != .boost && endState.speedKmh > 1 {
+                XCTAssertEqual(endState.gear, startState.gear,
+                               "\(scene) → \(next) instant gear jump while moving")
+            }
+        }
+        // Stationary frame exists before reverse and before charging.
+        let shiftEnd = sample(.shift, elapsed: PreviewTourScene.shift.duration)
+        let reverseStart = sample(.reverse, elapsed: 0)
+        XCTAssertEqual(shiftEnd.speedKmh, 0, accuracy: 0.01)
+        XCTAssertEqual(reverseStart.speedKmh, 0, accuracy: 0.01)
+        XCTAssertEqual(reverseStart.gear, .d)
+        let reverseEnd = sample(.reverse, elapsed: PreviewTourScene.reverse.duration)
+        let chargingStart = sample(.charging, elapsed: 0)
+        XCTAssertEqual(reverseEnd.speedKmh, 0, accuracy: 0.01)
+        XCTAssertEqual(chargingStart.speedKmh, 0, accuracy: 0.01)
+        XCTAssertEqual(chargingStart.gear, .p)
+        XCTAssertTrue(chargingStart.charging)
+    }
+
+    func testFullLoopChargingIsFalseWheneverSpeedIsPositive() {
+        var tour = PreviewTour(baseState: base)
+        tour.start()
+        var stationaryBeforeReverseSeen = false
+        var volumeTriggerIncrements = 0
+        var lastVolumeTrigger = tour.currentState!.volumeTrigger
+        var sawVolumeScene = false
+        let step = 0.05
+        var steps = 0
+        while tour.completedLoops == 0, steps < 2000 {
+            steps += 1
+            let state = tour.tick(dt: step)!
+            if state.speedKmh > 0.01 {
+                XCTAssertFalse(state.charging,
+                               "charging must be false whenever speed > 0 (\(tour.currentScene?.title ?? "?"))")
+                let telemetry = ThemeSimulatorBridge.telemetry(for: state)
+                if telemetry.charging >= 0.5 {
+                    XCTFail("telemetry charging while moving at scene \(String(describing: tour.currentScene))")
+                }
+            }
+            if tour.currentScene == .reverse, state.speedKmh < 0.01, state.gear == .d {
+                stationaryBeforeReverseSeen = true
+            }
+            if tour.currentScene == .volumeHUD {
+                if !sawVolumeScene {
+                    sawVolumeScene = true
+                    lastVolumeTrigger = state.volumeTrigger
+                }
+                if state.volumeTrigger > lastVolumeTrigger {
+                    volumeTriggerIncrements += 1
+                    lastVolumeTrigger = state.volumeTrigger
+                }
+            }
+        }
+        XCTAssertEqual(tour.completedLoops, 1)
+        XCTAssertTrue(stationaryBeforeReverseSeen, "reverse scene must have a stationary D frame")
+        XCTAssertGreaterThanOrEqual(volumeTriggerIncrements, 3, "volume scene must pulse at least 3 times")
     }
 }
