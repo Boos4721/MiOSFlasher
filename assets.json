@@ -1,0 +1,40 @@
+{
+  "schema": 1,
+  "upstream": {
+    "repository": "ampm801031-ux/ninebot-tft-miui-firmware",
+    "release": "v1.6.1",
+    "apkAsset": "miosflasher_v1.6.1.apk"
+  },
+  "assets": [
+    {
+      "name": "mios-tft.bin",
+      "role": "firmware",
+      "size": 4160663,
+      "sha256": "8af82440cb71cc59cf2764ccf469d9bd1ccb012b08f8f982fdf74460511be638"
+    },
+    {
+      "name": "Stock_TFT_2.5.15_FullAB_Rollback.bin",
+      "role": "rollback",
+      "size": 3995664,
+      "sha256": "5e1ad2ce64c94f03183f2679c8ab5abc6c83dca2040d34332291b1be55db0a6a"
+    },
+    {
+      "name": "eva_system01.ntm",
+      "role": "theme",
+      "size": 440768,
+      "sha256": "c89a392140ca7c2df33880700cb79c9874de580fbd9fc6a5f2cdd6d9e16000c7"
+    },
+    {
+      "name": "bmw_id8.ntm",
+      "role": "theme",
+      "size": 950664,
+      "sha256": "d0bfc31a0dbbd896e9b9138dab099427e02b62e765ee2d4c56b428e2db511f1a"
+    },
+    {
+      "name": "ktm_track_big.ntm",
+      "role": "theme",
+      "size": 482000,
+      "sha256": "de5bf4ad90fb6c656d62e5077027c0d66138dc281a2187200bc4c33e960a2e05"
+    }
+  ]
+}

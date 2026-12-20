@@ -327,20 +327,45 @@ final class AppModel: ObservableObject {
     nonisolated static let postFlashCooldownSeconds: TimeInterval = 45
     nonisolated static let maxLogLines = 600
 
-    nonisolated static let miosAsset = FirmwareAsset(resourceName: "mios-tft",
-                                         expectedSize: 4_160_663,
-                                         expectedSha256: "8af82440cb71cc59cf2764ccf469d9bd1ccb012b08f8f982fdf74460511be638")
-    nonisolated static let stockAsset = FirmwareAsset(resourceName: "Stock_TFT_2.5.15_FullAB_Rollback",
-                                          expectedSize: 3_995_664,
-                                          expectedSha256: "5e1ad2ce64c94f03183f2679c8ab5abc6c83dca2040d34332291b1be55db0a6a")
+    /// assets.json（仓库根目录，随 App 打包）是内置固件/主题元数据的唯一来源。
+    nonisolated static let bundledAssetsManifest: AssetsManifest? = {
+        let candidates = [
+            Bundle.main.url(forResource: "assets", withExtension: "json"),
+            Bundle.main.url(forResource: "assets", withExtension: "json", subdirectory: "Resources"),
+        ].compactMap { $0 }
+        for url in candidates {
+            if let data = try? Data(contentsOf: url),
+               let manifest = try? AssetsManifest.decode(data) {
+                return manifest
+            }
+        }
+        return nil
+    }()
+    nonisolated static let miosAsset: FirmwareAsset = {
+        let asset = bundledAssetsManifest?.firmwareAsset
+        return FirmwareAsset(resourceName: asset?.resourceName ?? "mios-tft",
+                             expectedSize: asset?.size ?? 0,
+                             expectedSha256: asset?.sha256 ?? "")
+    }()
+    nonisolated static let stockAsset: FirmwareAsset = {
+        let asset = bundledAssetsManifest?.rollbackAsset
+        return FirmwareAsset(resourceName: asset?.resourceName ?? "Stock_TFT_2.5.15_FullAB_Rollback",
+                             expectedSize: asset?.size ?? 0,
+                             expectedSha256: asset?.sha256 ?? "")
+    }()
     nonisolated static func bundledURL(_ name: String, _ ext: String) -> URL? {
         Bundle.main.url(forResource: name, withExtension: ext)
             ?? Bundle.main.url(forResource: name, withExtension: ext, subdirectory: "Resources")
     }
-    nonisolated static var hasBundledMios: Bool { AppModel.bundledURL(miosAsset.resourceName, "bin") != nil }
-    nonisolated static var hasBundledStock: Bool { AppModel.bundledURL(stockAsset.resourceName, "bin") != nil }
+    nonisolated static var hasBundledMios: Bool {
+        bundledAssetsManifest?.firmwareAsset != nil && bundledURL(miosAsset.resourceName, "bin") != nil
+    }
+    nonisolated static var hasBundledStock: Bool {
+        bundledAssetsManifest?.rollbackAsset != nil && bundledURL(stockAsset.resourceName, "bin") != nil
+    }
     nonisolated static func hasBundledTheme(_ theme: BuiltinTheme) -> Bool {
-        AppModel.bundledURL(theme.rawValue, "ntm") != nil
+        bundledAssetsManifest?.asset(named: "\(theme.rawValue).ntm") != nil
+            && bundledURL(theme.rawValue, "ntm") != nil
     }
     nonisolated static var availableBuiltinThemes: [BuiltinTheme] {
         BuiltinTheme.allCases.filter { AppModel.hasBundledTheme($0) }
@@ -390,6 +415,9 @@ final class AppModel: ObservableObject {
         autoConnectRememberedVehicle = vehicleMemory.autoConnectEnabled
         autoJoinHotspotAfterRead = hotspotPreferences.autoJoinEnabled
         log("miosflasher iOS v1.6.1 初始化完成")
+        if AppModel.bundledAssetsManifest == nil {
+            log("[WARN] 未找到 assets.json：内置固件/主题视为未内置，请重新生成工程或本地导入")
+        }
         log(AppModel.hasBundledMios
             ? "内置固件 #1: mios-tft.bin (\(AppModel.miosAsset.expectedSize) B)"
             : "未内置 mios-tft.bin，请从本地导入固件")

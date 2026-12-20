@@ -34,6 +34,8 @@ targets:
           - "Resources/**"
       - path: App/Resources
         buildPhase: resources
+      - path: assets.json
+        buildPhase: resources
     dependencies:
       - package: MiOSFlasherCore
         product: MiOSFlasherCore
