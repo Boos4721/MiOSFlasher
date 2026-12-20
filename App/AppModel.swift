@@ -2013,11 +2013,12 @@ final class AppModel: ObservableObject {
     }
 
     /// 离线模拟预览本机 .ntm 文件：原样读取字节，由内置 VM 解析；无效包显示明确错误。
-    func openSimulator(file entry: ThemeFileEntry) {
+    /// autoPlayTour 为 true 时在加载成功后自动播放「一键预览」场景巡览。
+    func openSimulator(file entry: ThemeFileEntry, autoPlayTour: Bool = false) {
         let url = entry.url
         let name = entry.displayName
         let fileName = entry.fileName
-        log("打开主题模拟器: \(fileName)（离线预览）")
+        log("打开主题模拟器: \(fileName)（\(autoPlayTour ? "一键预览" : "离线预览")）")
         Task {
             let outcome = await Task.detached(priority: .userInitiated) { () -> (Data?, String?) in
                 do {
@@ -2029,19 +2030,21 @@ final class AppModel: ObservableObject {
             self.simulatorRequest = ThemeSimulatorRequest(
                 themeName: name,
                 data: outcome.0,
-                failureMessage: outcome.0 == nil ? "无法读取主题文件: \(outcome.1 ?? "未知错误")" : nil
+                failureMessage: outcome.0 == nil ? "无法读取主题文件: \(outcome.1 ?? "未知错误")" : nil,
+                autoPlayTour: autoPlayTour
             )
         }
     }
 
     /// 离线模拟预览内置主题：从 App 包读取 .ntm 资源。
-    func openSimulator(builtinTheme theme: BuiltinTheme) {
-        log("打开主题模拟器: \(theme.fileLabel)（离线预览）")
+    func openSimulator(builtinTheme theme: BuiltinTheme, autoPlayTour: Bool = false) {
+        log("打开主题模拟器: \(theme.fileLabel)（\(autoPlayTour ? "一键预览" : "离线预览")）")
         guard let url = AppModel.bundledURL(theme.rawValue, "ntm") else {
             simulatorRequest = ThemeSimulatorRequest(
                 themeName: theme.title,
                 data: nil,
-                failureMessage: "内置 \(theme.title) 主题缺失，无法预览。请改用本地 .ntm 主题文件。"
+                failureMessage: "内置 \(theme.title) 主题缺失，无法预览。请改用本地 .ntm 主题文件。",
+                autoPlayTour: autoPlayTour
             )
             return
         }
@@ -2056,7 +2059,8 @@ final class AppModel: ObservableObject {
             self.simulatorRequest = ThemeSimulatorRequest(
                 themeName: theme.fileLabel,
                 data: outcome.0,
-                failureMessage: outcome.0 == nil ? "无法读取内置主题: \(outcome.1 ?? "未知错误")" : nil
+                failureMessage: outcome.0 == nil ? "无法读取内置主题: \(outcome.1 ?? "未知错误")" : nil,
+                autoPlayTour: autoPlayTour
             )
         }
     }

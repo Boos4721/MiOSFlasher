@@ -7,6 +7,14 @@ struct ThemeSimulatorRequest: Identifiable, Equatable {
     let themeName: String
     let data: Data?
     let failureMessage: String?
+    let autoPlayTour: Bool
+
+    init(themeName: String, data: Data?, failureMessage: String?, autoPlayTour: Bool = false) {
+        self.themeName = themeName
+        self.data = data
+        self.failureMessage = failureMessage
+        self.autoPlayTour = autoPlayTour
+    }
 }
 
 struct SimulatorThemeInfo: Equatable {

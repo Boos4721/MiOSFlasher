@@ -338,6 +338,7 @@ struct ThemeManagerView: View {
                                            validating: validatingFileID == entry.path,
                                            onOneTap: { model.enableThemeOneTap(file: entry) },
                                            onUpload: { model.uploadThemeFile(entry) },
+                                           onPreview: { model.openSimulator(file: entry, autoPlayTour: true) },
                                            onSimulate: { model.openSimulator(file: entry) },
                                            onValidate: { validateThemeFile(entry) },
                                            onRename: { renameTarget = entry },

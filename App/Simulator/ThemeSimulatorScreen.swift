@@ -1,5 +1,6 @@
 import SwiftUI
 import WebKit
+import Combine
 import MiOSFlasherCore
 
 struct ThemeSimulatorScreen: View {
@@ -8,6 +9,8 @@ struct ThemeSimulatorScreen: View {
 
     @StateObject private var engine = ThemeSimulatorEngine()
     @State private var state = UIDemo.simulatorInitialState
+    @State private var tour = PreviewTour(baseState: UIDemo.simulatorInitialState)
+    @State private var tourTicker = Timer.publish(every: PreviewTour.tickInterval, on: .main, in: .common).autoconnect()
     @Environment(\.verticalSizeClass) private var verticalSizeClass
 
     private static let weatherNames = [
@@ -48,17 +51,81 @@ struct ThemeSimulatorScreen: View {
         .onAppear {
             engine.setPlaying(state.animationPlaying)
             engine.apply(state)
-            if let data = request.data {
-                engine.loadTheme(data: data, title: request.themeName)
-            } else if let message = request.failureMessage {
-                engine.setExternalError(message)
-            } else {
-                engine.setExternalError("无法读取主题数据。")
-            }
+            loadRequestTheme()
         }
         .onChange(of: state) { newState in
+            // A state change that does not match the tour snapshot came from
+            // the manual controls: pause the tour and hand control back.
+            if tour.status == .playing, newState != tour.currentState {
+                tour.pauseForInteraction()
+            }
             engine.apply(newState)
         }
+        .onReceive(tourTicker) { _ in
+            advanceTour()
+        }
+        .onChange(of: engine.errorMessage) { message in
+            if message != nil {
+                stopTour()
+            }
+        }
+    }
+
+    private func loadRequestTheme() {
+        let autoPlay = request.autoPlayTour
+        if let data = request.data {
+            engine.loadTheme(data: data, title: request.themeName) { ok in
+                guard ok, autoPlay else { return }
+                startTour()
+            }
+        } else if let message = request.failureMessage {
+            engine.setExternalError(message)
+        } else {
+            engine.setExternalError("无法读取主题数据。")
+        }
+    }
+
+    // MARK: Tour driving
+
+    private func startTour() {
+        tour = PreviewTour(baseState: state)
+        if let demo = UIDemo.simulatorTourDemo, let scene = demo.scene {
+            tour.start(at: scene, elapsed: demo.elapsed)
+            if demo.pausedByInteraction {
+                tour.pauseForInteraction()
+            }
+        } else {
+            tour.start()
+        }
+        if let snapshot = tour.currentState {
+            state = snapshot
+        }
+    }
+
+    private func advanceTour() {
+        guard tour.status == .playing else { return }
+        if let snapshot = tour.tick(dt: PreviewTour.tickInterval) {
+            state = snapshot
+        }
+    }
+
+    private func toggleTourPlaying() {
+        if tour.status == .playing {
+            tour.pause()
+        } else if tour.status.isPaused {
+            resumeTour()
+        }
+    }
+
+    private func resumeTour() {
+        tour.resume()
+        if let snapshot = tour.currentState {
+            state = snapshot
+        }
+    }
+
+    private func stopTour() {
+        tour.stop()
     }
 
     // MARK: Top bar
@@ -92,6 +159,18 @@ struct ThemeSimulatorScreen: View {
                 }
                 .buttonStyle(PressableButtonStyle())
                 .accessibilityLabel(state.animationPlaying ? "暂停动画" : "播放动画")
+
+                if !tour.status.isActive, engine.errorMessage == nil, !engine.isLoading {
+                    AppButton(title: "一键预览",
+                              icon: "play.rectangle.fill",
+                              tone: .accent,
+                              filled: true,
+                              compact: true,
+                              expand: false,
+                              accessibilityLabel: "一键预览：自动播放场景巡览") {
+                        startTour()
+                    }
+                }
 
                 Button(action: onClose) {
                     Image(systemName: "xmark")
@@ -128,6 +207,9 @@ struct ThemeSimulatorScreen: View {
                 SimulatorWebView(engine: engine)
                     .frame(width: proxy.size.width, height: proxy.size.height)
             }
+            if tour.status.isActive {
+                tourCanvasOverlay
+            }
             if engine.isLoading {
                 VStack(spacing: 8) {
                     ProgressView()
@@ -144,11 +226,7 @@ struct ThemeSimulatorScreen: View {
                     MessageBanner(tone: .error, message: error, title: "模拟器无法预览")
                     AppButton(title: "重新载入", icon: "arrow.clockwise", tone: .neutral, compact: true, expand: false) {
                         engine.retry()
-                        if let data = request.data {
-                            engine.loadTheme(data: data, title: request.themeName)
-                        } else if let message = request.failureMessage {
-                            engine.setExternalError(message)
-                        }
+                        loadRequestTheme()
                     }
                 }
                 .padding(14)
@@ -171,6 +249,135 @@ struct ThemeSimulatorScreen: View {
         )
         .accessibilityElement(children: .contain)
         .accessibilityLabel("854 × 480 主题模拟画面")
+    }
+
+    // MARK: Tour overlay
+
+    private var tourCanvasOverlay: some View {
+        VStack(spacing: 0) {
+            tourHeader
+            Spacer(minLength: 0)
+            if tour.status.isPaused {
+                tourPausedBanner
+                    .padding(.top, 8)
+            }
+        }
+        .padding(.horizontal, 10)
+        .padding(.top, 10)
+        .padding(.bottom, 10)
+    }
+
+    private var tourHeader: some View {
+        HStack(spacing: 8) {
+            Button {
+                toggleTourPlaying()
+            } label: {
+                Image(systemName: tour.status.isPlaying ? "pause.fill" : "play.fill")
+                    .font(.system(size: 12, weight: .bold))
+                    .foregroundColor(.white)
+                    .frame(width: 30, height: 30)
+                    .background(Circle().fill(Color.white.opacity(0.18)))
+                    .overlay(Circle().stroke(Color.white.opacity(0.30), lineWidth: 1))
+            }
+            .buttonStyle(PressableButtonStyle())
+            .accessibilityLabel(tour.status.isPlaying ? "暂停预览" : "继续预览")
+
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 6) {
+                    Text("一键预览")
+                        .font(.system(size: 10, weight: .bold))
+                        .foregroundColor(.white.opacity(0.72))
+                    Text(tour.currentScene?.title ?? "")
+                        .font(.caption.weight(.bold))
+                        .foregroundColor(.white)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
+                }
+                tourDots
+            }
+
+            Spacer(minLength: 6)
+
+            Button {
+                stopTour()
+            } label: {
+                HStack(spacing: 4) {
+                    Image(systemName: "stop.fill")
+                        .font(.system(size: 10, weight: .bold))
+                    Text("停止预览")
+                        .font(.caption2.weight(.semibold))
+                }
+                .foregroundColor(.white)
+                .padding(.horizontal, 9)
+                .padding(.vertical, 6)
+                .background(Capsule().fill(Color.white.opacity(0.16)))
+                .overlay(Capsule().stroke(Color.white.opacity(0.28), lineWidth: 1))
+            }
+            .buttonStyle(PressableButtonStyle())
+            .accessibilityLabel("停止预览并返回手动控制")
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 8)
+        .background(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .fill(Color.black.opacity(0.62))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .stroke(Color.white.opacity(0.16), lineWidth: 1)
+        )
+        .accessibilityElement(children: .contain)
+    }
+
+    private var tourDots: some View {
+        HStack(spacing: 4) {
+            ForEach(PreviewTourScene.allCases, id: \.rawValue) { scene in
+                let isCurrent = tour.currentScene == scene
+                let isDone = scene.rawValue < tour.sceneIndex
+                Capsule()
+                    .fill(isCurrent
+                          ? Color(red: 1.0, green: 0.52, blue: 0.12)
+                          : Color.white.opacity(isDone ? 0.62 : 0.28))
+                    .frame(width: isCurrent ? 16 : 6, height: 5)
+            }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("预览进度 第 \(tour.sceneIndex + 1) / \(PreviewTourScene.allCases.count) 幕")
+    }
+
+    private var tourPausedBanner: some View {
+        HStack(spacing: 10) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("预览已暂停")
+                    .font(.caption.weight(.bold))
+                    .foregroundColor(.white)
+                Text(tour.status == .pausedByInteraction ? "已切换为手动控制，可自由调节参数" : "点击继续预览回到当前场景")
+                    .font(.caption2)
+                    .foregroundColor(.white.opacity(0.72))
+                    .lineLimit(2)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 6)
+            AppButton(title: "继续预览",
+                      icon: "play.fill",
+                      tone: .accent,
+                      filled: true,
+                      compact: true,
+                      expand: false,
+                      accessibilityLabel: "继续预览") {
+                resumeTour()
+            }
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 8)
+        .background(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .fill(Color.black.opacity(0.72))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .stroke(Color.white.opacity(0.20), lineWidth: 1)
+        )
     }
 
     // MARK: Controls
@@ -204,7 +411,7 @@ struct ThemeSimulatorScreen: View {
                         .font(.system(.footnote, design: .monospaced).weight(.semibold))
                         .foregroundColor(Palette.toneA)
                 }
-                Slider(value: $state.speedKmh, in: 0...120, step: 1)
+                Slider(value: bind(\.speedKmh), in: 0...120, step: 1)
                     .tint(Palette.toneA)
                     .accessibilityLabel("车速")
                 if state.gear == .p || state.gear == .h {
@@ -241,14 +448,14 @@ struct ThemeSimulatorScreen: View {
                         .font(.system(.footnote, design: .monospaced).weight(.semibold))
                         .foregroundColor(Palette.green)
                 }
-                Slider(value: $state.batteryPercent, in: 0...100, step: 1)
+                Slider(value: bind(\.batteryPercent), in: 0...100, step: 1)
                     .tint(Palette.green)
                     .accessibilityLabel("电量百分比")
                 SimulatorChip(title: state.charging ? "充电中：开" : "充电中：关",
                               icon: "bolt.fill",
                               isOn: state.charging,
                               color: Palette.green) {
-                    state.charging.toggle()
+                    toggleCharging()
                 }
             }
         }
@@ -270,7 +477,7 @@ struct ThemeSimulatorScreen: View {
                         toggleHazard()
                     }
                     SimulatorChip(title: "远光灯", icon: "headlight.high.beam.fill", isOn: state.beamOn, color: Palette.toneB) {
-                        state.beamOn.toggle()
+                        toggleBeam()
                     }
                 }
                 if state.hazard {
@@ -314,7 +521,7 @@ struct ThemeSimulatorScreen: View {
                               icon: "playpause.fill",
                               isOn: state.musicPlaying,
                               color: Palette.toneB) {
-                    state.musicPlaying.toggle()
+                    toggleMusic()
                 }
 
                 HStack {
@@ -326,7 +533,7 @@ struct ThemeSimulatorScreen: View {
                         .font(.system(.footnote, design: .monospaced).weight(.semibold))
                         .foregroundColor(Palette.toneB)
                 }
-                Slider(value: $state.volumePercent, in: 0...100, step: 1)
+                Slider(value: bind(\.volumePercent), in: 0...100, step: 1)
                     .tint(Palette.toneB)
                     .accessibilityLabel("音量")
                 AdaptiveActionRow {
@@ -356,7 +563,7 @@ struct ThemeSimulatorScreen: View {
                     Menu {
                         ForEach(0..<ThemeSimulatorScreen.weatherNames.count, id: \.self) { index in
                             Button {
-                                state.weatherType = index
+                                setWeatherType(index)
                             } label: {
                                 if state.weatherType == index {
                                     Label("\(index) · \(ThemeSimulatorScreen.weatherNames[index])", systemImage: "checkmark")
@@ -399,7 +606,7 @@ struct ThemeSimulatorScreen: View {
     private var popupCard: some View {
         SimulatorControlCard(title: "弹窗与导航", icon: "rectangle.on.rectangle", tint: Palette.toneA) {
             VStack(alignment: .leading, spacing: 8) {
-                Toggle(isOn: $state.naviMode) {
+                Toggle(isOn: bind(\.naviMode)) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("导航模式（PROG_MODAL_NAVI）")
                             .font(.footnote.weight(.semibold))
@@ -411,11 +618,48 @@ struct ThemeSimulatorScreen: View {
                 }
                 .tint(Palette.toneA)
                 .accessibilityLabel("导航模式")
+                Text("通话状态（EXT285）")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundColor(Palette.text)
+                AdaptiveActionRow {
+                    SimulatorChip(title: "空闲",
+                                  icon: "phone.down",
+                                  isOn: state.callState == 0,
+                                  color: Palette.green) {
+                        selectCallState(0)
+                    }
+                    SimulatorChip(title: "响铃",
+                                  icon: "phone.arrow.down.left",
+                                  isOn: state.callState == 1,
+                                  color: Palette.amber) {
+                        selectCallState(1)
+                    }
+                    SimulatorChip(title: "通话中",
+                                  icon: "phone.fill",
+                                  isOn: state.callState == 2,
+                                  color: Palette.green) {
+                        selectCallState(2)
+                    }
+                }
+                if state.callState == 2 {
+                    HStack {
+                        Text("通话计时（EXT286）")
+                            .font(.footnote.weight(.semibold))
+                            .foregroundColor(Palette.text)
+                        Spacer()
+                        Text(formattedCallElapsed)
+                            .font(.system(.footnote, design: .monospaced).weight(.semibold))
+                            .foregroundColor(Palette.green)
+                    }
+                    Slider(value: bind(\.callElapsedSeconds), in: 0...600, step: 1)
+                        .tint(Palette.green)
+                        .accessibilityLabel("通话计时秒数")
+                }
                 SimulatorChip(title: state.incomingCall ? "结束来电弹窗" : "模拟来电弹窗",
                               icon: state.incomingCall ? "phone.down.fill" : "phone.arrow.down.left",
                               isOn: state.incomingCall,
                               color: Palette.green) {
-                    state.incomingCall.toggle()
+                    toggleIncomingCall()
                 }
                 Text("来电弹窗仅在主题声明 FLAG_HAS_POPUP 且包含 POPUP 程序时显示。")
                     .font(.caption2)
@@ -435,6 +679,55 @@ struct ThemeSimulatorScreen: View {
     }
 
     // MARK: State helpers
+
+    private func bind<Value>(_ keyPath: WritableKeyPath<ThemeSimulatorState, Value>) -> Binding<Value> {
+        Binding(get: { state[keyPath: keyPath] },
+                set: { newValue in state[keyPath: keyPath] = newValue })
+    }
+
+    private func toggleCharging() {
+        state.charging.toggle()
+        if state.charging {
+            state.gear = .p
+            state.speedKmh = 0
+        }
+    }
+
+    private func toggleBeam() {
+        state.beamOn.toggle()
+    }
+
+    private func toggleMusic() {
+        state.musicPlaying.toggle()
+    }
+
+    private func setWeatherType(_ index: Int) {
+        state.weatherType = index
+    }
+
+    private func selectCallState(_ value: Int) {
+        state.callState = value
+        state.incomingCall = value != 0
+        if value == 0 {
+            state.callElapsedSeconds = 0
+            state.callContact = ""
+        } else if state.callContact.isEmpty {
+            state.callContact = PreviewTour.callContact
+        }
+    }
+
+    private func toggleIncomingCall() {
+        if state.incomingCall {
+            selectCallState(0)
+        } else {
+            selectCallState(1)
+        }
+    }
+
+    private var formattedCallElapsed: String {
+        let total = max(0, Int(state.callElapsedSeconds.rounded()))
+        return String(format: "%02d:%02d", total / 60, total % 60)
+    }
 
     private var effectiveSpeed: Double {
         switch state.gear {

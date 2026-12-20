@@ -177,6 +177,7 @@ struct LocalThemeFileCard: View {
     let validating: Bool
     let onOneTap: () -> Void
     let onUpload: () -> Void
+    let onPreview: () -> Void
     let onSimulate: () -> Void
     let onValidate: () -> Void
     let onRename: () -> Void
@@ -273,6 +274,13 @@ struct LocalThemeFileCard: View {
                 }
             }
 
+            AppButton(title: "一键预览",
+                      icon: "play.fill",
+                      tone: .accent,
+                      filled: true,
+                      accessibilityLabel: "一键预览 \(entry.displayName) 并自动播放场景") {
+                onPreview()
+            }
             AdaptiveActionRow {
                 AppButton(title: "一键启用",
                           icon: "bolt.fill",
@@ -387,6 +395,12 @@ struct LocalThemeFileCard: View {
                 Label("手动上传并启用", systemImage: "arrow.up.circle.fill")
             }
             .disabled(uploadBlocked)
+
+            Button {
+                onPreview()
+            } label: {
+                Label("一键预览", systemImage: "play.fill")
+            }
 
             Button {
                 onSimulate()

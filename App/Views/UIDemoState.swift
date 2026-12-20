@@ -45,6 +45,40 @@ enum UIDemo {
         #endif
     }
 
+    /// 模拟器一键预览巡览的截图/演示注入（仅 DEBUG 生效）。
+    struct SimulatorTourDemo: Equatable {
+        let scene: PreviewTourScene?
+        let elapsed: Double
+        let pausedByInteraction: Bool
+    }
+
+    static var simulatorTourDemo: SimulatorTourDemo? {
+        #if DEBUG
+        let env = ProcessInfo.processInfo.environment
+        guard env["MIOS_UI_DEMO_TOUR"] == "1" || env["MIOS_UI_DEMO_TOUR_SCENE"] != nil else { return nil }
+        let scene: PreviewTourScene?
+        switch env["MIOS_UI_DEMO_TOUR_SCENE"] ?? "" {
+        case "cruise": scene = .cruise
+        case "boost": scene = .boost
+        case "shift": scene = .shift
+        case "reverse": scene = .reverse
+        case "charging": scene = .charging
+        case "incomingCall": scene = .incomingCall
+        case "inCall": scene = .inCall
+        case "volumeHUD": scene = .volumeHUD
+        case "signals": scene = .signals
+        case "navigation": scene = .navigation
+        case "returnCruise": scene = .returnCruise
+        default: scene = nil
+        }
+        let elapsed = Double(env["MIOS_UI_DEMO_TOUR_ELAPSED"] ?? "") ?? 0
+        let paused = env["MIOS_UI_DEMO_TOUR_PAUSED"] == "interact"
+        return SimulatorTourDemo(scene: scene, elapsed: elapsed, pausedByInteraction: paused)
+        #else
+        return nil
+        #endif
+    }
+
     /// 模拟器初始状态（截图用），仅 DEBUG 生效。
     static var simulatorInitialState: ThemeSimulatorState {
         var state = ThemeSimulatorState.cockpitDefault
@@ -245,11 +279,14 @@ enum UIDemo {
         model.log("[UI Demo] 已注入展示数据（仅 DEBUG 构建）")
 
         if let sim = ProcessInfo.processInfo.environment["MIOS_UI_DEMO_OPEN_SIMULATOR"], !sim.isEmpty {
+            let autoPlayTour = ProcessInfo.processInfo.environment["MIOS_UI_DEMO_TOUR"] == "1"
             switch sim {
-            case "bmw": model.openSimulator(builtinTheme: .bmw)
-            case "ktm": model.openSimulator(builtinTheme: .ktm)
-            case "local": if let entry = model.localThemeFiles.first { model.openSimulator(file: entry) }
-            default: model.openSimulator(builtinTheme: .eva)
+            case "bmw": model.openSimulator(builtinTheme: .bmw, autoPlayTour: autoPlayTour)
+            case "ktm": model.openSimulator(builtinTheme: .ktm, autoPlayTour: autoPlayTour)
+            case "local": if let entry = model.localThemeFiles.first {
+                model.openSimulator(file: entry, autoPlayTour: autoPlayTour)
+            }
+            default: model.openSimulator(builtinTheme: .eva, autoPlayTour: autoPlayTour)
             }
         }
         #endif

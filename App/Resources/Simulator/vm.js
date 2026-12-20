@@ -51,7 +51,8 @@ const EXT = { MSG_COUNT:100, MSG_SEL:101, MSG_VISIBLE_MASK:102, MSG_SEL_KIND:103
   BAT_VOLT_V:190, BAT_VOLT_MV:191, AUX_VOLT_V:192, AUX_VOLT_MV:193,
   IND_AUTO_LIGHT:194, IND_BLE_CONN:195, IND_GPS_BARS:196, IND_WEATHER_VALID:197, REVERSE_STATE:198, SET_ROW_KIND_BASE:200,
   SET_ROW_VAL_BASE:220, SET_ROW_NOPT_BASE:240, SET_ROW_ANIM_BASE:260,
-  WEATHER_TYPE:280, WEATHER_FLAG:281, WEATHER_T282:282, WEATHER_T283:283, WEATHER_WARN:284 };
+  WEATHER_TYPE:280, WEATHER_FLAG:281, WEATHER_T282:282, WEATHER_T283:283, WEATHER_WARN:284,
+  CALL_STATE:285, CALL_ELAPSED_S:286 };
 const DYN = { MUSIC_TITLE:0, MUSIC_ARTIST:1, NAVI_ROAD:2, MUSIC_LYRIC_CUR:3, MUSIC_LYRIC_PREV:4,
   NAVI_ACTION:5, NAVI_STEP_DIST:6, NAVI_REM_DIST:7, NAVI_REM_TIME:8, MSG_TITLE:10, MSG_BODY:11,
   SMSG_RAW:12, POPUP_TITLE:13, POPUP_BODY:14, POPUP_LINE1:15, POPUP_LINE2:16, SET_CAT_TITLE:20, SET_ROW_TITLE:21, SET_ROW_DESC:22, SET_ROW_VAL:23,
@@ -64,6 +65,10 @@ const FMT = { INT:0, DEC1:1, PCT_INT:2, PCT_1DEC:3, TIME_HM:4, TIME_MS:5, ODO8_A
 function cl(x, lo, hi) { lo = (lo === undefined ? 0 : lo); hi = (hi === undefined ? 1 : hi);
   if (!isFinite(x)) return lo; return x < lo ? lo : (x > hi ? hi : x); }
 function fmod1(x) { let f = x - Math.trunc(x); if (f < 0) f += 1; return f; }
+function fmtCallElapsed(sec) {
+  const s = Math.max(0, Math.floor(Number(sec) || 0));
+  return String(Math.floor(s / 60)).padStart(2, '0') + ':' + String(s % 60).padStart(2, '0');
+}
 function mixRgba(c1, c2, t) { t = cl(t);
   return [Math.round(c1[0] + (c2[0] - c1[0]) * t), Math.round(c1[1] + (c2[1] - c1[1]) * t),
           Math.round(c1[2] + (c2[2] - c1[2]) * t), Math.round(c1[3] + (c2[3] - c1[3]) * t)]; }
@@ -207,7 +212,7 @@ const SET_CAT_TITLES = ['车辆控制', '声光与屏幕', '设备信息', '仪�
 const SET_CAT_FIRST = [0, 9, 0, 14], SET_CAT_COUNT = [9, 5, 0, 6];
 const SET_DEFS = [
   [0,'新国标 25 码','最高显示速度锁定 25 km/h',['关闭','开启']],
-  [1,'能量回收','滑行与刹车回收力度',['关闭','弱','强']],
+  [1,'能量回收','滑行与刹车回收力度',['关闭','弱','标准']],
   [0,'边撑感应','放下边撑自动切入 P 档',['关闭','开启']],
   [0,'坐垫感应','离座防误拧油门保护',['关闭','开启']],
   [0,'TCS 牵引力控制','仅查看，请在九号出行 App 中调整',['关闭','开启']],
@@ -255,6 +260,7 @@ class NtmVM {
     this.indAbsState = 1; this.indAutoLight = 0; this.indBleConn = 1; this.indGpsBars = 3; this.indWeatherValid = 1;
     this.reverseState = 0; this.volumePct = 0; this.volumeTrig = 0; this.volumeDir = 0;
     this.weatherType = 0; this.weatherFlag = 0; this.weatherWarn = 0;
+    this.callState = 0; this.callElapsedS = 0; this.callContact = '';
     this.batVoltVOv = null; this.batVoltMvOv = null; this.auxVoltVOv = null; this.auxVoltMvOv = null;
     this.wasPopup = 0; this.popupActive = 0; this.popupMix = 0; this.popupLevel = 1;
     this.popupSrc = 4; this.popupId = 103;
@@ -346,7 +352,11 @@ class NtmVM {
       ['reverse_state','reverseState'],['volume_pct','volumePct'],['volume_trig','volumeTrig'],['volume_dir','volumeDir'],
       ['weather_type','weatherType'],['weather_flag','weatherFlag'],['weather_warn','weatherWarn']];
     for (const [k, prop] of indMap) if (t[k] !== undefined) this[prop] = Math.floor(t[k]);
+    if (t.call_state !== undefined) this.callState = Math.floor(t.call_state);
+    if (t.call_elapsed_s !== undefined) this.callElapsedS = Number(t.call_elapsed_s) || 0;
+    if (t.call_contact !== undefined) this.callContact = String(t.call_contact);
   }
+  callTimerText() { return fmtCallElapsed(this.callElapsedS); }
 
   /* ---- drawing helpers (mirror Python VM) ---- */
   pasteA8(mask, dx, dy, col, scanline) {
@@ -786,6 +796,8 @@ class NtmVM {
     if (id === EXT.VOLUME_TRIG) return this.volumeTrig;
     if (id === EXT.VOLUME_DIR) return this.volumeDir;
     if (id === EXT.REVERSE_STATE) return this.reverseState ? 1 : 0;
+    if (id === EXT.CALL_STATE) return this.callState;
+    if (id === EXT.CALL_ELAPSED_S) return this.callElapsedS;
     if (id >= EXT.BAT_VOLT_V && id <= EXT.AUX_VOLT_MV) {
       const batPct = this.reg[NTM.NR_BAT_PCT], pwrW = this.reg[NTM.NR_POWER_W];
       let mv;
@@ -867,7 +879,11 @@ class NtmVM {
     }
     if (src === DYN.SMSG_RAW) return this.smsgRaw;
     if (src === DYN.POPUP_TITLE) return this.popupTitle;
-    if (src === DYN.POPUP_BODY) return this.popupText;
+    if (src === DYN.POPUP_BODY) {
+      if (subIdx === 1) return this.callContact;
+      if (subIdx === 2) return fmtCallElapsed(this.callElapsedS);
+      return this.popupText;
+    }
     if (src === DYN.POPUP_LINE1) return this.splitPopup2Lines()[0];
     if (src === DYN.POPUP_LINE2) return this.splitPopup2Lines()[1];
     if (src === DYN.SET_CAT_TITLE) { const c = idx < 0 ? this.setCat : idx; return (c >= 0 && c < 4) ? SET_CAT_TITLES[c] : ''; }
@@ -1510,6 +1526,6 @@ class RecordingGfx {
   clipPop() { this._rec('clipPop', ''); }
 }
 
-const NTMVM = { NtmPackage, NtmVM, CanvasGfx, RecordingGfx, NTM, OP, EXT, DYN, FMT, cl };
+const NTMVM = { NtmPackage, NtmVM, CanvasGfx, RecordingGfx, NTM, OP, EXT, DYN, FMT, cl, fmtCallElapsed };
 if (typeof module !== 'undefined' && module.exports) module.exports = NTMVM;
 if (typeof window !== 'undefined') window.NTMVM = NTMVM;

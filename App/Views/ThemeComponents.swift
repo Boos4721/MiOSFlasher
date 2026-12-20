@@ -289,6 +289,13 @@ struct BuiltinThemeCard: View {
                 }
                 Spacer(minLength: 0)
             }
+            AppButton(title: "一键预览",
+                      icon: "play.fill",
+                      tone: .accent,
+                      filled: true,
+                      accessibilityLabel: "一键预览 \(theme.title) 内置主题并自动播放场景") {
+                model.openSimulator(builtinTheme: theme, autoPlayTour: true)
+            }
             AdaptiveActionRow {
                 AppButton(title: "一键启用",
                           icon: "bolt.fill",
