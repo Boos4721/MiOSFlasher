@@ -114,6 +114,31 @@ enum UIDemo {
             model.flashProgress = 0.42
             model.flashStats = "进度: 42% (13653/32506) | 速率: 86 KB/s | 剩余: 29.4 s"
             model.flashStage = "状态: BEGIN 握手成功 (batchAck=8, resume=-1, 共 32506 包)，开始高速传输..."
+        case "hotspot_read":
+            model.applyDemoHotspot(stage: .parametersRead,
+                                   detail: "SSID Ninebot-TFT-2A7C · 即将自动连接热点...")
+        case "hotspot_connecting":
+            model.applyDemoHotspot(stage: .connecting,
+                                   detail: "自动加入热点 Ninebot-TFT-2A7C → 192.168.1.1:16868 ...",
+                                   busy: true)
+        case "hotspot_verifying":
+            model.applyDemoHotspot(stage: .verifying,
+                                   detail: "检测到车机 Wi-Fi 地址 192.168.1.7，正在验证 192.168.1.1:16868...",
+                                   busy: true)
+        case "hotspot_ready":
+            model.applyDemoHotspot(stage: .ready,
+                                   detail: "已连接热点并验证 192.168.1.1:16868 (延迟 24 ms) · 手机地址 192.168.1.7")
+        case "hotspot_fallback":
+            model.applyDemoHotspot(stage: .fallback,
+                                   detail: "系统未授权热点配置 (entitlement 缺失，code 8)。密码已自动复制；点「打开 Wi-Fi 设置」手动连接 Ninebot-TFT-2A7C，App 将在最多 45 秒内自动检测并继续",
+                                   fallbackReason: "系统未授权热点配置 (entitlement 缺失，code 8)",
+                                   passwordCopied: true,
+                                   manualPolling: true)
+        case "hotspot_timeout":
+            model.applyDemoHotspot(stage: .failed,
+                                   detail: "45 秒内未检测到车机热点（192.168.1.1:16868 不可达）",
+                                   fallbackReason: "45 秒内未检测到车机热点（192.168.1.1:16868 不可达）",
+                                   timedOut: true)
         case "flash_failed":
             model.flashing = false
             model.flashFailed = true

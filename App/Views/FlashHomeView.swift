@@ -17,6 +17,7 @@ struct FlashHomeView: View {
                     LazyVStack(spacing: Layout.sectionSpacing) {
                         ConnectionCard()
                         WifiCard()
+                            .id("wifi")
                         OtaCard(showFirmwarePicker: $showFirmwarePicker, confirmFlash: $confirmFlash)
                             .id("ota")
                         Color.clear
@@ -30,7 +31,15 @@ struct FlashHomeView: View {
                 .onAppear {
                     if let anchor = UIDemo.initialFlashScrollAnchor {
                         DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
-                            proxy.scrollTo(anchor, anchor: .top)
+                            if anchor == "hotspot-fallback" {
+                                // 嵌套在 Wi-Fi 卡片内，先让卡片完成布局再滚到兜底面板。
+                                proxy.scrollTo("wifi", anchor: .top)
+                                DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
+                                    proxy.scrollTo(anchor, anchor: .top)
+                                }
+                            } else {
+                                proxy.scrollTo(anchor, anchor: .top)
+                            }
                         }
                     }
                 }
@@ -339,6 +348,97 @@ private struct DeviceRow: View {
 
 // MARK: - Card 2: Wi-Fi channel
 
+private struct HotspotStageProgressView: View {
+    let stage: HotspotAutoJoinStage
+
+    private let steps = ["已读取参数", "正在连接热点", "已连接 / 验证中", "可刷机 / 可传主题"]
+
+    private var currentIndex: Int {
+        switch stage {
+        case .idle: return -1
+        case .parametersRead: return 0
+        case .connecting: return 1
+        case .verifying: return 2
+        case .ready: return 3
+        case .fallback, .failed: return 1
+        }
+    }
+
+    private var isFallback: Bool { stage == .fallback || stage == .failed }
+
+    private var stageTitle: String {
+        switch stage {
+        case .idle: return "待命"
+        case .parametersRead: return "已读取参数"
+        case .connecting: return "正在连接热点"
+        case .verifying: return "已连接 / 验证中"
+        case .ready: return "可刷机 / 可传主题"
+        case .fallback: return "等待手动连接"
+        case .failed: return "手动连接超时"
+        }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 6) {
+                Image(systemName: "point.topleft.down.to.point.bottomright.curvepath")
+                    .font(.caption.weight(.semibold))
+                    .foregroundColor(Palette.toneB)
+                Text("热点自动连接进度")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundColor(Palette.text)
+                Spacer(minLength: 0)
+                Text(stageTitle)
+                    .font(.caption2.weight(.semibold))
+                    .foregroundColor(isFallback ? (stage == .failed ? Palette.red : Palette.amber) : Palette.toneB)
+            }
+            ForEach(0..<steps.count, id: \.self) { index in
+                let state = rowState(index)
+                HStack(spacing: 8) {
+                    Image(systemName: state.icon)
+                        .font(.caption.weight(.bold))
+                        .foregroundColor(state.color)
+                        .frame(width: 18)
+                    Text(steps[index])
+                        .font(.caption.weight(state.active ? .semibold : .regular))
+                        .foregroundColor(state.active ? Palette.text : Palette.textSecondary)
+                    Spacer(minLength: 0)
+                    if let trailing = state.trailing {
+                        Text(trailing)
+                            .font(.caption2.weight(.semibold))
+                            .foregroundColor(state.color)
+                    }
+                }
+            }
+        }
+        .padding(10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: Layout.innerRadius, style: .continuous).fill(Palette.surfaceInset))
+        .overlay(RoundedRectangle(cornerRadius: Layout.innerRadius, style: .continuous).stroke(Palette.border, lineWidth: 1))
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("热点自动连接进度：\(stageTitle)")
+    }
+
+    private func rowState(_ index: Int) -> (icon: String, color: Color, active: Bool, trailing: String?) {
+        if isFallback && index == 1 {
+            return ("exclamationmark.triangle.fill",
+                    stage == .failed ? Palette.red : Palette.amber,
+                    true,
+                    stage == .failed ? "已超时" : "等待手动连接")
+        }
+        if stage == .ready {
+            return ("checkmark.circle.fill", Palette.green, index == 3, index == 3 ? "当前" : nil)
+        }
+        if index < currentIndex {
+            return ("checkmark.circle.fill", Palette.green, false, nil)
+        }
+        if index == currentIndex {
+            return ("circle.inset.filled", Palette.toneB, true, "当前")
+        }
+        return ("circle", Palette.muted, false, nil)
+    }
+}
+
 struct WifiCard: View {
     @EnvironmentObject private var model: AppModel
 
@@ -348,14 +448,36 @@ struct WifiCard: View {
                     title: "车机 Wi-Fi 通道",
                     subtitle: "TCP 16868 / 16869 · 读取参数、加入热点、测试连通",
                     tint: Palette.toneA) {
-            AppButton(title: model.wifiBusy ? "读取中..." : "通过蓝牙读取车机 Wi-Fi 参数",
+            AppButton(title: model.wifiBusy ? (model.hotspotManualPollingActive ? "等待手动连接..." : "读取中...") : "通过蓝牙读取车机 Wi-Fi 参数",
                       icon: "wifi", tone: .accent, filled: true,
                       disabled: !model.authenticated || model.wifiBusy || model.wifiConflictReason != nil) {
                 model.readWifiInfo()
             }
 
+            InsetPanel {
+                Toggle(isOn: autoJoinBinding) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("读取后自动连接热点")
+                            .font(.footnote.weight(.semibold))
+                            .foregroundColor(Palette.text)
+                        Text(model.autoJoinHotspotAfterRead
+                             ? "默认开启：读取成功后自动加入车机热点并验证连通，无需二次确认。"
+                             : "已关闭：读取参数后需手动点「加入热点」或到系统 Wi-Fi 设置连接。")
+                            .font(.caption2)
+                            .foregroundColor(Palette.textSecondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                .tint(Palette.toneA)
+                .accessibilityLabel("读取后自动连接热点")
+            }
+
             if let reason = model.wifiConflictReason {
                 MessageBanner(tone: .warning, message: reason)
+            }
+
+            if model.hotspotStage != .idle {
+                HotspotStageProgressView(stage: model.hotspotStage)
             }
 
             if let info = model.wifiInfo {
@@ -369,11 +491,12 @@ struct WifiCard: View {
                         KeyValueRow(key: "IP / 端口", value: "\(info.ip):\(info.otaPort)", copyable: true)
                     }
                 }
-                AppButton(title: "加入热点", icon: "wifi.router.fill",
+                AppButton(title: model.wifiBusy ? "热点处理中..." : "加入热点", icon: "wifi.router.fill",
                           tone: .accent, filled: true,
                           disabled: model.wifiBusy || model.wifiConflictReason != nil) {
                     model.joinHotspot()
                 }
+                hotspotFallbackPanel(info)
             }
 
             HStack(alignment: .bottom, spacing: 10) {
@@ -438,8 +561,8 @@ struct WifiCard: View {
                     VStack(alignment: .leading, spacing: 6) {
                         stepRow(1, "上电仪表，等待热点出现（约 20 秒）")
                         stepRow(2, "点「通过蓝牙读取车机 Wi-Fi 参数」拿到 SSID / 密码")
-                        stepRow(3, "点「加入热点」，系统弹窗选「加入」；App 会等待 Wi-Fi 关联并实测端口")
-                        stepRow(4, "若一直提示「没有 Wi-Fi 地址」：车机热点可能没在广播，到「设置 → 无线局域网」里看有没有该 SSID，没有就重新上电仪表")
+                        stepRow(3, "默认读取参数后自动加入热点，系统弹窗请点「加入」；App 会等待 Wi-Fi 关联并实测端口")
+                        stepRow(4, "自动加入失败时：密码自动复制，按面板提示点「打开 Wi-Fi 设置」手动连接；App 会在最多 45 秒内持续检测并继续验证")
                         stepRow(5, "若已连接但端口不通：车机可能没开 OTA 服务，或「设置 → 本 App → 本地网络」被关（点「权限设置」检查）")
                         stepRow(6, "点「测试连通」确认可达，之后即可刷固件或管理主题")
                     }
@@ -454,14 +577,75 @@ struct WifiCard: View {
         }
     }
 
+    private var autoJoinBinding: Binding<Bool> {
+        Binding(get: { model.autoJoinHotspotAfterRead },
+                set: { model.setAutoJoinHotspotAfterRead($0) })
+    }
+
+    @ViewBuilder
+    private func hotspotFallbackPanel(_ info: TftWifiInfo) -> some View {
+        if model.hotspotStage == .fallback || model.hotspotStage == .failed {
+            InsetPanel(tint: model.hotspotStage == .failed ? Palette.red : Palette.amber) {
+                VStack(alignment: .leading, spacing: 8) {
+                    Label(model.hotspotStage == .failed ? "自动连接失败 · 等待手动连接超时" : "自动连接热点未成功 · 请手动连接",
+                          systemImage: "exclamationmark.triangle.fill")
+                        .font(.footnote.weight(.semibold))
+                        .foregroundColor(model.hotspotStage == .failed ? Palette.red : Palette.amber)
+                    if let reason = model.hotspotFallbackReason, !reason.isEmpty {
+                        Text(reason)
+                            .font(.caption)
+                            .foregroundColor(Palette.textSecondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    KeyValueRow(key: "车机 SSID", value: info.ssid.isEmpty ? "(空)" : info.ssid, copyable: true)
+                    KeyValueRow(key: "Wi-Fi 密码", value: info.password.isEmpty ? "(空)" : info.password, copyable: true)
+                    if model.hotspotFallbackPasswordCopied && model.hotspotStage == .fallback {
+                        Label("密码已自动复制到剪贴板，可直接粘贴。", systemImage: "doc.on.clipboard.fill")
+                            .font(.caption)
+                            .foregroundColor(Palette.amber)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    if model.hotspotManualPollingActive {
+                        HStack(alignment: .top, spacing: 8) {
+                            ProgressView()
+                                .progressViewStyle(CircularProgressViewStyle(tint: Palette.toneB))
+                                .scaleEffect(0.75)
+                            Text("正在等待手动连接：检测到车机 Wi-Fi 地址后会自动验证 TCP，并继续刷新主题目录。")
+                                .font(.caption)
+                                .foregroundColor(Palette.textSecondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    } else if model.hotspotFallbackTimedOut {
+                        Text("等待手动连接超时。请点「打开 Wi-Fi 设置」手动连接后，再点「测试连通」或重新加入热点。")
+                            .font(.caption)
+                            .foregroundColor(Palette.textSecondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    AppButton(title: "打开 Wi-Fi 设置", icon: "wifi", tone: .accent, filled: true,
+                              accessibilityLabel: "打开 Wi-Fi 设置") {
+                        model.openWifiSettings()
+                    }
+                    AppButton(title: "重新加入热点", icon: "arrow.clockwise", tone: .secondary,
+                              disabled: model.wifiBusy || model.wifiConflictReason != nil,
+                              accessibilityLabel: "重新加入热点") {
+                        model.joinHotspot()
+                    }
+                }
+            }
+            .id("hotspot-fallback")
+        }
+    }
+
     @ViewBuilder
     private var wifiStatusView: some View {
         let status = model.wifiStatus
-        if status.contains("已就绪") {
+        if status.contains("已就绪") || status.contains("可刷机/可传主题") {
             MessageBanner(tone: .success, message: status)
-        } else if status.contains("失败") || status.contains("未连通") || status.contains("没有 Wi-Fi 地址") || status.contains("不可用") {
+        } else if status.contains("自动连接未成功") {
+            MessageBanner(tone: .warning, message: status)
+        } else if status.contains("失败") || status.contains("未连通") || status.contains("没有 Wi-Fi 地址") || status.contains("不可用") || status.contains("超时") || status.contains("跳过") {
             MessageBanner(tone: .error, message: status,
-                          guidance: "下一步：确认仪表已上电并广播热点，先点「测试连通」；若仍无法加入，点「复制密码」后在「打开 Wi-Fi 设置」中手动连接。")
+                          guidance: "下一步：确认仪表已上电并广播热点；自动加入失败时可点「打开 Wi-Fi 设置」手动连接，或复制密码后在系统 Wi-Fi 中连接。")
         } else {
             StatusRow(text: status, color: Palette.toneB, icon: "wifi")
         }

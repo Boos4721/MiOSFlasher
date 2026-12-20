@@ -231,6 +231,14 @@ final class AppModel: ObservableObject {
     @Published var tftPort = "16868"
     @Published var wifiStatus = "Wi-Fi 通道状态: 待建立"
     @Published var wifiBusy = false
+    /// 「读取后自动连接热点」默认开启。
+    @Published var autoJoinHotspotAfterRead = true
+    @Published private(set) var hotspotStage: HotspotAutoJoinStage = .idle
+    @Published private(set) var hotspotFailure: HotspotJoinClassification?
+    @Published private(set) var hotspotFallbackReason: String?
+    @Published private(set) var hotspotFallbackPasswordCopied = false
+    @Published private(set) var hotspotManualPollingActive = false
+    @Published private(set) var hotspotFallbackTimedOut = false
 
     // MARK: Firmware
     @Published var firmwareChoice: FirmwareChoice = AppModel.hasBundledMios ? .mios : .custom
@@ -275,6 +283,10 @@ final class AppModel: ObservableObject {
     private let session = VehicleSession()
     private let keyStore = PairingKeyStore()
     private let vehicleMemory = VehicleMemoryStore()
+    private let hotspotPreferences = HotspotAutoJoinStore()
+    private var hotspotMachine = HotspotAutoJoinMachine()
+    /// 刷机流水线（Item 3）可在热点连通后接管后续阶段；nil 时自动刷新主题目录。
+    var hotspotReadyHandler: (() -> Void)?
     private var logBuffer = LogBuffer(capacity: AppModel.maxLogLines)
     private var autoConnectAttemptedSerial: String?
     private var flashToken: CancelToken?
@@ -355,6 +367,7 @@ final class AppModel: ObservableObject {
         savedKeyCount = keyStore.count()
         rememberedVehicleSerial = vehicleMemory.rememberedSerial
         autoConnectRememberedVehicle = vehicleMemory.autoConnectEnabled
+        autoJoinHotspotAfterRead = hotspotPreferences.autoJoinEnabled
         log("miosflasher iOS v1.6.1 初始化完成")
         log(AppModel.hasBundledMios
             ? "内置固件 #1: mios-tft.bin (\(AppModel.miosAsset.expectedSize) B)"
@@ -907,6 +920,7 @@ final class AppModel: ObservableObject {
         tftIP = ""
         tftPort = "16868"
         wifiStatus = "Wi-Fi 通道状态: 待建立"
+        resetHotspotFlow()
         if !themeBusy {
             catalog = nil
             themeStage = "主题传输状态: 待命"
@@ -1047,6 +1061,65 @@ final class AppModel: ObservableObject {
 
     // MARK: - Wi-Fi
 
+    func setAutoJoinHotspotAfterRead(_ enabled: Bool) {
+        autoJoinHotspotAfterRead = enabled
+        hotspotPreferences.autoJoinEnabled = enabled
+        log(enabled ? "已开启「读取后自动连接热点」" : "已关闭「读取后自动连接热点」")
+    }
+
+    #if DEBUG
+    /// 截图/预览用：把热点状态机放到指定阶段，仅 DEBUG 构建存在。
+    func applyDemoHotspot(stage: HotspotAutoJoinStage,
+                          detail: String,
+                          fallbackReason: String? = nil,
+                          passwordCopied: Bool = false,
+                          manualPolling: Bool = false,
+                          timedOut: Bool = false,
+                          busy: Bool = false) {
+        hotspotStage = stage
+        hotspotFailure = nil
+        hotspotFallbackReason = fallbackReason
+        hotspotFallbackPasswordCopied = passwordCopied
+        hotspotManualPollingActive = manualPolling
+        hotspotFallbackTimedOut = timedOut
+        wifiBusy = busy
+        wifiStatus = hotspotStatusText(stage, detail: detail)
+    }
+    #endif
+
+    private func hotspotStatusText(_ stage: HotspotAutoJoinStage, detail: String) -> String {
+        switch stage {
+        case .idle:
+            return "Wi-Fi 通道状态: 待建立"
+        case .parametersRead:
+            return "Wi-Fi 通道状态: [已读取参数] \(detail)"
+        case .connecting:
+            return "Wi-Fi 通道状态: [正在连接热点] \(detail)"
+        case .verifying:
+            return "Wi-Fi 通道状态: [已连接/验证中] \(detail)"
+        case .ready:
+            return "Wi-Fi 通道状态: [可刷机/可传主题] \(detail)"
+        case .fallback:
+            return "Wi-Fi 通道状态: [已读取参数] 自动连接未成功，等待手动连接：\(detail)"
+        case .failed:
+            return "Wi-Fi 通道状态: [已读取参数] 等待手动连接超时：\(detail)"
+        }
+    }
+
+    private func syncHotspotStage() {
+        hotspotStage = hotspotMachine.stage
+        hotspotFailure = hotspotMachine.failure
+        hotspotManualPollingActive = hotspotMachine.manualPollingActive
+    }
+
+    private func resetHotspotFlow() {
+        hotspotMachine.reset()
+        hotspotFallbackReason = nil
+        hotspotFallbackPasswordCopied = false
+        hotspotFallbackTimedOut = false
+        syncHotspotStage()
+    }
+
     func readWifiInfo() {
         guard authenticated else {
             log("[ERR] 请先完成蓝牙连接与认证")
@@ -1057,27 +1130,59 @@ final class AppModel: ObservableObject {
             wifiStatus = "Wi-Fi 通道状态: \(reason)"
             return
         }
+        if let joiner = hotspotJoiner {
+            joiner.cancel()
+            hotspotJoiner = nil
+        }
+        resetHotspotFlow()
         wifiBusy = true
         wifiStatus = "Wi-Fi 通道状态: 正在读取车机 Wi-Fi 参数..."
         Task {
+            var startedAutoJoin = false
             do {
                 let info = try await session.readTftWifiInfo()
                 self.wifiInfo = info
                 self.tftIP = info.ip
                 self.tftPort = String(info.otaPort)
-                self.wifiStatus = "Wi-Fi 通道状态: 参数已读取，点「加入热点」连上车机 Wi-Fi，再点「测试连通」"
                 self.log("[Wi-Fi 信息] SSID: \(info.ssid.isEmpty ? "(空)" : info.ssid) | 密码: \(info.password.isEmpty ? "(空)" : "****") | IP: \(info.ip) | 端口: \(info.otaPort)")
+                let autoJoinWanted = self.hotspotMachine.parametersRead(autoJoinEnabled: self.autoJoinHotspotAfterRead)
+                self.syncHotspotStage()
+                let host = info.ip.trimmingCharacters(in: .whitespaces)
+                if autoJoinWanted {
+                    let eligible = HotspotAutoJoinPolicy.shouldAutoJoin(enabled: true,
+                                                                       ssid: info.ssid,
+                                                                       host: host,
+                                                                       port: info.otaPort)
+                    if !eligible {
+                        self.wifiStatus = self.hotspotStatusText(.parametersRead, detail: "已读取参数，但 SSID 为空或 IP/端口无效，无法自动连接热点；请检查后点「加入热点」")
+                        self.log("[WARN] 已读取参数，但 SSID 为空或 IP/端口无效，跳过自动连接热点")
+                    } else if self.operation != .wifi {
+                        let reason = self.conflictReason(for: .wifi) ?? "操作互斥锁被占用"
+                        self.wifiStatus = self.hotspotStatusText(.parametersRead, detail: "自动连接热点已跳过：\(reason)")
+                        self.log("[WARN] 自动连接热点已跳过：\(reason)")
+                    } else {
+                        self.wifiStatus = self.hotspotStatusText(.parametersRead, detail: "SSID \(info.ssid) · 即将自动连接热点...")
+                        self.log("[热点] 已读取参数，自动连接热点已开启，无需手动确认")
+                        self.startHotspotJoin(info: info, automatic: true)
+                        startedAutoJoin = true
+                    }
+                } else {
+                    self.wifiStatus = self.hotspotStatusText(.parametersRead, detail: "SSID \(info.ssid) · 自动连接热点已关闭；点「加入热点」或手动连接")
+                    self.log("已读取参数；「读取后自动连接热点」已关闭，等待手动加入热点")
+                }
             } catch {
                 self.wifiStatus = "读取车机 Wi-Fi 信息失败: \(error.localizedDescription)"
                 self.log("[ERR] \(error.localizedDescription)")
             }
-            self.wifiBusy = false
-            self.endOperation(.wifi)
+            if !startedAutoJoin {
+                self.wifiBusy = false
+                self.endOperation(.wifi)
+            }
         }
     }
 
-    /// 一键加入车机热点并实测是否真的连上（系统 API 需要签名带 HotspotConfiguration entitlement，
-    /// 失败时自动降级为「复制密码 + 打开无线局域网设置」）。
+    /// 一键加入车机热点并实测是否真的连上（系统 API 需要签名带 HotspotConfiguration entitlement）。
+    /// 自动/手动加入共用同一条状态机：失败时自动复制密码并进入手动兜底，有界轮询检测手动连接。
     func joinHotspot() {
         guard let info = wifiInfo, !info.ssid.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             wifiStatus = "Wi-Fi 通道状态: 还没有车机 SSID，请先点「通过蓝牙读取车机 Wi-Fi 参数」"
@@ -1089,17 +1194,64 @@ final class AppModel: ObservableObject {
             wifiStatus = "Wi-Fi 通道状态: \(reason)"
             return
         }
-        let host = tftIP.trimmingCharacters(in: .whitespaces)
-        let port = Int(tftPort.trimmingCharacters(in: .whitespaces)) ?? 16868
+        hotspotFallbackReason = nil
+        hotspotFallbackPasswordCopied = false
+        hotspotFallbackTimedOut = false
+        if hotspotMachine.stage == .idle || hotspotMachine.stage == .ready || hotspotMachine.stage == .failed {
+            hotspotMachine.parametersRead(autoJoinEnabled: autoJoinHotspotAfterRead)
+        }
+        startHotspotJoin(info: info, automatic: false)
+    }
+
+    private func startHotspotJoin(info: TftWifiInfo, automatic: Bool) {
+        let host = info.ip.trimmingCharacters(in: .whitespaces)
+        let port = info.otaPort
+        if let existing = hotspotJoiner {
+            existing.cancel()
+            hotspotJoiner = nil
+        }
+        hotspotMachine.beginConnecting()
+        syncHotspotStage()
+        hotspotFallbackReason = nil
+        hotspotFallbackPasswordCopied = false
+        hotspotFallbackTimedOut = false
         wifiBusy = true
-        wifiStatus = "Wi-Fi 通道状态: 正在请求加入车机热点 \(info.ssid) ..."
-        log("[热点] 请求加入 SSID=\(info.ssid)，随后等待 Wi-Fi 关联并实测 \(host):\(port)")
-        hotspotJoiner?.cancel()
+        wifiStatus = hotspotStatusText(.connecting, detail: "\(automatic ? "自动" : "")加入热点 \(info.ssid) → \(host):\(port) ...")
+        log("[热点] \(automatic ? "自动" : "手动")请求加入 SSID=\(info.ssid)，随后等待 Wi-Fi 关联并实测 \(host):\(port)")
+
         let joiner = HotspotJoiner()
-        joiner.onProgress = { [weak self] msg in
+        joiner.onProgress = { [weak self, weak joiner] msg in
             Task { @MainActor in
-                self?.log("[热点] \(msg)")
-                self?.wifiStatus = "Wi-Fi 通道状态: \(msg)"
+                guard let self, let joiner, self.hotspotJoiner === joiner else { return }
+                self.log("[热点] \(msg)")
+                if self.hotspotStage == .connecting || self.hotspotStage == .verifying {
+                    self.wifiStatus = self.hotspotStatusText(self.hotspotStage, detail: msg)
+                }
+            }
+        }
+        joiner.onAssociated = { [weak self, weak joiner] address in
+            Task { @MainActor in
+                guard let self, let joiner, self.hotspotJoiner === joiner else { return }
+                if self.hotspotMachine.stage == .fallback || self.hotspotMachine.stage == .failed {
+                    self.hotspotMachine.manualConnectionDetected()
+                } else {
+                    self.hotspotMachine.beginVerifying()
+                }
+                self.syncHotspotStage()
+                self.wifiStatus = self.hotspotStatusText(.verifying, detail: "检测到车机 Wi-Fi 地址 \(address)，正在验证 \(host):\(port)...")
+            }
+        }
+        joiner.onFallback = { [weak self, weak joiner] fallback in
+            Task { @MainActor in
+                guard let self, let joiner, self.hotspotJoiner === joiner else { return }
+                self.hotspotMachine.enterFallback(fallback.classification)
+                self.syncHotspotStage()
+                self.hotspotFallbackReason = fallback.reason
+                self.hotspotFallbackPasswordCopied = fallback.passwordCopied
+                self.hotspotFallbackTimedOut = false
+                let copiedText = fallback.passwordCopied ? "密码已自动复制；" : ""
+                self.wifiStatus = self.hotspotStatusText(.fallback, detail: "\(fallback.reason)。\(copiedText)点「打开 Wi-Fi 设置」手动连接 \(fallback.ssid)，App 将在最多 \(Int(fallback.timeout)) 秒内自动检测并继续")
+                self.log("[WARN] [热点] 自动加入未成功（\(fallback.reason)），进入手动兜底：已复制密码=\(fallback.passwordCopied)，等待手动连接最长时间 \(Int(fallback.timeout)) 秒")
             }
         }
         hotspotJoiner = joiner
@@ -1107,12 +1259,44 @@ final class AppModel: ObservableObject {
             Task { @MainActor in
                 guard let self, let joiner, self.hotspotJoiner === joiner else { return }
                 self.hotspotJoiner = nil
-                self.wifiBusy = false
-                self.endOperation(.wifi)
-                self.wifiStatus = "Wi-Fi 通道状态: \(outcome.message)"
-                self.log(outcome.joined ? "[热点] \(outcome.message)" : "[WARN] [热点] \(outcome.message)")
+                self.finishHotspotJoin(outcome: outcome, info: info, automatic: automatic)
             }
         }
+    }
+
+    private func finishHotspotJoin(outcome: HotspotJoiner.Outcome, info: TftWifiInfo, automatic: Bool) {
+        wifiBusy = false
+        endOperation(.wifi)
+        if outcome.joined {
+            hotspotMachine.reachable()
+            syncHotspotStage()
+            hotspotFallbackReason = nil
+            hotspotFallbackPasswordCopied = false
+            hotspotFallbackTimedOut = false
+            let address = outcome.address.map { " · 手机地址 \($0)" } ?? ""
+            wifiStatus = hotspotStatusText(.ready, detail: outcome.message + address)
+            log("[热点] 连通验证通过: \(outcome.message)")
+            continueAfterHotspotReady(info: info)
+        } else {
+            hotspotMachine.manualPollingTimedOut(outcome.classification)
+            syncHotspotStage()
+            hotspotFallbackTimedOut = true
+            hotspotFallbackReason = outcome.message
+            wifiStatus = hotspotStatusText(.failed, detail: outcome.message)
+            log("[WARN] [热点] 加入失败/等待手动连接超时: \(outcome.message)")
+        }
+    }
+
+    /// 热点连通后的统一出口：流水线在等待时由流水线继续；否则自动刷新主题目录。
+    private func continueAfterHotspotReady(info: TftWifiInfo) {
+        if let handler = hotspotReadyHandler {
+            hotspotReadyHandler = nil
+            handler()
+            return
+        }
+        guard !tftIP.trimmingCharacters(in: .whitespaces).isEmpty else { return }
+        log("[热点] 热点已就绪，自动刷新主题目录...")
+        refreshCatalog()
     }
 
     /// 打开本 App 的系统设置页，「本地网络」权限开关在那里。
