@@ -46,6 +46,7 @@ struct ContentView: View {
             UIDemo.applyIfNeeded(to: model)
             #if DEBUG
             SimulatorDebugCapture.shared.runIfRequested()
+            TourVideoExportProbe.runIfRequested()
             #endif
             model.autoCheckAppUpdateIfNeeded()
             model.autoCheckBundledThemeUpdatesIfNeeded()

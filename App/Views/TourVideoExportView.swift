@@ -6,7 +6,7 @@ private struct TourExportShareItem: Identifiable {
     let url: URL
 }
 
-/// F7 演示视频导出 MP4 面板：字幕开关、进度、取消、完成后分享。
+/// F7 演示视频导出 MP4 面板：帧率选择（30/60，默认 60）、字幕开关、进度、取消、完成后分享。
 struct TourVideoExportView: View {
     let themeName: String
     let themeData: Data
@@ -14,6 +14,8 @@ struct TourVideoExportView: View {
 
     @StateObject private var exporter = TourVideoExporter()
     @State private var includeCaptions = true
+    /// 帧率选择持久化（演示视频与路测合成共用，默认 60）。
+    @AppStorage(VideoExportFPSPreference.storageKey) private var fpsRaw = TourVideoFPS.defaultValue.rawValue
     @State private var shareItem: TourExportShareItem?
     @State private var savingToPhotos = false
     @State private var savedToPhotos = false
@@ -22,6 +24,8 @@ struct TourVideoExportView: View {
     @State private var saveToastTask: Task<Void, Never>?
     @State private var photoAlert: PhotoSaveAlert?
     @Environment(\.dismiss) private var dismiss
+
+    private var fps: TourVideoFPS { TourVideoFPS.normalized(fpsRaw) }
 
     var body: some View {
         ZStack {
@@ -40,10 +44,11 @@ struct TourVideoExportView: View {
                     }
                     if !exporter.isExporting && exporter.outputURL == nil {
                         AppButton(title: "开始导出", icon: "square.and.arrow.up.on.square",
-                                  tone: .accent, filled: true, disabled: !includeCaptions && false) {
+                                  tone: .accent, filled: true) {
                             exporter.export(themeData: themeData,
                                             themeTitle: themeName,
-                                            includeCaptions: includeCaptions)
+                                            includeCaptions: includeCaptions,
+                                            fps: fps.rawValue)
                         }
                     }
                     AppButton(title: "关闭", icon: "xmark", tone: .neutral) {
@@ -87,7 +92,7 @@ struct TourVideoExportView: View {
                     .font(.headline)
                     .foregroundColor(Palette.text)
                     .lineLimit(2)
-                Text("固定 dt 步进 · H.264 854×480 @ 30fps · 约 45 秒")
+                Text("固定 dt 步进 · H.264 854×480 @ \(fps.rawValue)fps · 约 \(Int(TourVideoPlan(fps: fps.rawValue).duration.rounded())) 秒")
                     .font(.caption)
                     .foregroundColor(Palette.textSecondary)
             }
@@ -108,6 +113,7 @@ struct TourVideoExportView: View {
 
     private var optionsCard: some View {
         VStack(alignment: .leading, spacing: 10) {
+            fpsPicker
             Toggle(isOn: $includeCaptions) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("烧录场景字幕")
@@ -119,15 +125,17 @@ struct TourVideoExportView: View {
                 }
             }
             .tint(Palette.toneA)
-            let plan = TourVideoPlan(includeCaptions: includeCaptions)
+            let plan = TourVideoPlan(fps: fps.rawValue, includeCaptions: includeCaptions)
             InsetPanel {
                 VStack(alignment: .leading, spacing: 4) {
+                    KeyValueRow(key: "帧率", value: "\(plan.fps) fps（固定步长 dt = 1/\(plan.fps) 秒）")
                     KeyValueRow(key: "帧数", value: "\(plan.frameCount) 帧")
                     KeyValueRow(key: "时长", value: String(format: "%.2f 秒", plan.duration))
                     KeyValueRow(key: "分辨率", value: "\(TourVideoPlan.width) × \(TourVideoPlan.height) @ \(plan.fps) fps")
                     KeyValueRow(key: "场景", value: "\(plan.sceneCount) 幕 × \(String(format: "%.0f", plan.sceneDuration)) 秒")
                 }
             }
+            .accessibilityIdentifier("tour-export-plan-summary")
             Text("导出在本地离线完成，不会连接车辆或网络；完成前可随时取消并清理临时文件。")
                 .font(.caption2)
                 .foregroundColor(Palette.muted)
@@ -137,6 +145,65 @@ struct TourVideoExportView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(RoundedRectangle(cornerRadius: Layout.cardRadius, style: .continuous).fill(Palette.surface))
         .overlay(RoundedRectangle(cornerRadius: Layout.cardRadius, style: .continuous).stroke(Palette.border, lineWidth: 1))
+    }
+
+    private var fpsPicker: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("导出帧率")
+                .font(.footnote.weight(.semibold))
+                .foregroundColor(Palette.text)
+            HStack(spacing: 8) {
+                ForEach(TourVideoFPS.allCases) { option in
+                    fpsOptionButton(option)
+                }
+            }
+            Text(fps == .fps60
+                 ? "默认 60 fps：动作更流畅，文件更大、导出稍慢；导出后读回视频轨道验证帧率。"
+                 : "30 fps：文件更小、导出更快；动作流畅度略低于 60 fps。")
+                .font(.caption2)
+                .foregroundColor(Palette.textSecondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .accessibilityIdentifier("tour-export-fps-picker")
+    }
+
+    private func fpsOptionButton(_ option: TourVideoFPS) -> some View {
+        let selected = fps == option
+        return Button {
+            fpsRaw = option.rawValue
+        } label: {
+            HStack(spacing: 8) {
+                Image(systemName: selected ? "largecircle.fill.circle" : "circle")
+                    .font(.footnote)
+                    .foregroundColor(selected ? Palette.toneA : Palette.muted)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(option.title)
+                        .font(.footnote.weight(.semibold))
+                        .foregroundColor(Palette.text)
+                    Text(option.detail)
+                        .font(.caption2)
+                        .foregroundColor(option == .fps30 ? Palette.green : Palette.textSecondary)
+                        .lineLimit(2)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(10)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(
+                RoundedRectangle(cornerRadius: Layout.innerRadius, style: .continuous)
+                    .fill(selected ? Palette.toneA.opacity(0.13) : Palette.surfaceInset)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: Layout.innerRadius, style: .continuous)
+                    .stroke(selected ? Palette.toneA.opacity(0.55) : Palette.border, lineWidth: 1)
+            )
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(PressableButtonStyle())
+        .accessibilityIdentifier("tour-export-fps-\(option.rawValue)")
+        .accessibilityLabel("\(option.title)，\(option.detail)")
+        .accessibilityAddTraits(selected ? [.isSelected] : [])
     }
 
     private func exportingCard(_ progress: TourExportProgress) -> some View {
@@ -190,7 +257,8 @@ struct TourVideoExportView: View {
                     savedToPhotos = false
                     exporter.export(themeData: themeData,
                                     themeTitle: themeName,
-                                    includeCaptions: includeCaptions)
+                                    includeCaptions: includeCaptions,
+                                    fps: fps.rawValue)
                 }
             }
             if let saveToast = saveToast {

@@ -4,7 +4,7 @@ import UIKit
 import MiOSFlasherCore
 
 /// F7 演示视频 MP4 导出：固定 dt 步进（与 captureFrame 同一确定性路径），
-/// AVAssetWriter H.264 854×480 @ 30fps，可选烧录场景字幕，支持取消与临时文件清理。
+/// AVAssetWriter H.264 854×480 @ 所选帧率（30/60，默认 60），可选烧录场景字幕，支持取消与临时文件清理。
 @MainActor
 final class TourVideoExporter: ObservableObject {
     @Published private(set) var progress: TourExportProgress?
@@ -34,10 +34,14 @@ final class TourVideoExporter: ObservableObject {
     }
 
     /// Export the scripted preview tour from the already-loaded theme data.
+    /// `fps` 贯穿全程：VM 固定步长 dt = 1/fps，AVAssetWriter 时间刻度 = fps。
+    /// `maxFrames` 仅用于 DEBUG 读回验证（导出短片段）。
     func export(themeData: Data,
                 themeTitle: String,
                 includeCaptions: Bool,
-                startAtScene: PreviewTourScene? = nil) {
+                fps: Int = TourVideoPlan.fps,
+                startAtScene: PreviewTourScene? = nil,
+                maxFrames: Int? = nil) {
         guard !isExporting else { return }
         isExporting = true
         cancelled = false
@@ -57,11 +61,13 @@ final class TourVideoExporter: ObservableObject {
                 var base = ThemeSimulatorState.cockpitDefault
                 base.applyDockLayout(layout)
                 let plan = TourVideoPlan(steps: PreviewTour.buildSteps(baseState: base),
+                                         fps: fps,
                                          includeCaptions: includeCaptions)
                 self.progress = TourExportProgress(plan: plan)
                 self.beginWriting(plan: plan,
                                   baseState: base,
                                   startAtScene: startAtScene,
+                                  maxFrames: maxFrames,
                                   engine: engine,
                                   themeTitle: themeTitle)
             }
@@ -71,6 +77,7 @@ final class TourVideoExporter: ObservableObject {
     private func beginWriting(plan: TourVideoPlan,
                               baseState: ThemeSimulatorState,
                               startAtScene: PreviewTourScene?,
+                              maxFrames: Int?,
                               engine: ThemeSimulatorEngine,
                               themeTitle: String) {
         let safeTitle = themeTitle.replacingOccurrences(of: "/", with: "_")
@@ -122,7 +129,11 @@ final class TourVideoExporter: ObservableObject {
             engine.resetCaptureSession { [weak self] _ in
                 Task { @MainActor in
                     guard let self, !self.cancelled else { return }
-                    self.frameIndexLoop(plan: plan, tour: tour, engine: engine, frame: 0)
+                    self.frameIndexLoop(plan: plan,
+                                        tour: tour,
+                                        engine: engine,
+                                        frame: 0,
+                                        maxFrames: maxFrames)
                 }
             }
         } catch {
@@ -133,12 +144,14 @@ final class TourVideoExporter: ObservableObject {
     private func frameIndexLoop(plan: TourVideoPlan,
                                 tour: PreviewTour,
                                 engine: ThemeSimulatorEngine,
-                                frame: Int) {
+                                frame: Int,
+                                maxFrames: Int? = nil) {
         guard !cancelled else {
             finishCancelled()
             return
         }
-        guard frame < plan.frameCount else {
+        let lastFrame = maxFrames.map { min(plan.frameCount, max(1, $0)) } ?? plan.frameCount
+        guard frame < lastFrame else {
             finishWriting(plan: plan)
             return
         }
@@ -149,7 +162,7 @@ final class TourVideoExporter: ObservableObject {
         // Back-pressure: wait until the writer can accept more samples.
         if !writerInput.isReadyForMoreMediaData {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.005) { [weak self] in
-                self?.frameIndexLoop(plan: plan, tour: tour, engine: engine, frame: frame)
+                self?.frameIndexLoop(plan: plan, tour: tour, engine: engine, frame: frame, maxFrames: maxFrames)
             }
             return
         }
@@ -174,13 +187,13 @@ final class TourVideoExporter: ObservableObject {
                     self.fail("第 \(frame) 帧渲染失败")
                     return
                 }
-                let time = CMTime(value: CMTimeValue(frame), timescale: CMTimeScale(plan.fps))
+                let time = plan.presentationTime(forFrame: frame)
                 if !adaptor.append(buffer, withPresentationTime: time) {
                     self.fail(self.writer?.error?.localizedDescription ?? "写入帧失败")
                     return
                 }
                 self.progress?.advanceFrame()
-                self.frameIndexLoop(plan: plan, tour: mutableTour, engine: engine, frame: frame + 1)
+                self.frameIndexLoop(plan: plan, tour: mutableTour, engine: engine, frame: frame + 1, maxFrames: maxFrames)
             }
         }
     }
@@ -294,3 +307,103 @@ final class TourVideoExporter: ObservableObject {
         }
     }
 }
+
+#if DEBUG
+/// DEBUG 读回验证：环境变量 `MIOS_TOUR_EXPORT_PROBE=30|60|both` 时，
+/// 用真实 TourVideoExporter（WKWebView VM 固定步进 + AVAssetWriter）导出 1 秒短片，
+/// 再用 `TourVideoFileProbe` 读回 AVAsset 轨道帧率与帧数，写入 Documents/tour_probe_<fps>.json。
+@MainActor
+enum TourVideoExportProbe {
+    private static var running = false
+    private static var retainedExporters: [TourVideoExporter] = []
+
+    static func runIfRequested() {
+        let env = ProcessInfo.processInfo.environment
+        guard let spec = env["MIOS_TOUR_EXPORT_PROBE"], !spec.isEmpty, !running else { return }
+        running = true
+        let fpsList: [Int]
+        switch spec {
+        case "both": fpsList = [30, 60]
+        case "30": fpsList = [30]
+        case "60": fpsList = [60]
+        default: fpsList = [Int(spec) ?? TourVideoPlan.fps]
+        }
+        Task { @MainActor in
+            for fps in fpsList {
+                await runOne(fps: fps)
+            }
+            running = false
+        }
+    }
+
+    private static func runOne(fps: Int) async {
+        let fm = FileManager.default
+        guard let docs = fm.urls(for: .documentDirectory, in: .userDomainMask).first else { return }
+        // 默认 1 秒短片（30fps => 30 帧，60fps => 60 帧）；`MIOS_TOUR_EXPORT_PROBE_SECONDS` 可导出更长片段测耗时。
+        let seconds = max(1, Int(ProcessInfo.processInfo.environment["MIOS_TOUR_EXPORT_PROBE_SECONDS"] ?? "1") ?? 1)
+        let frames = fps * seconds
+        guard let themeURL = AppModel.effectiveBuiltinThemeURL(for: .minimal),
+              let themeData = try? Data(contentsOf: themeURL) else {
+            writeResult(["fps": fps, "passed": false, "error": "内置主题不可用"], docs: docs)
+            return
+        }
+        let exporter = TourVideoExporter()
+        retainedExporters.append(exporter)
+        exporter.export(themeData: themeData,
+                        themeTitle: "probe",
+                        includeCaptions: false,
+                        fps: fps,
+                        maxFrames: frames)
+        let start = Date()
+        while exporter.isExporting, Date().timeIntervalSince(start) < 120 {
+            try? await Task.sleep(nanoseconds: 200_000_000)
+        }
+        let exportSeconds = Date().timeIntervalSince(start)
+        guard let url = exporter.outputURL else {
+            writeResult(["fps": fps, "passed": false, "error": exporter.errorMessage ?? "导出失败"], docs: docs)
+            retainedExporters.removeAll { $0 === exporter }
+            return
+        }
+        do {
+            let info = try TourVideoFileProbe.inspect(url: url)
+            let fpsMatched = abs(Double(info.nominalFrameRate) - Double(fps)) < 1.0
+            let countMatched = info.frameCount == frames
+            let durationMatched = abs(info.durationSeconds - Double(frames) / Double(fps)) < 0.05
+            let result: [String: Any] = [
+                "fps": fps,
+                "expectedFrames": frames,
+                "nominalFrameRate": Double(info.nominalFrameRate),
+                "frameCount": info.frameCount,
+                "durationSeconds": info.durationSeconds,
+                "width": info.naturalWidth,
+                "height": info.naturalHeight,
+                "timescale": info.timescale,
+                "fpsMatched": fpsMatched,
+                "countMatched": countMatched,
+                "durationMatched": durationMatched,
+                "fileBytes": (try? fm.attributesOfItem(atPath: url.path)[.size] as? Int) ?? 0,
+                "exportSeconds": exportSeconds,
+                "passed": fpsMatched && countMatched && durationMatched,
+            ]
+            writeResult(result, docs: docs)
+            // 留存验证文件到 Documents 便于事后检查
+            let kept = docs.appendingPathComponent("tour_probe_\(fps).mp4")
+            try? fm.removeItem(at: kept)
+            try? fm.copyItem(at: url, to: kept)
+        } catch {
+            writeResult(["fps": fps, "passed": false, "error": error.localizedDescription], docs: docs)
+        }
+        exporter.cleanupTempFile()
+        retainedExporters.removeAll { $0 === exporter }
+    }
+
+    private static func writeResult(_ result: [String: Any], docs: URL) {
+        let fps = result["fps"] ?? 0
+        let url = docs.appendingPathComponent("tour_probe_\(fps).json")
+        if let data = try? JSONSerialization.data(withJSONObject: result,
+                                                  options: [.prettyPrinted, .sortedKeys]) {
+            try? data.write(to: url, options: .atomic)
+        }
+    }
+}
+#endif
