@@ -19,6 +19,11 @@ final class FakeRpcChannel: RpcChannel {
     var uploadedBytes = [UInt8]()
     var calls: [UInt8] = []
     var abortSlots: [Int] = []
+    var selectedSlots: [Int] = []
+    var beginSlot = -1
+    private var beginAutoActivate = true
+    var failSelectForSlot: Int?
+    var ignoreSelectSlotChange = false
 
     init(label: String = "TCP 16869") {
         self.label = label
@@ -72,6 +77,8 @@ final class FakeRpcChannel: RpcChannel {
                             offset: 0, length: 512, crc: catalogSeq, body: slots)
         case .begin:
             if let error = beginError { throw error }
+            beginSlot = slot
+            beginAutoActivate = slot != 0
             if beginStatus != 0 {
                 return response(op: op, slot: assignedSlot, status: beginStatus, reqId: reqId, offset: 0, length: 0, crc: 0, body: [])
             }
@@ -91,11 +98,17 @@ final class FakeRpcChannel: RpcChannel {
                 return response(op: op, slot: assignedSlot, status: commitStatus, reqId: reqId, offset: 0, length: 0, crc: 0, body: [])
             }
             installedSlot = slot
-            activeSlot = slot
+            if beginAutoActivate { activeSlot = slot }
             return response(op: op, slot: activeSlot, status: 0, reqId: reqId, offset: installedSlot, length: 0, crc: 0, body: [])
         case .select:
-            activeSlot = slot
-            return response(op: op, slot: slot, status: 0, reqId: reqId, offset: 0, length: 0, crc: catalogSeq, body: [])
+            selectedSlots.append(slot)
+            if failSelectForSlot == slot {
+                throw NinebotError.transport("select slot \(slot) failed")
+            }
+            if !ignoreSelectSlotChange {
+                activeSlot = slot
+            }
+            return response(op: op, slot: activeSlot, status: 0, reqId: reqId, offset: 0, length: 0, crc: catalogSeq, body: [])
         case .abort:
             abortSlots.append(slot)
             return response(op: op, slot: slot, status: 0, reqId: reqId, offset: 0, length: 0, crc: 0, body: [])

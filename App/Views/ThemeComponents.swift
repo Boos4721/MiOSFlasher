@@ -289,13 +289,24 @@ struct BuiltinThemeCard: View {
                 }
                 Spacer(minLength: 0)
             }
-            AppButton(title: "一键上传并启用",
-                      icon: "arrow.up.circle.fill",
-                      tone: .accent,
-                      filled: true,
-                      disabled: model.themeBusy || !hostReady || model.themeConflictReason != nil,
-                      accessibilityLabel: "一键上传并启用 \(theme.title) 内置主题") {
-                model.uploadTheme(builtinTheme: theme)
+            AdaptiveActionRow {
+                AppButton(title: "一键启用",
+                          icon: "bolt.fill",
+                          tone: .accent,
+                          filled: true,
+                          disabled: model.themeBusy || !hostReady || model.themeConflictReason != nil,
+                          accessibilityLabel: "一键启用 \(theme.title) 内置主题") {
+                    model.enableThemeOneTap(builtinTheme: theme)
+                }
+                AppButton(title: "手动上传",
+                          icon: "arrow.up.circle",
+                          tone: .secondary,
+                          compact: true,
+                          expand: false,
+                          disabled: model.themeBusy || !hostReady || model.themeConflictReason != nil,
+                          accessibilityLabel: "手动上传并启用 \(theme.title) 内置主题") {
+                    model.uploadTheme(builtinTheme: theme)
+                }
             }
         }
         .padding(14)

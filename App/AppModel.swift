@@ -1676,6 +1676,103 @@ final class AppModel: ObservableObject {
         startThemeUpload(source: .file(entry))
     }
 
+    /// 一键启用内置主题：切回内置槽位 -> 上传 -> 激活新槽位 -> 刷新目录并确认。
+    func enableThemeOneTap(builtinTheme: BuiltinTheme) {
+        startThemeOneTap(source: .builtin(builtinTheme))
+    }
+
+    /// 一键启用本机 .ntm 主题文件。
+    func enableThemeOneTap(file entry: ThemeFileEntry) {
+        startThemeOneTap(source: .file(entry))
+    }
+
+    private func startThemeOneTap(source: ThemeUploadSource) {
+        let host = tftIP.trimmingCharacters(in: .whitespaces)
+        guard !host.isEmpty, !themeBusy else { return }
+        guard beginOperation(.theme) else {
+            let reason = rejectOperation(.theme, action: "一键启用主题")
+            self.themeFailed = true
+            self.themeProgress = 0
+            self.themeStage = "一键启用失败: \(reason)"
+            return
+        }
+        let importedData = importedThemeData
+        let importedName = importedThemeName
+        themeBusy = true
+        themeFailed = false
+        themeProgress = 0
+        themeStage = "一键启用: 正在准备主题包..."
+        Task {
+            let loadOutcome = await Task.detached(priority: .userInitiated) {
+                AppModel.loadThemeSource(source, importedData: importedData, importedName: importedName)
+            }.value
+            let loaded: LoadedTheme
+            switch loadOutcome {
+            case .success(let value):
+                loaded = value
+            case .failure(let message):
+                self.themeBusy = false
+                self.endOperation(.theme)
+                self.themeFailed = true
+                self.themeProgress = 0
+                self.themeStage = "一键启用失败: \(message)"
+                self.log("[ERR] 一键启用失败: \(message)")
+                return
+            }
+            if case .file(let entry) = source {
+                self.importedThemeData = loaded.data
+                self.importedThemeName = entry.fileName
+                self.importedThemePath = entry.path
+            }
+            self.log("一键启用开始: \(loaded.info.displayLabel) | \(loaded.info.size) B | CRC \(loaded.info.crcLabel)")
+            let data = loaded.data
+            let label = loaded.label
+            let outcome = await Task.detached(priority: .userInitiated) { () -> (ThemeOneTapOutcome, MthClient.Catalog?) in
+                do {
+                    let package = try NtmPackage.validate(data)
+                    let client = try self.makeThemeClient(host: host)
+                    defer { client.close() }
+                    let throttle = ProgressThrottle()
+                    return client.enableOneTap(package: package, data: data) { offset, total, message in
+                        let percent = total > 0 ? offset * 100 / total : 0
+                        let isStageMessage = !message.hasPrefix("已上传")
+                        guard throttle.shouldEmit(percent: percent, force: isStageMessage) else { return }
+                        Task { @MainActor [weak self] in
+                            guard let self else { return }
+                            self.themeProgress = total > 0 ? Double(offset) / Double(total) : 0
+                            self.themeStage = message
+                        }
+                    }
+                } catch {
+                    return (.failure(step: .upload, reason: error.localizedDescription), nil)
+                }
+            }.value
+            self.themeBusy = false
+            self.endOperation(.theme)
+            if let catalog = outcome.1 {
+                self.catalog = catalog
+            }
+            switch outcome.0 {
+            case .success(let slot, let label):
+                self.themeProgress = 1
+                self.themeFailed = false
+                self.themeStage = "一键启用成功: \(label) -> 槽位 #\(slot)"
+                self.log("一键启用成功: \(label) -> 槽位 #\(slot)")
+            case .uploadedButUnverified(let slot, let reason):
+                self.themeFailed = true
+                self.themeProgress = 1
+                self.themeStage = reason
+                let slotText = slot.map { "#\($0)" } ?? "未知"
+                self.log("[WARN] 主题已上传但未确认启用 (槽位 \(slotText)): \(reason)")
+            case .failure(let step, let reason):
+                self.themeFailed = true
+                self.themeProgress = 0
+                self.themeStage = "一键启用失败[\(step.title)]: \(reason)"
+                self.log("[ERR] 一键启用失败[\(step.title)]: \(reason)")
+            }
+        }
+    }
+
     nonisolated private static func loadThemeSource(_ source: ThemeUploadSource,
                                                     importedData: [UInt8]?,
                                                     importedName: String?) -> ThemeLoadOutcome {

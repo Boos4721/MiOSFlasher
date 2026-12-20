@@ -174,6 +174,7 @@ struct LocalThemeFileCard: View {
     let busy: Bool
     let uploadDisabled: Bool
     let validating: Bool
+    let onOneTap: () -> Void
     let onUpload: () -> Void
     let onValidate: () -> Void
     let onRename: () -> Void
@@ -260,23 +261,31 @@ struct LocalThemeFileCard: View {
                 }
             }
 
-            HStack(spacing: 8) {
-                AppButton(title: entry.isValid ? "上传并启用" : "校验无效",
-                          icon: "arrow.up.circle.fill",
+            AdaptiveActionRow {
+                AppButton(title: "一键启用",
+                          icon: "bolt.fill",
                           tone: entry.isValid ? .accent : .danger,
                           filled: entry.isValid,
                           compact: true,
+                          expand: true,
+                          disabled: uploadBlocked,
+                          accessibilityLabel: "一键启用 \(entry.displayName)") {
+                    onOneTap()
+                }
+                AppButton(title: "手动上传",
+                          icon: "arrow.up.circle",
+                          tone: .secondary,
+                          compact: true,
                           expand: false,
                           disabled: uploadBlocked,
-                          accessibilityLabel: "上传并启用 \(entry.displayName)") {
+                          accessibilityLabel: "手动上传并启用 \(entry.displayName)") {
                     onUpload()
                 }
-                Spacer(minLength: 0)
-                Text("左滑或 ⋯ 更多操作")
-                    .font(.caption2)
-                    .foregroundColor(Palette.muted)
-                    .lineLimit(1)
             }
+            Text("一键启用：切回内置槽位 → 上传 → 激活新槽位 → 刷新目录确认。左滑或 ⋯ 更多操作。")
+                .font(.caption2)
+                .foregroundColor(Palette.muted)
+                .fixedSize(horizontal: false, vertical: true)
         }
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -295,9 +304,16 @@ struct LocalThemeFileCard: View {
     private var actionMenu: some View {
         Menu {
             Button {
+                onOneTap()
+            } label: {
+                Label("一键启用", systemImage: "bolt.fill")
+            }
+            .disabled(uploadBlocked)
+
+            Button {
                 onUpload()
             } label: {
-                Label("上传并启用", systemImage: "arrow.up.circle.fill")
+                Label("手动上传并启用", systemImage: "arrow.up.circle.fill")
             }
             .disabled(uploadBlocked)
 

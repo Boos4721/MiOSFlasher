@@ -334,6 +334,7 @@ struct ThemeManagerView: View {
                                            busy: model.themeBusy,
                                            uploadDisabled: !hasHost || model.themeBusy || model.themeConflictReason != nil,
                                            validating: validatingFileID == entry.path,
+                                           onOneTap: { model.enableThemeOneTap(file: entry) },
                                            onUpload: { model.uploadThemeFile(entry) },
                                            onValidate: { validateThemeFile(entry) },
                                            onRename: { renameTarget = entry },
@@ -552,8 +553,13 @@ struct ThemeTransferCard: View {
     var body: some View {
         Group {
             if model.themeFailed {
-                MessageBanner(tone: .error, message: model.themeStage,
-                              title: "主题操作未完成", guidance: guidance)
+                let unverified = model.themeStage.contains("核验不一致")
+                    || model.themeStage.contains("已上传到槽位")
+                    || model.themeStage.contains("已上传但未确认")
+                MessageBanner(tone: unverified ? .warning : .error,
+                              message: model.themeStage,
+                              title: unverified ? "主题已上传但未确认启用" : "主题操作未完成",
+                              guidance: guidance)
             } else if model.themeBusy {
                 VStack(alignment: .leading, spacing: 8) {
                     HStack(alignment: .top, spacing: 8) {
@@ -589,8 +595,8 @@ struct ThemeTransferCard: View {
         if stage.contains("超过") || stage.contains("上限") {
             return "下一步：请选择不超过车机单包上限的 .ntm 主题包后重试。"
         }
-        if stage.contains("核验不一致") {
-            return "下一步：点「刷新目录」确认车机当前槽位与激活状态，再决定是否重新上传。"
+        if stage.contains("核验不一致") || stage.contains("已上传到槽位") || stage.contains("已上传但未确认") {
+            return "下一步：主题可能已写入槽位但尚未确认启用。点「刷新目录」核对当前槽位并手动启用，或重新点「一键启用」。"
         }
         if stage.contains("连接") || stage.contains("16869") || stage.contains("UDP") || stage.contains("TCP") {
             return "下一步：确认已加入车机热点，并在「刷机」页点「测试连通」确认 IP/端口可达；若刚刷完固件，请重新读取 Wi-Fi 参数后再试。"
