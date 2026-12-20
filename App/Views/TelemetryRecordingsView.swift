@@ -17,21 +17,37 @@ struct TelemetryRecordingsView: View {
     var body: some View {
         ZStack {
             Palette.bg.ignoresSafeArea()
-            ScrollView {
-                VStack(alignment: .leading, spacing: 12) {
-                    header
-                    honestCopyCard
-                    liveSessionCard
-                    liveCoPilotCard
-                    discoveryScanCard
-                    gpsCard
-                    recordingsSection
-                    AppButton(title: "关闭", icon: "xmark", tone: .neutral) {
-                        dismiss()
+            ScrollViewReader { proxy in
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 12) {
+                        header
+                        honestCopyCard
+                        liveSessionCard
+                        liveCoPilotCard
+                        discoveryScanCard
+                            .id("telemetry-discovery-scan")
+                        gpsCard
+                        recordingsSection
+                        AppButton(title: "关闭", icon: "xmark", tone: .neutral) {
+                            dismiss()
+                        }
                     }
+                    .padding(Layout.screenPadding)
+                    .padding(.bottom, 12)
                 }
-                .padding(Layout.screenPadding)
-                .padding(.bottom, 12)
+                .onAppear {
+                    #if DEBUG
+                    // DEBUG-only: bring the discovery scan card into view for demo screenshots.
+                    let demo = ProcessInfo.processInfo.environment["MIOS_UI_DEMO_TELEMETRY_DEMO"] ?? ""
+                    if demo.hasPrefix("scan") {
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
+                            withAnimation(nil) {
+                                proxy.scrollTo("telemetry-discovery-scan", anchor: .top)
+                            }
+                        }
+                    }
+                    #endif
+                }
             }
         }
         .onAppear {
