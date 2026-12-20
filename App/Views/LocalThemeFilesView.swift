@@ -1,0 +1,568 @@
+import SwiftUI
+import UIKit
+import MiOSFlasherCore
+
+enum ThemeFileDateText {
+    private static let formatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.dateStyle = .medium
+        formatter.timeStyle = .short
+        return formatter
+    }()
+
+    static func format(_ date: Date) -> String {
+        if date == .distantPast { return "未知" }
+        return formatter.string(from: date)
+    }
+}
+
+// MARK: - Management toolbar
+
+struct LocalThemeFilesToolbarCard: View {
+    @EnvironmentObject private var model: AppModel
+    @Binding var showThemePicker: Bool
+    @Binding var searchText: String
+    @Binding var sortOrder: ThemeFileSortOrder
+
+    private var summary: ThemeFileSummary {
+        ThemeFileList.summary(model.localThemeFiles)
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(alignment: .center, spacing: 8) {
+                HStack(spacing: 6) {
+                    StatusBadge(text: "\(summary.count) 个文件", icon: "doc.on.doc", color: Palette.blue)
+                    StatusBadge(text: "共 \(FileSizeText.format(summary.totalBytes))",
+                                icon: "internaldrive",
+                                color: Palette.textSecondary)
+                }
+                Spacer(minLength: 4)
+                Button {
+                    model.refreshLocalThemeFiles()
+                } label: {
+                    HStack(spacing: 4) {
+                        if model.localThemeFilesLoading {
+                            ProgressView()
+                                .progressViewStyle(CircularProgressViewStyle(tint: Palette.blue))
+                                .scaleEffect(0.65)
+                        } else {
+                            Image(systemName: "arrow.clockwise")
+                                .font(.caption.weight(.semibold))
+                        }
+                        Text(model.localThemeFilesLoading ? "扫描中" : "刷新")
+                            .font(.caption.weight(.semibold))
+                    }
+                    .foregroundColor(Palette.blue)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 7)
+                    .frame(minHeight: 32)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(PressableButtonStyle())
+                .disabled(model.localThemeFilesLoading)
+                .accessibilityLabel("刷新本机主题文件列表")
+            }
+
+            AppButton(title: "选择本地 .ntm 主题包", icon: "square.and.arrow.down", tone: .accent, filled: true) {
+                model.log("正在打开系统文件选择器…")
+                showThemePicker = true
+            }
+
+            if !model.localThemeFiles.isEmpty {
+                searchField
+                sortRow
+            }
+
+            Text("导入会复制到 Documents；重名时保留两份并追加时间戳后缀（如 name-20261220-1507.ntm）。")
+                .font(.caption)
+                .foregroundColor(Palette.muted)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(Layout.cardPadding)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: Layout.cardRadius, style: .continuous).fill(Palette.surface))
+        .overlay(RoundedRectangle(cornerRadius: Layout.cardRadius, style: .continuous).stroke(Palette.border, lineWidth: 1))
+    }
+
+    private var searchField: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "magnifyingglass")
+                .font(.footnote.weight(.semibold))
+                .foregroundColor(Palette.textSecondary)
+            TextField("搜索名称、文件名或 slug", text: $searchText)
+                .font(.subheadline)
+                .foregroundColor(Palette.text)
+                .autocorrectionDisabled()
+                .textInputAutocapitalization(.never)
+                .submitLabel(.search)
+                .accessibilityLabel("搜索本机主题文件")
+            if !searchText.isEmpty {
+                Button {
+                    searchText = ""
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .font(.footnote)
+                        .foregroundColor(Palette.textSecondary)
+                        .frame(width: 32, height: 32)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(PressableButtonStyle())
+                .accessibilityLabel("清除本机主题文件搜索")
+            }
+        }
+        .padding(.leading, 10)
+        .padding(.trailing, searchText.isEmpty ? 10 : 4)
+        .padding(.vertical, 6)
+        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Palette.surfaceInset))
+        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(Palette.border, lineWidth: 1))
+    }
+
+    private var sortRow: some View {
+        HStack(spacing: 8) {
+            Text("排序")
+                .font(.caption)
+                .foregroundColor(Palette.textSecondary)
+            Menu {
+                ForEach(ThemeFileSortOrder.allCases) { order in
+                    Button {
+                        sortOrder = order
+                    } label: {
+                        Label(order.title, systemImage: sortOrder == order ? "checkmark" : order.systemImage)
+                    }
+                }
+            } label: {
+                HStack(spacing: 4) {
+                    Image(systemName: sortOrder.systemImage)
+                        .font(.caption2.weight(.semibold))
+                    Text(sortOrder.title)
+                        .font(.caption.weight(.semibold))
+                    Image(systemName: "chevron.down")
+                        .font(.caption2.weight(.semibold))
+                }
+                .foregroundColor(Palette.blue)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 6)
+                .background(Capsule().fill(Palette.blue.opacity(0.12)))
+                .overlay(Capsule().stroke(Palette.blue.opacity(0.35), lineWidth: 1))
+            }
+            .accessibilityLabel("排序方式，当前按\(sortOrder.title)")
+            Text(sortDirectionText)
+                .font(.caption2)
+                .foregroundColor(Palette.muted)
+            Spacer(minLength: 0)
+        }
+    }
+
+    private var sortDirectionText: String {
+        switch sortOrder {
+        case .date: return "新 → 旧"
+        case .name: return "A → Z"
+        case .size: return "大 → 小"
+        }
+    }
+}
+
+// MARK: - File row card
+
+struct LocalThemeFileCard: View {
+    let entry: ThemeFileEntry
+    let busy: Bool
+    let uploadDisabled: Bool
+    let validating: Bool
+    let onUpload: () -> Void
+    let onValidate: () -> Void
+    let onRename: () -> Void
+    let onShare: () -> Void
+    let onDelete: () -> Void
+
+    private var statusColor: Color {
+        entry.isValid ? Palette.green : Palette.red
+    }
+
+    private var uploadBlocked: Bool {
+        busy || uploadDisabled || !entry.isValid || validating
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .top, spacing: 10) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .fill(statusColor.opacity(0.14))
+                    Image(systemName: entry.isValid ? "doc.text.fill" : "exclamationmark.triangle.fill")
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundColor(statusColor)
+                }
+                .frame(width: 34, height: 34)
+                .accessibilityHidden(true)
+
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                        Text(entry.displayName)
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundColor(Palette.text)
+                            .lineLimit(2)
+                            .fixedSize(horizontal: false, vertical: true)
+                        StatusBadge(text: entry.statusBadgeText,
+                                    icon: entry.isValid ? "checkmark.shield.fill" : "xmark.octagon.fill",
+                                    color: statusColor)
+                            .layoutPriority(1)
+                    }
+                    if let slug = entry.slugSubtitle {
+                        Text(slug)
+                            .font(.system(.caption, design: .monospaced))
+                            .foregroundColor(Palette.textSecondary)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                    }
+                    if entry.displayName != entry.fileName {
+                        Text(entry.fileName)
+                            .font(.system(.caption2, design: .monospaced))
+                            .foregroundColor(Palette.textSecondary)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                    }
+                    HStack(spacing: 6) {
+                        Text(FileSizeText.format(entry.size))
+                            .font(.system(.caption2, design: .monospaced))
+                            .foregroundColor(Palette.textSecondary)
+                        Text("·")
+                            .font(.caption2)
+                            .foregroundColor(Palette.muted)
+                        Text("导入 \(ThemeFileDateText.format(entry.modifiedAt))")
+                            .font(.caption2)
+                            .foregroundColor(Palette.textSecondary)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.8)
+                    }
+                    if let reason = entry.failureReason {
+                        Text(reason)
+                            .font(.caption)
+                            .foregroundColor(Palette.red)
+                            .lineLimit(2)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                Spacer(minLength: 0)
+                if validating {
+                    ProgressView()
+                        .progressViewStyle(CircularProgressViewStyle(tint: Palette.blue))
+                        .scaleEffect(0.75)
+                        .frame(width: 36, height: 36)
+                        .accessibilityLabel("正在校验 \(entry.fileName)")
+                } else {
+                    actionMenu
+                }
+            }
+
+            HStack(spacing: 8) {
+                AppButton(title: entry.isValid ? "上传并启用" : "校验无效",
+                          icon: "arrow.up.circle.fill",
+                          tone: entry.isValid ? .success : .danger,
+                          filled: entry.isValid,
+                          compact: true,
+                          expand: false,
+                          disabled: uploadBlocked,
+                          accessibilityLabel: "上传并启用 \(entry.displayName)") {
+                    onUpload()
+                }
+                Spacer(minLength: 0)
+                Text("左滑或 ⋯ 更多操作")
+                    .font(.caption2)
+                    .foregroundColor(Palette.muted)
+                    .lineLimit(1)
+            }
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: Layout.slotRadius, style: .continuous).fill(Palette.surface))
+        .overlay(
+            RoundedRectangle(cornerRadius: Layout.slotRadius, style: .continuous)
+                .stroke(entry.isValid ? Palette.border : Palette.red.opacity(0.42), lineWidth: 1)
+        )
+        .accessibilityElement(children: .contain)
+    }
+
+    private var actionMenu: some View {
+        Menu {
+            Button {
+                onUpload()
+            } label: {
+                Label("上传并启用", systemImage: "arrow.up.circle.fill")
+            }
+            .disabled(uploadBlocked)
+
+            Button {
+                onValidate()
+            } label: {
+                Label("校验", systemImage: "checkmark.shield")
+            }
+
+            Button {
+                onRename()
+            } label: {
+                Label("重命名", systemImage: "pencil")
+            }
+            .disabled(busy)
+
+            Button {
+                onShare()
+            } label: {
+                Label("分享/导出", systemImage: "square.and.arrow.up")
+            }
+
+            Button(role: .destructive) {
+                onDelete()
+            } label: {
+                Label("删除", systemImage: "trash")
+            }
+            .disabled(busy)
+        } label: {
+            Image(systemName: "ellipsis.circle")
+                .font(.title3)
+                .foregroundColor(Palette.textSecondary)
+                .frame(width: 36, height: 36)
+                .contentShape(Rectangle())
+        }
+        .accessibilityLabel("\(entry.fileName) 操作菜单")
+    }
+}
+
+// MARK: - Rename dialog
+
+struct RenameThemeFileDialog: View {
+    let entry: ThemeFileEntry
+    let existingFileNames: Set<String>
+    let onCancel: () -> Void
+    let onConfirm: (String) -> Void
+
+    @State private var text: String
+    @State private var attemptedSubmit = false
+    @FocusState private var focused: Bool
+
+    init(entry: ThemeFileEntry,
+         existingFileNames: Set<String>,
+         onCancel: @escaping () -> Void,
+         onConfirm: @escaping (String) -> Void) {
+        self.entry = entry
+        self.existingFileNames = existingFileNames
+        self.onCancel = onCancel
+        self.onConfirm = onConfirm
+        _text = State(initialValue: entry.fileName)
+    }
+
+    private var validation: ThemeRenameValidation {
+        ThemeFileNaming.validateRename(text, currentFileName: entry.fileName, existing: existingFileNames)
+    }
+
+    private var errorText: String? {
+        switch validation {
+        case .valid:
+            return nil
+        case .unchanged where !attemptedSubmit:
+            return nil
+        default:
+            return validation.errorMessage
+        }
+    }
+
+    var body: some View {
+        ZStack {
+            Color.black.opacity(0.58)
+                .ignoresSafeArea()
+            VStack(alignment: .leading, spacing: 14) {
+                HStack(spacing: 8) {
+                    Image(systemName: "pencil")
+                        .font(.footnote.weight(.semibold))
+                        .foregroundColor(Palette.blue)
+                    Text("重命名主题文件")
+                        .font(.headline)
+                        .foregroundColor(Palette.text)
+                    Spacer(minLength: 0)
+                }
+                Text("原文件名：\(entry.fileName)")
+                    .font(.system(.caption, design: .monospaced))
+                    .foregroundColor(Palette.textSecondary)
+                    .lineLimit(2)
+                    .truncationMode(.middle)
+                TextField("新文件名.ntm", text: $text)
+                    .font(.system(.footnote, design: .monospaced))
+                    .foregroundColor(Palette.text)
+                    .autocorrectionDisabled()
+                    .textInputAutocapitalization(.never)
+                    .focused($focused)
+                    .submitLabel(.done)
+                    .onSubmit(submit)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 10)
+                    .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Palette.surfaceInset))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                            .stroke(errorText == nil ? Palette.border : Palette.red.opacity(0.6), lineWidth: 1)
+                    )
+                    .accessibilityLabel("新文件名")
+                if let error = errorText {
+                    Text(error)
+                        .font(.caption)
+                        .foregroundColor(Palette.red)
+                        .fixedSize(horizontal: false, vertical: true)
+                } else {
+                    Text("保留 .ntm 后缀；不能包含 / \\ : * ? \" < > | 等非法字符，且不能与现有文件重名。")
+                        .font(.caption)
+                        .foregroundColor(Palette.muted)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                AdaptiveActionRow {
+                    AppButton(title: "取消", tone: .neutral) {
+                        onCancel()
+                    }
+                    AppButton(title: "保存",
+                              icon: "checkmark",
+                              tone: .accent,
+                              filled: true,
+                              disabled: validation.validName == nil,
+                              accessibilityLabel: "保存新文件名") {
+                        submit()
+                    }
+                }
+            }
+            .padding(16)
+            .frame(maxWidth: 360)
+            .background(RoundedRectangle(cornerRadius: Layout.cardRadius, style: .continuous).fill(Palette.surface))
+            .overlay(RoundedRectangle(cornerRadius: Layout.cardRadius, style: .continuous).stroke(Palette.border, lineWidth: 1))
+            .padding(.horizontal, 24)
+            .onAppear { focused = true }
+        }
+    }
+
+    private func submit() {
+        attemptedSubmit = true
+        guard let name = validation.validName else { return }
+        onConfirm(name)
+    }
+}
+
+// MARK: - Validation detail
+
+struct ThemeValidationDetailView: View {
+    let entry: ThemeFileEntry
+    @Environment(\.dismiss) private var dismiss
+
+    private var info: ThemePackageInfo? { entry.packageInfo }
+
+    var body: some View {
+        ZStack {
+            Palette.bg.ignoresSafeArea()
+            ScrollView {
+                VStack(alignment: .leading, spacing: 14) {
+                    header
+                    if let info = info {
+                        validDetail(info)
+                    } else {
+                        invalidDetail
+                    }
+                    AppButton(title: "关闭", icon: "xmark", tone: .neutral) {
+                        dismiss()
+                    }
+                }
+                .padding(Layout.screenPadding)
+                .padding(.bottom, 12)
+            }
+        }
+        .preferredColorScheme(.dark)
+    }
+
+    private var header: some View {
+        HStack(alignment: .top, spacing: 10) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("主题包校验详情")
+                    .font(.headline)
+                    .foregroundColor(Palette.text)
+                Text(entry.fileName)
+                    .font(.system(.caption, design: .monospaced))
+                    .foregroundColor(Palette.textSecondary)
+                    .lineLimit(2)
+                    .truncationMode(.middle)
+            }
+            Spacer(minLength: 0)
+            Button {
+                dismiss()
+            } label: {
+                Image(systemName: "xmark.circle.fill")
+                    .font(.title3)
+                    .foregroundColor(Palette.textSecondary)
+                    .frame(width: 40, height: 40)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(PressableButtonStyle())
+            .accessibilityLabel("关闭校验详情")
+        }
+    }
+
+    private func validDetail(_ info: ThemePackageInfo) -> some View {
+        VStack(alignment: .leading, spacing: 14) {
+            MessageBanner(tone: .success, message: "校验通过：\(info.displayLabel)", title: "NTM1 有效")
+
+            InsetPanel {
+                VStack(alignment: .leading, spacing: 8) {
+                    KeyValueRow(key: "标题", value: info.title, monospaced: false)
+                    KeyValueRow(key: "slug", value: info.slug)
+                    KeyValueRow(key: "文件大小", value: "\(entry.size) B · \(FileSizeText.format(entry.size))")
+                    KeyValueRow(key: "CRC32 全包", value: info.crcLabel, copyable: true)
+                    KeyValueRow(key: "画布尺寸", value: info.canvasLabel)
+                    KeyValueRow(key: "flags", value: info.flags.hexLabel, copyable: true)
+                }
+            }
+
+            InsetPanel {
+                VStack(alignment: .leading, spacing: 6) {
+                    Label("flags 解码", systemImage: "flag.fill")
+                        .font(.footnote.weight(.semibold))
+                        .foregroundColor(Palette.blue)
+                    Text(info.flags.bitSummary)
+                        .font(.system(.footnote, design: .monospaced))
+                        .foregroundColor(Palette.text)
+                    Text(info.flags.meaning)
+                        .font(.footnote)
+                        .foregroundColor(Palette.textSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+
+            InsetPanel {
+                VStack(alignment: .leading, spacing: 8) {
+                    KeyValueRow(key: "导入日期", value: ThemeFileDateText.format(entry.modifiedAt), monospaced: false)
+                    KeyValueRow(key: "文件路径", value: entry.path, copyable: true)
+                }
+            }
+        }
+    }
+
+    private var invalidDetail: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            MessageBanner(tone: .error,
+                          message: entry.failureReason ?? "校验失败原因未知",
+                          title: "NTM1 无效")
+            InsetPanel {
+                VStack(alignment: .leading, spacing: 8) {
+                    KeyValueRow(key: "文件大小", value: "\(entry.size) B · \(FileSizeText.format(entry.size))")
+                    KeyValueRow(key: "导入日期", value: ThemeFileDateText.format(entry.modifiedAt), monospaced: false)
+                    KeyValueRow(key: "文件路径", value: entry.path, copyable: true)
+                }
+            }
+        }
+    }
+}
+
+// MARK: - Share sheet
+
+struct ShareSheet: UIViewControllerRepresentable {
+    let items: [Any]
+
+    func makeUIViewController(context: Context) -> UIActivityViewController {
+        UIActivityViewController(activityItems: items, applicationActivities: nil)
+    }
+
+    func updateUIViewController(_ uiViewController: UIActivityViewController, context: Context) {}
+}

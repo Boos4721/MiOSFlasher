@@ -14,13 +14,42 @@ extension AppModel {
     }
 }
 
+private enum PendingThemeDeletion: Identifiable {
+    case slot(MthClient.SlotInfo)
+    case file(ThemeFileEntry)
+
+    var id: String {
+        switch self {
+        case .slot(let slot): return "slot-\(slot.slot)"
+        case .file(let entry): return "file-\(entry.path)"
+        }
+    }
+}
+
+private enum ThemeFileSheet: Identifiable {
+    case detail(ThemeFileEntry)
+    case share(ThemeFileEntry)
+
+    var id: String {
+        switch self {
+        case .detail(let entry): return "detail-\(entry.path)"
+        case .share(let entry): return "share-\(entry.path)"
+        }
+    }
+}
+
 struct ThemeManagerView: View {
     @EnvironmentObject private var model: AppModel
     @Binding var showThemePicker: Bool
     var onGoConnect: () -> Void = {}
 
     @State private var searchText = ""
-    @State private var pendingDelete: MthClient.SlotInfo?
+    @State private var localSearchText = ""
+    @State private var localSortOrder: ThemeFileSortOrder = .date
+    @State private var pendingDeletion: PendingThemeDeletion?
+    @State private var renameTarget: ThemeFileEntry?
+    @State private var fileSheet: ThemeFileSheet?
+    @State private var validatingFileID: String?
 
     private var hasHost: Bool {
         !model.tftIP.trimmingCharacters(in: .whitespaces).isEmpty
@@ -43,6 +72,33 @@ struct ThemeManagerView: View {
         }
     }
 
+    private var filteredLocalThemeFiles: [ThemeFileEntry] {
+        let filtered = ThemeFileList.filter(model.localThemeFiles, query: localSearchText)
+        return ThemeFileList.sort(filtered, by: localSortOrder)
+    }
+
+    private var deletionTitle: String {
+        switch pendingDeletion {
+        case .slot(let slot):
+            return "删除槽位 #\(slot.slot) 的主题？"
+        case .file(let entry):
+            return "删除本机主题文件「\(entry.fileName)」？"
+        case nil:
+            return "确认删除？"
+        }
+    }
+
+    private var deletionMessage: Text {
+        switch pendingDeletion {
+        case .slot(let slot):
+            return Text("将删除「\(slot.title)」(\(slot.slug), \(FileSizeText.format(slot.size)))。此操作不可撤销；如正在使用该主题，请先切回内置默认主题。")
+        case .file(let entry):
+            return Text("将删除 Documents/Inbox 中的 \(entry.fileName)（\(FileSizeText.format(entry.size))）。此操作不可撤销；如该文件已载入内存也会一并清除。")
+        case nil:
+            return Text("")
+        }
+    }
+
     var body: some View {
         ZStack {
             Palette.bg.ignoresSafeArea()
@@ -52,25 +108,37 @@ struct ThemeManagerView: View {
                 }
                 listContent
             }
+            if let target = renameTarget {
+                RenameThemeFileDialog(entry: target,
+                                      existingFileNames: Set(model.localThemeFiles.map { $0.fileName }),
+                                      onCancel: { renameTarget = nil },
+                                      onConfirm: { newName in
+                                          model.renameThemeFile(target, to: newName)
+                                          renameTarget = nil
+                                      })
+                    .id(target.path)
+            }
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
             if model.themeBusy {
                 ThemeTransferBanner()
             }
         }
-        .confirmationDialog("删除槽位 #\(pendingDelete?.slot ?? 0) 的主题？",
-                            isPresented: Binding(get: { pendingDelete != nil },
-                                                 set: { if !$0 { pendingDelete = nil } }),
+        .confirmationDialog(deletionTitle,
+                            isPresented: Binding(get: { pendingDeletion != nil },
+                                                 set: { if !$0 { pendingDeletion = nil } }),
                             titleVisibility: .visible) {
             Button("删除", role: .destructive) {
-                if let slot = pendingDelete { model.deleteSlot(slot.slot) }
-                pendingDelete = nil
+                guard let target = pendingDeletion else { return }
+                switch target {
+                case .slot(let slot): model.deleteSlot(slot.slot)
+                case .file(let entry): model.deleteThemeFile(entry)
+                }
+                pendingDeletion = nil
             }
-            Button("取消", role: .cancel) { pendingDelete = nil }
+            Button("取消", role: .cancel) { pendingDeletion = nil }
         } message: {
-            if let slot = pendingDelete {
-                Text("将删除「\(slot.title)」(\(slot.slug), \(FileSizeText.format(slot.size)))。此操作不可撤销；如正在使用该主题，请先切回内置默认主题。")
-            }
+            deletionMessage
         }
         .sheet(isPresented: $showThemePicker) {
             DocumentPicker(
@@ -173,11 +241,11 @@ struct ThemeManagerView: View {
                                           isActive: catalog.activeSlot == slot.slot,
                                           busy: model.themeBusy || !hasHost || model.themeConflictReason != nil,
                                           onActivate: { model.selectSlot(slot.slot) },
-                                          onDelete: { pendingDelete = slot })
+                                          onDelete: { pendingDeletion = .slot(slot) })
                                 .cardRow()
                                 .swipeActions(edge: .trailing, allowsFullSwipe: false) {
                                     Button(role: .destructive) {
-                                        pendingDelete = slot
+                                        pendingDeletion = .slot(slot)
                                     } label: {
                                         Label("删除", systemImage: "trash")
                                     }
@@ -228,13 +296,86 @@ struct ThemeManagerView: View {
                     }
                 }
 
-                ListSectionTitle(title: "本地主题包",
-                                 subtitle: "从系统文件选择器或本机文件导入 .ntm",
-                                 icon: "square.and.arrow.down")
+                ListSectionTitle(title: "本机主题文件",
+                                 subtitle: "Documents（含 Inbox）中的 .ntm · 左滑或 ⋯ 菜单操作",
+                                 icon: "folder.fill")
                     .cardRow(top: 12, bottom: 2)
+                    .id("local-theme-files")
 
-                LocalThemeCard(showThemePicker: $showThemePicker, hostReady: hasHost)
-                    .cardRow(bottom: 12)
+                LocalThemeFilesToolbarCard(showThemePicker: $showThemePicker,
+                                           searchText: $localSearchText,
+                                           sortOrder: $localSortOrder)
+                    .cardRow()
+
+                if model.localThemeFilesLoading && model.localThemeFiles.isEmpty {
+                    LoadingStateCard(title: "正在扫描本机主题文件…",
+                                     message: "后台读取 Documents（含 Inbox）并校验 NTM1 包头与 CRC32。")
+                        .cardRow()
+                } else if model.localThemeFiles.isEmpty {
+                    EmptyStateCard(icon: "doc.badge.plus",
+                                   title: "还没有本机 .ntm 主题",
+                                   message: "点下方「选择本地 .ntm」从「文件」App 导入；也可以把 .ntm 通过 AirDrop 或「文件」App 放入「我的 iPhone → MIOS Flasher」（含 Inbox），再点刷新。导入后会立即显示在这里并给出校验结果。",
+                                   tint: Palette.blue,
+                                   actionTitle: "选择本地 .ntm",
+                                   actionIcon: "square.and.arrow.down",
+                                   action: {
+                                       model.log("正在打开系统文件选择器…")
+                                       showThemePicker = true
+                                   })
+                        .cardRow()
+                } else if filteredLocalThemeFiles.isEmpty {
+                    EmptyStateCard(icon: "magnifyingglass",
+                                   title: "没有匹配的主题文件",
+                                   message: "未找到包含「\(localSearchText)」的 .ntm 文件，请更换名称或 slug 关键词。")
+                        .cardRow()
+                } else {
+                    ForEach(filteredLocalThemeFiles) { entry in
+                        LocalThemeFileCard(entry: entry,
+                                           busy: model.themeBusy,
+                                           uploadDisabled: !hasHost || model.themeBusy || model.themeConflictReason != nil,
+                                           validating: validatingFileID == entry.path,
+                                           onUpload: { model.uploadThemeFile(entry) },
+                                           onValidate: { validateThemeFile(entry) },
+                                           onRename: { renameTarget = entry },
+                                           onShare: { fileSheet = .share(entry) },
+                                           onDelete: { pendingDeletion = .file(entry) })
+                            .cardRow()
+                            .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                                Button(role: .destructive) {
+                                    pendingDeletion = .file(entry)
+                                } label: {
+                                    Label("删除", systemImage: "trash")
+                                }
+                                .disabled(model.themeBusy)
+                                Button {
+                                    renameTarget = entry
+                                } label: {
+                                    Label("重命名", systemImage: "pencil")
+                                }
+                                .tint(Palette.blue)
+                                .disabled(model.themeBusy)
+                                Button {
+                                    validateThemeFile(entry)
+                                } label: {
+                                    Label("校验", systemImage: "checkmark.shield")
+                                }
+                                .tint(Palette.amber)
+                                .disabled(validatingFileID == entry.path)
+                                Button {
+                                    model.uploadThemeFile(entry)
+                                } label: {
+                                    Label("上传", systemImage: "arrow.up.circle")
+                                }
+                                .tint(Palette.green)
+                                .disabled(!entry.isValid || model.themeBusy || !hasHost || model.themeConflictReason != nil)
+                            }
+                    }
+                }
+
+                Color.clear
+                    .frame(height: 1)
+                    .cardRow(top: 0, bottom: 0)
+                    .accessibilityHidden(true)
                     .id("theme-end")
 
                 // 底部余量：让最后一张卡片能完整滚出悬浮 TabBar 遮挡区
@@ -250,6 +391,14 @@ struct ThemeManagerView: View {
             .refreshable {
                 await model.refreshCatalogAndWait()
             }
+            .sheet(item: $fileSheet) { sheet in
+                switch sheet {
+                case .detail(let entry):
+                    ThemeValidationDetailView(entry: entry)
+                case .share(let entry):
+                    ShareSheet(items: [entry.url])
+                }
+            }
             .onChange(of: model.themeFailed) { failed in
                 guard failed else { return }
                 withAnimation(.easeOut(duration: 0.2)) {
@@ -262,7 +411,31 @@ struct ThemeManagerView: View {
                         proxy.scrollTo(anchor, anchor: .top)
                     }
                 }
+                if let detailMode = UIDemo.initialValidationDetail {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.7) {
+                        let candidates = model.localThemeFiles
+                        let entry: ThemeFileEntry?
+                        switch detailMode {
+                        case "invalid": entry = candidates.first { !$0.isValid }
+                        case "valid": entry = candidates.first { $0.isValid }
+                        default: entry = candidates.first
+                        }
+                        if let entry = entry {
+                            fileSheet = .detail(entry)
+                        }
+                    }
+                }
             }
+        }
+    }
+
+    private func validateThemeFile(_ entry: ThemeFileEntry) {
+        guard validatingFileID == nil else { return }
+        validatingFileID = entry.path
+        Task { @MainActor in
+            let updated = await model.revalidateThemeFile(entry)
+            validatingFileID = nil
+            fileSheet = .detail(updated)
         }
     }
 }

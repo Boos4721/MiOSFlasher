@@ -37,6 +37,7 @@ struct ContentView: View {
         .preferredColorScheme(.dark)
         .onAppear {
             model.refreshLocalFiles()
+            model.refreshLocalThemeFiles()
             UIDemo.applyIfNeeded(to: model)
         }
         .alert("导入结果",
