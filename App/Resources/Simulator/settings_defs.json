@@ -1,0 +1,112 @@
+{
+  "schema": 1,
+  "description": "MiOS 1.6.2 firmware SET_DEFS (EXT_SET_* 140-155/200-279) 单一事实来源：模拟器设置面板与体检矩阵共用。行号即固件全局行号 0-19。",
+  "categories": [
+    { "index": 0, "title": "车辆控制", "firstRow": 0, "rowCount": 9 },
+    { "index": 1, "title": "声光与屏幕", "firstRow": 9, "rowCount": 5 },
+    { "index": 2, "title": "设备信息", "firstRow": 0, "rowCount": 0 },
+    { "index": 3, "title": "仪表设置", "firstRow": 14, "rowCount": 6 }
+  ],
+  "rows": [
+    {
+      "index": 0, "kind": 0, "title": "新国标 25 码", "detail": "最高显示速度锁定 25 km/h",
+      "options": ["关闭", "开启"], "defaultValue": 0,
+      "semantic": "切换新国标 25 码限速"
+    },
+    {
+      "index": 1, "kind": 1, "title": "能量回收", "detail": "滑行与刹车回收力度",
+      "options": ["关闭", "弱", "标准"], "defaultValue": 1,
+      "semantic": "切换能量回收档位"
+    },
+    {
+      "index": 2, "kind": 0, "title": "边撑感应", "detail": "放下边撑自动切入 P 档",
+      "options": ["关闭", "开启"], "defaultValue": 1,
+      "semantic": "切换边撑感应开关"
+    },
+    {
+      "index": 3, "kind": 0, "title": "坐垫感应", "detail": "离座防误拧油门保护",
+      "options": ["关闭", "开启"], "defaultValue": 1,
+      "semantic": "切换坐垫感应开关"
+    },
+    {
+      "index": 4, "kind": 0, "title": "TCS 牵引力控制", "detail": "仅查看，请在九号出行 App 中调整",
+      "options": ["关闭", "开启"], "defaultValue": 1,
+      "semantic": "切换 TCS 牵引力控制"
+    },
+    {
+      "index": 5, "kind": 2, "title": "自动关机", "detail": "静止超时自动下电时长",
+      "options": ["关闭", "1分钟", "3分钟", "5分钟", "10分钟", "15分钟"], "defaultValue": 2,
+      "semantic": "调整自动关机时长"
+    },
+    {
+      "index": 6, "kind": 1, "title": "灯光模式", "detail": "自动感应或手动控制",
+      "options": ["自动", "常开", "常关"], "defaultValue": 0,
+      "semantic": "切换灯光模式"
+    },
+    {
+      "index": 7, "kind": 0, "title": "ABS 防抱死", "detail": "仅查看，请在九号出行 App 中调整",
+      "options": ["关闭", "开启"], "defaultValue": 1,
+      "semantic": "切换 ABS 防抱死"
+    },
+    {
+      "index": 8, "kind": 3, "title": "自定义按键", "detail": "点击切换车把自定义功能",
+      "options": ["未设置", "定速巡航", "推车助力", "能量回收", "坐桶开启", "大灯切换", "双闪", "倒车", "切换模式", "音乐播放", "静音", "一键锁车"], "defaultValue": 1,
+      "semantic": "切换自定义按键功能"
+    },
+    {
+      "index": 9, "kind": 1, "title": "屏幕亮度", "detail": "背光等级与自动调光",
+      "options": ["自动", "20%", "50%", "80%", "100%"], "defaultValue": 3,
+      "semantic": "调整屏幕亮度"
+    },
+    {
+      "index": 10, "kind": 3, "title": "音量调节", "detail": "短按发送一次音量脉冲",
+      "options": ["音量 +"], "defaultValue": 0,
+      "semantic": "发送音量调节动作"
+    },
+    {
+      "index": 11, "kind": 1, "title": "提示音风格", "detail": "车辆解锁与转向音效",
+      "options": ["默认", "科技", "运动", "静音"], "defaultValue": 0,
+      "semantic": "切换提示音风格"
+    },
+    {
+      "index": 12, "kind": 0, "title": "蓝牙媒体", "detail": "手机音频连接状态",
+      "options": ["未连接", "已连接"], "defaultValue": 1,
+      "semantic": "切换蓝牙媒体连接"
+    },
+    {
+      "index": 13, "kind": 1, "title": "提示音量", "detail": "仪表系统音效音量",
+      "options": ["低", "中", "高"], "defaultValue": 1,
+      "semantic": "调整提示音量"
+    },
+    {
+      "index": 14, "kind": 1, "title": "主题风格", "detail": "内置默认界面风格",
+      "options": ["运动", "极简"], "defaultValue": 0,
+      "semantic": "切换界面外观语义"
+    },
+    {
+      "index": 15, "kind": 0, "title": "氮气加速动画", "detail": "急加速视觉增强开关",
+      "options": ["关闭", "开启"], "defaultValue": 1,
+      "semantic": "切换氮气加速动画开关"
+    },
+    {
+      "index": 16, "kind": 1, "title": "氮气触发延时", "detail": "满足条件后等待时长",
+      "options": ["0.0秒", "0.5秒", "1.0秒", "1.5秒", "2.0秒"], "defaultValue": 2,
+      "semantic": "确认副色调语义（氮气触发延时）"
+    },
+    {
+      "index": 17, "kind": 1, "title": "背景风格", "detail": "驾驶舱氛围灯带样式",
+      "options": ["呼吸光", "纯黑"], "defaultValue": 0,
+      "semantic": "确认主色调语义（背景风格）"
+    },
+    {
+      "index": 18, "kind": 2, "title": "外部主题管理", "detail": "切换内置或 /data 外部主题",
+      "options": ["内置 MiOS", "外部主题"], "defaultValue": 1,
+      "semantic": "切换内置或外部主题"
+    },
+    {
+      "index": 19, "kind": 3, "title": "退出设置", "detail": "返回主驾驶舱界面",
+      "options": ["返回"], "defaultValue": 0,
+      "semantic": "执行退出/确认动作"
+    }
+  ]
+}

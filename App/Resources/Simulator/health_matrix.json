@@ -77,10 +77,26 @@
       "frames": 6
     },
     {
-      "id": "gear_N",
+      "id": "gear_A",
       "group": "gear",
-      "title": "档位 N",
-      "gear": "N",
+      "title": "档位 A",
+      "gear": "A",
+      "speed": 42,
+      "frames": 6
+    },
+    {
+      "id": "gear_E",
+      "group": "gear",
+      "title": "档位 E",
+      "gear": "E",
+      "speed": 42,
+      "frames": 6
+    },
+    {
+      "id": "gear_S",
+      "group": "gear",
+      "title": "档位 S",
+      "gear": "S",
       "speed": 42,
       "frames": 6
     },

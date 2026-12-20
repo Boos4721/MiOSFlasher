@@ -56,6 +56,11 @@ struct SimulatorThemeInfo: Equatable {
     func hasProgram(_ program: Int) -> Bool {
         programs.isEmpty || programs.contains(program)
     }
+
+    /// FLAG_HAS_BOOT(1) 且提供 PROG_BOOT(0) 时才自动播放开机动画。
+    var supportsBoot: Bool {
+        (flags & 1) != 0 && hasProgram(0)
+    }
 }
 
 private final class WeakScriptMessageHandler: NSObject, WKScriptMessageHandler {
@@ -78,6 +83,8 @@ final class ThemeSimulatorEngine: NSObject, ObservableObject {
 
     @Published private(set) var isReady = false
     @Published private(set) var isLoading = false
+    /// 每次 VM 完成开机动画（2.80s 自动交接或跳过）递增。
+    @Published private(set) var bootCompleteCount = 0
     @Published private(set) var themeInfo: SimulatorThemeInfo?
     @Published var errorMessage: String?
 
@@ -111,6 +118,12 @@ final class ThemeSimulatorEngine: NSObject, ObservableObject {
                                      injectionTime: .atDocumentStart,
                                      forMainFrameOnly: true)
         controller.addUserScript(errorTrap)
+        if let catalog = ThemeSimulatorSettingsCatalog.rawJSONString() {
+            let script = "window.__NTM_SETTINGS_CATALOG__ = JSON.parse(\(ThemeSimulatorBridge.jsStringLiteral(catalog)));"
+            controller.addUserScript(WKUserScript(source: script,
+                                                  injectionTime: .atDocumentStart,
+                                                  forMainFrameOnly: true))
+        }
 
         let webView = WKWebView(frame: CGRect(x: 0, y: 0,
                                               width: ThemeSimulatorEngine.canvasWidth,
@@ -240,6 +253,59 @@ final class ThemeSimulatorEngine: NSObject, ObservableObject {
         }
     }
 
+    func skipBootNow() {
+        guard isReady else { return }
+        evaluate("NTMSim.skipBoot()", label: "跳过开机动画")
+    }
+
+    /// 有状态帧捕获会话（保留同一 VM 的 state bank / 开机计时等），用于巡览导出与调试序列。
+    func resetCaptureSession(completion: @escaping (Bool) -> Void) {
+        guard isReady else {
+            completion(false)
+            return
+        }
+        let script = ThemeSimulatorBridge.captureSessionResetScript()
+        webView.evaluateJavaScript(script) { result, error in
+            Task { @MainActor in
+                if let error = error {
+                    self.errorMessage = "帧捕获会话重置失败: \(error.localizedDescription)"
+                    completion(false)
+                    return
+                }
+                completion((result as? String) == "ok")
+            }
+        }
+    }
+
+    func captureSessionStep(telemetryJSON: String,
+                            optionsJSON: String,
+                            frames: Int = 1,
+                            dt: Double = ThemeSimulatorBridge.defaultFrameInterval,
+                            completion: @escaping (String?) -> Void) {
+        guard isReady else {
+            completion(nil)
+            return
+        }
+        let script = ThemeSimulatorBridge.captureSessionStepScript(telemetryJSON: telemetryJSON,
+                                                                   optionsJSON: optionsJSON,
+                                                                   frames: frames,
+                                                                   dt: dt)
+        webView.evaluateJavaScript(script) { [weak self] result, error in
+            Task { @MainActor in
+                if let error = error {
+                    self?.errorMessage = "帧捕获失败: \(error.localizedDescription)"
+                    completion(nil)
+                    return
+                }
+                guard let dataURL = result as? String, !dataURL.isEmpty else {
+                    completion(nil)
+                    return
+                }
+                completion(dataURL)
+            }
+        }
+    }
+
     private func performLoadTheme(data: Data, completion: ((Bool) -> Void)?) {
         guard !data.isEmpty else {
             isLoading = false
@@ -341,6 +407,8 @@ final class ThemeSimulatorEngine: NSObject, ObservableObject {
             } else {
                 isLoading = false
             }
+        case "bootComplete":
+            bootCompleteCount += 1
         case "loaded":
             isLoading = false
             if errorMessage != nil && !didSetExternalError { errorMessage = nil }

@@ -30,6 +30,8 @@ struct ThemeSimulatorScreen: View {
     @AppStorage("simulatorGestureHintDismissed") private var gestureHintDismissed = false
     @State private var inputFeedback: String?
     @State private var inputFeedbackTask: Task<Void, Never>?
+    @State private var booting = false
+    @State private var editPulseFeedback: String?
     @State private var musicClock = MusicPlaybackClock(duration: ThemeSimulatorBridge.musicDurationSeconds,
                                                        progress: UIDemo.simulatorInitialState.musicProgressSeconds,
                                                        isPlaying: UIDemo.simulatorInitialState.musicPlaying)
@@ -113,6 +115,12 @@ struct ThemeSimulatorScreen: View {
         .onAppear {
             syncDayNightOnOpen()
             engine.setPlaying(state.animationPlaying)
+            state.powerState = .on
+            let manualOpen = !request.autoPlayTour && request.replayRecording == nil && !request.liveCoPilot
+            if manualOpen && !UIDemo.simulatorSkipsAutoBoot {
+                // 主题载入后自动播放 PROG_BOOT：先把开机请求令牌送入首个状态。
+                state.bootRequest += 1
+            }
             engine.apply(state)
             loadRequestTheme()
             applyCompareRequest()
@@ -190,7 +198,11 @@ struct ThemeSimulatorScreen: View {
         .onChange(of: engine.errorMessage) { message in
             if message != nil {
                 stopTour()
+                booting = false
             }
+        }
+        .onChange(of: engine.bootCompleteCount) { _ in
+            if booting { booting = false }
         }
     }
 
@@ -215,8 +227,12 @@ struct ThemeSimulatorScreen: View {
         let autoPlay = request.autoPlayTour
         if let data = request.data {
             engine.loadTheme(data: data, title: request.themeName) { ok in
-                guard ok, autoPlay else { return }
-                startTour()
+                guard ok else { return }
+                if autoPlay {
+                    startTour()
+                } else if !UIDemo.simulatorSkipsAutoBoot && (engine.themeInfo?.supportsBoot ?? false) {
+                    booting = true
+                }
             }
         } else if let message = request.failureMessage {
             engine.setExternalError(message)
@@ -438,6 +454,7 @@ struct ThemeSimulatorScreen: View {
 
     private func startTour() {
         popAnimating = false
+        booting = false
         tour = PreviewTour(baseState: state)
         if let demo = UIDemo.simulatorTourDemo, let scene = demo.scene {
             tour.start(at: scene, elapsed: demo.elapsed)
@@ -663,6 +680,34 @@ struct ThemeSimulatorScreen: View {
             if replayActive, let recording = request.replayRecording, recording.hasGPS,
                let track = recording.gpsTrack, !track.points.isEmpty {
                 ReplayMapOverlay(track: track, time: replayClock?.time ?? 0)
+            }
+        }
+        .overlay {
+            if booting {
+                Button {
+                    skipBoot()
+                } label: {
+                    VStack {
+                        Spacer()
+                        HStack(spacing: 6) {
+                            Image(systemName: "forward.end.fill")
+                                .font(.caption2.weight(.bold))
+                            Text("点击画面跳过开机动画")
+                                .font(.caption.weight(.semibold))
+                        }
+                        .foregroundColor(.white)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 7)
+                        .background(Capsule().fill(Color.black.opacity(0.68)))
+                        .overlay(Capsule().stroke(Color.white.opacity(0.35), lineWidth: 1))
+                        .padding(.bottom, 12)
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("跳过开机动画")
+                .accessibilityIdentifier("simulator-skip-boot")
             }
         }
         .aspectRatio(ThemeSimulatorEngine.canvasWidth / ThemeSimulatorEngine.canvasHeight, contentMode: .fit)
@@ -893,23 +938,161 @@ struct ThemeSimulatorScreen: View {
     // MARK: Controls
 
     private var controlsPane: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 10) {
-                compareEntryCard
-                activePageCard
-                inputInjectionCard
-                drivingCard
-                lightsCard
-                musicCard
-                weatherCard
-                popupCard
-                footerHint
+        ScrollViewReader { proxy in
+            ScrollView {
+                VStack(alignment: .leading, spacing: 10) {
+                    compareEntryCard
+                    powerCard.id("power")
+                    activePageCard.id("page")
+                    inputInjectionCard
+                    drivingCard.id("driving")
+                    lightsCard
+                    musicCard.id("music")
+                    weatherCard
+                    popupCard
+                    footerHint
+                }
+                .padding(.horizontal, Layout.screenPadding)
+                .padding(.top, 10)
+                .padding(.bottom, 24)
             }
-            .padding(.horizontal, Layout.screenPadding)
-            .padding(.top, 10)
-            .padding(.bottom, 24)
+            .onAppear {
+                guard let anchor = UIDemo.simulatorControlsAnchor else { return }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
+                    withAnimation(.easeOut(duration: 0.2)) {
+                        proxy.scrollTo(anchor, anchor: anchor == "settingsHint" ? .center : .top)
+                    }
+                }
+            }
         }
         .background(Palette.bg)
+    }
+
+    private var powerCard: some View {
+        SimulatorControlCard(title: "电源控制", icon: "power", tint: Palette.toneA) {
+            VStack(alignment: .leading, spacing: 8) {
+                AdaptiveActionRow {
+                    SimulatorChip(title: "开机",
+                                  icon: "power",
+                                  isOn: state.powerState == .on && !booting,
+                                  color: Palette.toneA) {
+                        replayBoot()
+                    }
+                    SimulatorChip(title: "关机",
+                                  icon: "poweroff",
+                                  isOn: state.powerState == .off,
+                                  color: Palette.textSecondary) {
+                        powerOff()
+                    }
+                    SimulatorChip(title: "待机充电",
+                                  icon: "bolt.badge.clock.fill",
+                                  isOn: state.powerState == .standbyCharge,
+                                  color: Palette.green) {
+                        enterStandbyCharge()
+                    }
+                }
+                AppButton(title: "重新开机",
+                          icon: "arrow.clockwise",
+                          tone: .secondary,
+                          compact: true,
+                          expand: false,
+                          accessibilityLabel: "重新开机：重播开机动画") {
+                    replayBoot()
+                }
+                if booting {
+                    HStack(spacing: 8) {
+                        ProgressView()
+                            .progressViewStyle(CircularProgressViewStyle(tint: Palette.toneA))
+                            .scaleEffect(0.75)
+                        Text("正在播放开机动画…")
+                            .font(.caption2.weight(.semibold))
+                            .foregroundColor(Palette.text)
+                        Spacer(minLength: 4)
+                        Button("跳过") {
+                            skipBoot()
+                        }
+                        .font(.caption2.weight(.bold))
+                        .foregroundColor(Palette.toneA)
+                        .buttonStyle(PressableButtonStyle())
+                        .accessibilityLabel("跳过开机动画")
+                    }
+                } else {
+                    Text(powerStatusText)
+                        .font(.caption2)
+                        .foregroundColor(Palette.textSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+        }
+        .accessibilityIdentifier("simulator-power-card")
+    }
+
+    private var powerStatusText: String {
+        switch state.powerState {
+        case .on:
+            return "开机：点击「开机」重播 PROG_BOOT 开机动画（真实 2.80s 后自动交接驾驶舱）。"
+        case .off:
+            return "关机：黑屏待机，主题停止渲染；点击「开机」重新启动。"
+        case .standbyCharge:
+            return "待机充电：渲染 PROG_CHARGE 待机充电画面（主题不支持时显示占位提示）。"
+        }
+    }
+
+    private func replayBoot() {
+        if tour.status.isActive { stopTour() }
+        var next = state
+        next.powerState = .on
+        next.charging = false
+        next.gear = .p
+        next.speedKmh = 0
+        next.dockPage = .home
+        next.naviMode = false
+        next.incomingCall = false
+        next.callState = 0
+        next.callElapsedSeconds = 0
+        next.callContact = ""
+        next.turnLeft = false
+        next.turnRight = false
+        next.hazard = false
+        next.bootRequest += 1
+        gestureLastWrittenSpeed = 0
+        state = next
+        booting = engine.themeInfo?.supportsBoot ?? false
+        if !state.animationPlaying {
+            state.animationPlaying = true
+            engine.setPlaying(true)
+        }
+    }
+
+    private func skipBoot() {
+        guard booting else { return }
+        booting = false
+        state.bootSkip += 1
+        engine.skipBootNow()
+        if compareActive && !compareMonitor.isFallbackEngaged {
+            compareEngine.skipBootNow()
+        }
+    }
+
+    private func powerOff() {
+        if tour.status.isActive { stopTour() }
+        booting = false
+        var next = state
+        next.powerState = .off
+        next.charging = false
+        state = next
+    }
+
+    private func enterStandbyCharge() {
+        if tour.status.isActive { stopTour() }
+        booting = false
+        var next = state
+        next.powerState = .standbyCharge
+        next.gear = .p
+        next.speedKmh = 0
+        next.charging = false
+        gestureLastWrittenSpeed = 0
+        state = next
     }
 
     @ViewBuilder
@@ -978,13 +1161,14 @@ struct ThemeSimulatorScreen: View {
                                     .font(.footnote.weight(.semibold))
                                     .foregroundColor(Palette.text)
                                 Spacer(minLength: 4)
-                                SimulatorChip(title: state.settings.editing ? "确认" : "编辑",
-                                              icon: state.settings.editing ? "checkmark.circle.fill" : "pencil",
-                                              isOn: state.settings.editing,
+                                SimulatorChip(title: "编辑",
+                                              icon: "pencil",
+                                              isOn: editPulseFeedback != nil,
                                               color: Palette.green) {
-                                    updateSettings { $0.toggleEditing() }
+                                    sendSettingsEditPulse()
                                 }
                                 .frame(width: 104)
+                                .accessibilityLabel("编辑：向主题发送确认脉冲")
                             }
                             Text(definition.detail)
                                 .font(.caption2)
@@ -993,6 +1177,19 @@ struct ThemeSimulatorScreen: View {
                                 .font(.system(.caption, design: .monospaced).weight(.semibold))
                                 .foregroundColor(Palette.toneA)
                             settingValueControls
+                            HStack(spacing: 6) {
+                                Image(systemName: editPulseFeedback == nil ? "info.circle" : "checkmark.circle.fill")
+                                    .font(.caption2)
+                                    .foregroundColor(editPulseFeedback == nil ? Palette.textSecondary : Palette.green)
+                                Text(editPulseFeedback ?? settingsEditHint(for: definition))
+                                    .font(.caption2)
+                                    .foregroundColor(Palette.textSecondary)
+                                    .lineLimit(2)
+                                    .fixedSize(horizontal: false, vertical: true)
+                                Spacer(minLength: 0)
+                            }
+                            .id("settingsHint")
+                            .accessibilityIdentifier("settings-edit-hint")
                         }
                         .padding(10)
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -1225,6 +1422,22 @@ struct ThemeSimulatorScreen: View {
                     Text("倒车状态（EXT198）下车速限制在 0–8 km/h。")
                         .font(.caption2)
                         .foregroundColor(Palette.muted)
+                } else if state.gear == .a {
+                    Text("A 档（NR_GEAR_ID=1）为空挡：无驱动功率。")
+                        .font(.caption2)
+                        .foregroundColor(Palette.muted)
+                } else if state.gear == .e {
+                    Text("E 档（NR_GEAR_ID=2）：低功率输出。")
+                        .font(.caption2)
+                        .foregroundColor(Palette.muted)
+                } else if state.gear == .s {
+                    Text("S 档（NR_GEAR_ID=4）：高功率输出。")
+                        .font(.caption2)
+                        .foregroundColor(Palette.muted)
+                } else if state.gear == .x1 || state.gear == .x2 {
+                    Text("X1 / X2 为氮气档：X1 就绪，X2 触发 nitro_act。")
+                        .font(.caption2)
+                        .foregroundColor(Palette.muted)
                 }
 
                 Text("档位")
@@ -1232,7 +1445,7 @@ struct ThemeSimulatorScreen: View {
                     .foregroundColor(Palette.text)
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 6) {
-                        ForEach(ThemeSimulatorGear.allCases) { gear in
+                        ForEach(ThemeSimulatorGear.pickerOrder) { gear in
                             SimulatorChip(title: gear.title,
                                           isOn: state.gear == gear,
                                           color: Palette.toneA) {
@@ -1652,6 +1865,27 @@ struct ThemeSimulatorScreen: View {
         state = next
     }
 
+    private func settingsEditHint(for definition: ThemeSimulatorSettingDefinition) -> String {
+        let semantic = definition.semantic.isEmpty ? definition.title : definition.semantic
+        return "编辑将向主题发送确认脉冲 · \(semantic)"
+    }
+
+    /// 设置页编辑动作：向 VM 发送真实的 0→1（至少一帧）→0 确认脉冲（对应固件 EXT_SET_EDIT 上升沿）。
+    private func sendSettingsEditPulse() {
+        guard state.settings.hasRow else { return }
+        if tour.status == .playing { tour.pauseForInteraction() }
+        var next = state
+        next.sendSettingsEditPulse()
+        state = next
+        let row = next.settings.globalRow
+        editPulseFeedback = "已发送编辑脉冲 · 第 \(row + 1) 行"
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) {
+            if state.settingsEditPulse == next.settingsEditPulse {
+                editPulseFeedback = nil
+            }
+        }
+    }
+
     private func setSettingValue(_ value: Int) {
         updateSettings { $0.setCurrentValue(value) }
     }
@@ -1683,6 +1917,12 @@ struct ThemeSimulatorScreen: View {
     }
 
     private func toggleCharging() {
+        if state.powerState == .standbyCharge {
+            state.powerState = .on
+            state.charging = false
+            return
+        }
+        if state.powerState == .off { state.powerState = .on }
         state.charging.toggle()
         if state.charging {
             state.gear = .p

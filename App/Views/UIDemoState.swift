@@ -96,6 +96,7 @@ enum UIDemo {
         guard env["MIOS_UI_DEMO_TOUR"] == "1" || env["MIOS_UI_DEMO_TOUR_SCENE"] != nil else { return nil }
         let scene: PreviewTourScene?
         switch env["MIOS_UI_DEMO_TOUR_SCENE"] ?? "" {
+        case "boot": scene = .boot
         case "cruise": scene = .cruise
         case "boost": scene = .boost
         case "shift": scene = .shift
@@ -190,6 +191,25 @@ enum UIDemo {
         #endif
     }
 
+    /// 模拟器控制区截图锚点（power / page / driving / music），仅 DEBUG。
+    static var simulatorControlsAnchor: String? {
+        #if DEBUG
+        let value = ProcessInfo.processInfo.environment["MIOS_UI_DEMO_SIM_ANCHOR"]
+        return (value?.isEmpty ?? true) ? nil : value
+        #else
+        return nil
+        #endif
+    }
+
+    /// 截图演示：`MIOS_UI_DEMO_BOOT=0` 可跳过主题载入后的自动开机动画（仅 DEBUG）。
+    static var simulatorSkipsAutoBoot: Bool {
+        #if DEBUG
+        return ProcessInfo.processInfo.environment["MIOS_UI_DEMO_BOOT"] == "0"
+        #else
+        return false
+        #endif
+    }
+
     /// N1：模拟器打开时的 EXT281 日夜会话。默认跟随手机本地时间
     /// （19:00–07:00 夜间），DEBUG 可用 MIOS_UI_DEMO_DAYNIGHT=night/day 固定演示。
     static var simulatorDayNightSession: DayNightSession {
@@ -236,6 +256,18 @@ enum UIDemo {
             state.dockPage = .navigation
         case "settings":
             state.dockPage = .settings
+        case "settings_theme":
+            state.dockPage = .settings
+            state.settings = ThemeSimulatorSettingsState(category: 3, rowInCategory: 3) // 背景风格
+        case "settings_nitro":
+            state.dockPage = .settings
+            state.settings = ThemeSimulatorSettingsState(category: 3, rowInCategory: 2) // 氮气触发延时
+        case "settings_exit":
+            state.dockPage = .settings
+            state.settings = ThemeSimulatorSettingsState(category: 3, rowInCategory: 5) // 退出设置
+        case "gears":
+            state.gear = .s
+            state.speedKmh = 64
         case "music":
             state.dockPage = .music
         case "battery":

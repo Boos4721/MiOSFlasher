@@ -208,9 +208,9 @@ const MSG_META = [
   [4, 4, 0, '龙头锁已上锁', '解锁龙头锁后即可切换 READY'],
 ];
 const NAVI_ACTIONS = ['左转','右转','左前方','右前方','左后方','右后方','掉头','直行','到达目的地','进入环岛','驶出环岛','进入隧道','进入服务区','收费站','靠左行驶','靠右行驶','环岛右转','右侧掉头','继续直行','顺行','向左并线','向右并线'];
-const SET_CAT_TITLES = ['车辆控制', '声光与屏幕', '设备信息', '仪表设置'];
-const SET_CAT_FIRST = [0, 9, 0, 14], SET_CAT_COUNT = [9, 5, 0, 6];
-const SET_DEFS = [
+let SET_CAT_TITLES = ['车辆控制', '声光与屏幕', '设备信息', '仪表设置'];
+let SET_CAT_FIRST = [0, 9, 0, 14], SET_CAT_COUNT = [9, 5, 0, 6];
+let SET_DEFS = [
   [0,'新国标 25 码','最高显示速度锁定 25 km/h',['关闭','开启']],
   [1,'能量回收','滑行与刹车回收力度',['关闭','弱','标准']],
   [0,'边撑感应','放下边撑自动切入 P 档',['关闭','开启']],
@@ -232,7 +232,31 @@ const SET_DEFS = [
   [2,'外部主题管理','切换内置或 /data 外部主题',null],
   [3,'退出设置','返回主驾驶舱界面',['返回']],
 ];
-const SET_VALS_DEFAULT = [0,1,1,1,1,2,0,1,1,3,0,0,1,1,0,1,2,0,1,0];
+let SET_VALS_DEFAULT = [0,1,1,1,1,2,0,1,1,3,0,0,1,1,0,1,2,0,1,0];
+
+/* Shared settings catalog (App/Resources/Simulator/settings_defs.json) is
+ * injected by the host so simulator UI, vm.js and the health matrix share one
+ * SET_DEFS source of truth. Returns true when the catalog was accepted. */
+function setSettingsCatalog(catalog) {
+  if (!catalog || !Array.isArray(catalog.categories) || !Array.isArray(catalog.rows)) return false;
+  if (catalog.categories.length !== 4 || catalog.rows.length !== 20) return false;
+  const cats = catalog.categories.slice().sort((a, b) => (Number(a.index) || 0) - (Number(b.index) || 0));
+  const rows = catalog.rows.slice().sort((a, b) => (Number(a.index) || 0) - (Number(b.index) || 0));
+  for (let i = 0; i < rows.length; i++) {
+    if (Number(rows[i].index) !== i) return false;
+  }
+  SET_CAT_TITLES = cats.map(c => String(c.title || ''));
+  SET_CAT_FIRST = cats.map(c => Math.max(0, Math.floor(Number(c.firstRow) || 0)));
+  SET_CAT_COUNT = cats.map(c => Math.max(0, Math.floor(Number(c.rowCount) || 0)));
+  SET_DEFS = rows.map(r => [
+    Math.max(0, Math.floor(Number(r.kind) || 0)),
+    String(r.title || ''),
+    String(r.detail || ''),
+    (r.options === null || r.options === undefined) ? null : r.options.map(String),
+  ]);
+  SET_VALS_DEFAULT = rows.map(r => Math.max(0, Math.floor(Number(r.defaultValue) || 0)));
+  return true;
+}
 
 class NtmVM {
   constructor(pkg, gfx) {
@@ -245,6 +269,9 @@ class NtmVM {
     this.ofsX = 0; this.ofsY = 0; this.alphaMul = 1;
     this.pathPts = [];
     this.bootActive = 0; this.bootTime = 0;
+    this.bootCompleted = false;
+    this.lastBootRequest = 0; this.lastBootSkip = 0;
+    this.lastSetEditPulse = 0; this.editPulseFrame = 0;
     this.wasCharging = 0; this.chargeTime = 0;
     this.pwrCurve = new Float64Array(96); this.pwrCurveHead = 0;
     this.musicTitle = '60%的日常 · 街区混音'; this.musicArtist = 'Random Play · 磁带电台';
@@ -293,6 +320,11 @@ class NtmVM {
   }
   applySettingsOpts(opts) {
     if (!opts) return;
+    if (this.editPulseFrame > 0) {
+      // Pulse is held for exactly one rendered frame; drop it before re-applying level/last state.
+      this.editPulseFrame = 0;
+      this.setEdit = 0;
+    }
     if (opts.setCat !== undefined) {
       const cat = Math.max(0, Math.min(3, Math.floor(Number(opts.setCat) || 0)));
       if (cat !== this.setCat) { this.setCat = cat; this.setEdit = 0; }
@@ -312,6 +344,17 @@ class NtmVM {
       const cat = Math.max(0, Math.min(3, this.setCat));
       const cnt = SET_CAT_COUNT[cat];
       this.setEdit = (cnt > 0 && Number(opts.setEdit) >= 0.5) ? 1 : 0;
+    }
+    if (opts.setEditPulse !== undefined) {
+      const pulse = Math.floor(Number(opts.setEditPulse) || 0);
+      if (pulse !== this.lastSetEditPulse) {
+        this.lastSetEditPulse = pulse;
+        if (pulse > 0) {
+          const pcat = Math.max(0, Math.min(3, this.setCat));
+          const pcnt = SET_CAT_COUNT[pcat];
+          if (pcnt > 0) { this.setEdit = 1; this.editPulseFrame = 1; }
+        }
+      }
     }
     if (opts.setVals !== undefined && opts.setVals && typeof opts.setVals === 'object') {
       this.setVals = SET_VALS_DEFAULT.slice();
@@ -1321,6 +1364,27 @@ class NtmVM {
 
   renderFrame(telem, dt, opts) {
     opts = opts || {};
+    // Boot request / skip tokens (rising token value, not level).
+    const bootReq = opts.bootRequest !== undefined ? Math.floor(Number(opts.bootRequest) || 0) : this.lastBootRequest;
+    if (bootReq !== this.lastBootRequest) {
+      this.lastBootRequest = bootReq;
+      if (bootReq > 0) {
+        this.reset();
+        this.bootTime = 0;
+        this.bootActive = (this.pkg.flags & NTM.FLAG_HAS_BOOT) ? 1 : 0;
+        this.bootCompleted = !this.bootActive;
+      }
+    }
+    const bootSkip = opts.bootSkip !== undefined ? Math.floor(Number(opts.bootSkip) || 0) : this.lastBootSkip;
+    if (bootSkip !== this.lastBootSkip) {
+      this.lastBootSkip = bootSkip;
+      if (bootSkip > 0 && this.bootActive) {
+        // Skip straight to cockpit from a clean state so partial boot writes
+        // cannot leave visual residue in the cockpit state bank.
+        this.reset();
+        this.bootActive = 0; this.bootTime = 0; this.bootCompleted = true;
+      }
+    }
     if (opts.input_event !== undefined) {
       this.inputEvent = Math.floor(Number(opts.input_event) || 0);
       this.inputCount = Math.floor(Number(opts.input_count) || 0);
@@ -1335,11 +1399,18 @@ class NtmVM {
     this.lastOps = 0;
     this.applySettingsOpts(opts);
     this.gfx.beginFrame();
+    if (opts.powerOff) {
+      // 关机：黑屏待机，不执行任何主题程序。
+      this.bootActive = 0;
+      this.gfx.endFrame();
+      return;
+    }
     const charging = (telem.charging || 0) >= 0.5;
     let standby = opts.standby;
     if (standby === undefined) {
+      const powerOn = opts.powerOn !== undefined ? opts.powerOn : opts.power_on;
       if (telem.standby_charging !== undefined) standby = telem.standby_charging >= 0.5;
-      else standby = charging && !opts.powerOn;
+      else standby = charging && !powerOn;
     }
     const maybePopup = () => {
       if (this.popupMix > 0.005 && (this.pkg.flags & NTM.FLAG_HAS_POPUP) && this.pkg.progs.has(NTM.PROG_POPUP)) {
@@ -1376,7 +1447,7 @@ class NtmVM {
     }
     if (this.bootActive && (this.pkg.flags & NTM.FLAG_HAS_BOOT)) {
       this.bootTime += dt;
-      if (this.bootTime >= NTM.BOOT_MAX_SEC) this.bootActive = 0;
+      if (this.bootTime >= NTM.BOOT_MAX_SEC) { this.bootActive = 0; this.bootCompleted = true; }
     }
     this.populateRegs(telem, dt, dock, pop, 0);
     if (this.bootActive && (this.pkg.flags & NTM.FLAG_HAS_BOOT)) {
@@ -1593,6 +1664,6 @@ class RecordingGfx {
   clipPop() { this._rec('clipPop', ''); }
 }
 
-const NTMVM = { NtmPackage, NtmVM, CanvasGfx, RecordingGfx, NTM, OP, EXT, DYN, FMT, cl, fmtCallElapsed };
+const NTMVM = { NtmPackage, NtmVM, CanvasGfx, RecordingGfx, NTM, OP, EXT, DYN, FMT, cl, fmtCallElapsed, setSettingsCatalog };
 if (typeof module !== 'undefined' && module.exports) module.exports = NTMVM;
 if (typeof window !== 'undefined') window.NTMVM = NTMVM;

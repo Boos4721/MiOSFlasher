@@ -1,16 +1,44 @@
 import Foundation
 
+/// 固件 ABI NR_GEAR_ID：0=P/H、1=A、2=E、3=D、4=S、5=X1、6=X2；R 走 EXT198。
+/// 档位选择器顺序固定为 P R H A E D S X1 X2。
+/// 注：ABI 目前没有 C/F 档（0..6 已占满），代码在 `ThemeSimulatorGear`
+/// 与 `ThemeSimulatorBridge.telemetry` 预留扩展点，等待 Pure 确认映射后再接入。
 public enum ThemeSimulatorGear: String, CaseIterable, Identifiable, Codable, Sendable {
     case p = "P"
-    case n = "N"
-    case d = "D"
     case r = "R"
     case h = "H"
+    case a = "A"
+    case e = "E"
+    case d = "D"
+    case s = "S"
     case x1 = "X1"
     case x2 = "X2"
 
     public var id: String { rawValue }
     public var title: String { rawValue }
+
+    /// 档位选择器顺序：P R H A E D S X1 X2。
+    public static let pickerOrder: [ThemeSimulatorGear] = [.p, .r, .h, .a, .e, .d, .s, .x1, .x2]
+
+    /// 固件 NR_GEAR_ID（R 仍返回 D=3，EXT198 由 reverse_state 表示）。
+    public var gearId: Int {
+        switch self {
+        case .p, .h: return 0
+        case .a: return 1
+        case .e: return 2
+        case .d, .r: return 3
+        case .s: return 4
+        case .x1: return 5
+        case .x2: return 6
+        }
+    }
+}
+
+public enum ThemeSimulatorPowerState: String, CaseIterable, Codable, Sendable {
+    case on
+    case off
+    case standbyCharge
 }
 
 /// SwiftUI-facing control state for the in-app NTM simulator.
@@ -55,6 +83,14 @@ public struct ThemeSimulatorState: Equatable, Sendable {
     public var inputEventCount: Int
     /// Last-injected key event code (persists between events).
     public var inputEventLast: Int
+    /// 电源状态：开机 / 关机（黑屏待机）/ 待机充电（PROG_CHARGE 待机态）。
+    public var powerState: ThemeSimulatorPowerState
+    /// 单调递增的开机请求令牌（变化时 VM 重置并播放 PROG_BOOT）。
+    public var bootRequest: Int
+    /// 单调递增的跳过开机令牌（变化时 VM 立即跳到驾驶舱）。
+    public var bootSkip: Int
+    /// 单调递增的设置编辑确认脉冲令牌（0→1 至少一帧→0 的 set_edit 脉冲）。
+    public var settingsEditPulse: Int
 
     public init(speedKmh: Double = 0,
                 gear: ThemeSimulatorGear = .p,
@@ -84,7 +120,11 @@ public struct ThemeSimulatorState: Equatable, Sendable {
                 musicProgressSeconds: Double = ThemeSimulatorBridge.defaultMusicProgressSeconds,
                 inputEvent: Int = 0,
                 inputEventCount: Int = 0,
-                inputEventLast: Int = 0) {
+                inputEventLast: Int = 0,
+                powerState: ThemeSimulatorPowerState = .on,
+                bootRequest: Int = 0,
+                bootSkip: Int = 0,
+                settingsEditPulse: Int = 0) {
         self.speedKmh = speedKmh
         self.gear = gear
         self.batteryPercent = batteryPercent
@@ -114,6 +154,19 @@ public struct ThemeSimulatorState: Equatable, Sendable {
         self.inputEvent = inputEvent
         self.inputEventCount = inputEventCount
         self.inputEventLast = inputEventLast
+        self.powerState = powerState
+        self.bootRequest = bootRequest
+        self.bootSkip = bootSkip
+        self.settingsEditPulse = settingsEditPulse
+    }
+
+    /// 生效的充电状态：关机不充电；待机充电恒为充电；开机跟随充电开关。
+    public var effectiveCharging: Bool {
+        switch powerState {
+        case .off: return false
+        case .standbyCharge: return true
+        case .on: return charging
+        }
     }
 
     /// Effective page considering the legacy `naviMode` flag.
@@ -166,6 +219,7 @@ public struct ThemeSimulatorTelemetry: Equatable, Sendable {
     public let turnR: Int
     public let hazard: Int
     public let charging: Double
+    public let standbyCharging: Double
     public let chargeRemMin: Double
     public let bat1Pct: Double
     public let bat2Pct: Double
@@ -239,6 +293,7 @@ extension ThemeSimulatorTelemetry: Encodable {
         case turnR = "turn_r"
         case hazard
         case charging
+        case standbyCharging = "standby_charging"
         case chargeRemMin = "charge_rem_min"
         case bat1Pct = "bat1_pct"
         case bat2Pct = "bat2_pct"
@@ -295,6 +350,15 @@ public struct ThemeSimulatorRenderOptions: Equatable, Sendable, Encodable {
     public var inputEvent: Int?
     public var inputCount: Int?
     public var inputLast: Int?
+    /// 对齐 Python `render_frame(..., power_on=)`：开机/待机语义（关机时 false）。
+    public var powerOn: Bool?
+    /// 关机：渲染纯黑待机画面。
+    public var powerOff: Bool?
+    /// 开机动画请求 / 跳过令牌（变化时 VM 重置/跳过 PROG_BOOT）。
+    public var bootRequest: Int?
+    public var bootSkip: Int?
+    /// 设置页编辑确认脉冲令牌（VM 将其转为 set_edit 0→1（一帧）→0）。
+    public var setEditPulse: Int?
 
     public init(dock: Int = 2,
                 pop: Double = 0,
@@ -308,7 +372,12 @@ public struct ThemeSimulatorRenderOptions: Equatable, Sendable, Encodable {
                 setVals: [Int: Int]? = nil,
                 inputEvent: Int? = nil,
                 inputCount: Int? = nil,
-                inputLast: Int? = nil) {
+                inputLast: Int? = nil,
+                powerOn: Bool? = nil,
+                powerOff: Bool? = nil,
+                bootRequest: Int? = nil,
+                bootSkip: Int? = nil,
+                setEditPulse: Int? = nil) {
         self.dock = dock
         self.pop = pop
         self.modal = modal
@@ -322,11 +391,17 @@ public struct ThemeSimulatorRenderOptions: Equatable, Sendable, Encodable {
         self.inputEvent = inputEvent
         self.inputCount = inputCount
         self.inputLast = inputLast
+        self.powerOn = powerOn
+        self.powerOff = powerOff
+        self.bootRequest = bootRequest
+        self.bootSkip = bootSkip
+        self.setEditPulse = setEditPulse
     }
 
     enum CodingKeys: String, CodingKey {
         case dock, pop, modal, cardAnim, standby, setCat, setRow, setFocus, setEdit, setVals
         case inputEvent = "input_event", inputCount = "input_count", inputLast = "input_last"
+        case powerOn, powerOff, bootRequest, bootSkip, setEditPulse
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -352,6 +427,17 @@ public struct ThemeSimulatorRenderOptions: Equatable, Sendable, Encodable {
             try container.encode(inputCount ?? 0, forKey: .inputCount)
             try container.encode(inputLast ?? inputEvent, forKey: .inputLast)
         }
+        try container.encodeIfPresent(powerOn, forKey: .powerOn)
+        if powerOff == true { try container.encode(true, forKey: .powerOff) }
+        if let bootRequest = bootRequest, bootRequest > 0 {
+            try container.encode(bootRequest, forKey: .bootRequest)
+        }
+        if let bootSkip = bootSkip, bootSkip > 0 {
+            try container.encode(bootSkip, forKey: .bootSkip)
+        }
+        if let setEditPulse = setEditPulse, setEditPulse > 0 {
+            try container.encode(setEditPulse, forKey: .setEditPulse)
+        }
     }
 }
 
@@ -369,26 +455,20 @@ public enum ThemeSimulatorBridge {
     public static let musicDurationSeconds: Double = 238
 
     public static func telemetry(for state: ThemeSimulatorState) -> ThemeSimulatorTelemetry {
-        let gearId: Int
+        let gearId = state.gear.gearId
         let ready: Double
         let hill: Double
         let reverseState: Int
         switch state.gear {
         case .p:
-            gearId = 0; ready = 0; hill = 0; reverseState = 0
-        case .n:
-            gearId = 0; ready = 1; hill = 0; reverseState = 0
-        case .d:
-            gearId = 3; ready = 1; hill = 0; reverseState = 0
+            ready = 0; hill = 0; reverseState = 0
+        case .h:
+            ready = 0; hill = 1; reverseState = 0
         case .r:
             // Reverse via EXT198: GEAR_ID stays D (3), READY=1, EXT198=1.
-            gearId = 3; ready = 1; hill = 0; reverseState = 1
-        case .h:
-            gearId = 0; ready = 0; hill = 1; reverseState = 0
-        case .x1:
-            gearId = 5; ready = 1; hill = 0; reverseState = 0
-        case .x2:
-            gearId = 6; ready = 1; hill = 0; reverseState = 0
+            ready = 1; hill = 0; reverseState = 1
+        case .a, .e, .d, .s, .x1, .x2:
+            ready = 1; hill = 0; reverseState = 0
         }
         let speed: Double
         switch state.gear {
@@ -399,16 +479,29 @@ public enum ThemeSimulatorBridge {
         default:
             speed = Swift.max(0, state.speedKmh)
         }
+        // Per-gear power semantics: A neutral (0), E low power, D normal,
+        // S high power, X1/X2 nitro (extra boost); R is a low-speed crawl.
+        let powerFactor: Double
+        switch state.gear {
+        case .p, .h, .a: powerFactor = 0
+        case .e: powerFactor = 0.55
+        case .r: powerFactor = 0.5
+        case .d: powerFactor = 1.0
+        case .s: powerFactor = 1.35
+        case .x1: powerFactor = 1.10
+        case .x2: powerFactor = 1.25
+        }
         let power: Double
-        if speed <= 0.01 {
+        if speed <= 0.01 || powerFactor <= 0 {
             power = 0
         } else {
-            let base = 380 + speed * 42 + speed * speed * 0.55
-            let boost = (state.gear == .x1 || state.gear == .x2) ? 800.0 : 0.0
-            power = Swift.min(8000, base + boost)
+            let base = 300 + speed * 36 + speed * speed * 0.35
+            let nitroBoost = (state.gear == .x1 || state.gear == .x2) ? 800.0 : 0.0
+            power = Swift.min(8000, base * powerFactor + nitroBoost)
         }
         let bat = Swift.min(100, Swift.max(0, state.batteryPercent))
-        let charging = state.charging ? 1.0 : 0.0
+        let charging = state.effectiveCharging ? 1.0 : 0.0
+        let standbyCharging: Double = state.powerState == .standbyCharge ? 1.0 : 0.0
         let hazard = state.hazard
         let turnL = (!hazard && state.turnLeft) ? 1 : 0
         let turnR = (!hazard && state.turnRight) ? 1 : 0
@@ -457,7 +550,8 @@ public enum ThemeSimulatorBridge {
             turnR: turnR,
             hazard: hazard ? 1 : 0,
             charging: charging,
-            chargeRemMin: state.charging ? Swift.max(0, (100 - bat) / 0.3 / 60.0) : -1,
+            standbyCharging: standbyCharging,
+            chargeRemMin: charging >= 0.5 ? Swift.max(0, (100 - bat) / 0.3 / 60.0) : -1,
             bat1Pct: bat,
             bat2Pct: -1,
             hasHwNos: 1,
@@ -501,18 +595,24 @@ public enum ThemeSimulatorBridge {
     public static func renderOptions(for state: ThemeSimulatorState) -> ThemeSimulatorRenderOptions {
         let page = state.effectiveDockPage
         let settings = state.settings
+        let powerOff = state.powerState == .off
         return ThemeSimulatorRenderOptions(dock: page.dockIndex,
                                            pop: Swift.min(1.0, Swift.max(0, state.menuPopT)),
                                            modal: page.modalProgram,
                                            cardAnim: 1,
-                                           standby: false,
+                                           standby: state.powerState == .standbyCharge,
                                            setCat: settings.category,
                                            setRow: settings.globalRow,
                                            setEdit: settings.editing ? 1 : 0,
                                            setVals: settings.values,
                                            inputEvent: state.inputEvent > 0 ? state.inputEvent : nil,
                                            inputCount: state.inputEventCount,
-                                           inputLast: state.inputEventLast)
+                                           inputLast: state.inputEventLast,
+                                           powerOn: !powerOff,
+                                           powerOff: powerOff,
+                                           bootRequest: state.bootRequest > 0 ? state.bootRequest : nil,
+                                           bootSkip: state.bootSkip > 0 ? state.bootSkip : nil,
+                                           setEditPulse: state.settingsEditPulse > 0 ? state.settingsEditPulse : nil)
     }
 
     public static func encodeTelemetry(_ telemetry: ThemeSimulatorTelemetry) -> String {
@@ -572,5 +672,18 @@ public enum ThemeSimulatorBridge {
                                      dt: Double = defaultFrameInterval) -> String {
         let safeFrames = Swift.max(1, frames)
         return "NTMSim.captureFrame(\(jsStringLiteral(telemetryJSON)), \(safeFrames), \(dt), \(jsStringLiteral(optionsJSON)))"
+    }
+
+    /// 有状态帧捕获会话：同一 VM 跨帧保留 state bank / 开机计时 / 电量曲线等状态。
+    public static func captureSessionResetScript() -> String {
+        "NTMSim.captureSessionReset()"
+    }
+
+    public static func captureSessionStepScript(telemetryJSON: String,
+                                                optionsJSON: String,
+                                                frames: Int = 1,
+                                                dt: Double = defaultFrameInterval) -> String {
+        let safeFrames = Swift.max(1, frames)
+        return "NTMSim.captureSessionStep(\(jsStringLiteral(telemetryJSON)), \(safeFrames), \(dt), \(jsStringLiteral(optionsJSON)))"
     }
 }

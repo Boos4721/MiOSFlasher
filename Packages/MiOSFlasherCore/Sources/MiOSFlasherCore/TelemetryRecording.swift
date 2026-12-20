@@ -532,12 +532,15 @@ public enum TelemetryReplayInterpolator {
     public static func parseGear(_ text: String) -> ThemeSimulatorGear? {
         switch text.uppercased() {
         case "P": return .p
-        case "N": return .n
-        case "D": return .d
         case "R": return .r
         case "H": return .h
+        case "A": return .a
+        case "E": return .e
+        case "D": return .d
+        case "S": return .s
         case "X1": return .x1
         case "X2": return .x2
+        case "N": return .a
         default: return nil
         }
     }

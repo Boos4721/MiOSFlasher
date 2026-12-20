@@ -51,6 +51,9 @@
       applyState: function () { return 'error'; },
       setPlaying: function () { return 'error'; },
       captureFrame: function () { return ''; },
+      captureSessionReset: function () { return 'error'; },
+      captureSessionStep: function () { return ''; },
+      skipBoot: function () { return 'error'; },
       snapshotDataURL: function () { return ''; }
     };
     post({ type: 'ready', ok: false });
@@ -61,6 +64,9 @@
   var NtmPackage = NTMVM.NtmPackage;
   var NtmVM = NTMVM.NtmVM;
   var CanvasGfx = NTMVM.CanvasGfx;
+  if (window.__NTM_SETTINGS_CATALOG__ && typeof NTMVM.setSettingsCatalog === 'function') {
+    try { NTMVM.setSettingsCatalog(window.__NTM_SETTINGS_CATALOG__); } catch (e) { /* keep built-in fallback */ }
+  }
 
   var canvas = document.getElementById('screen');
   var gfx = new CanvasGfx(canvas);
@@ -102,6 +108,10 @@
   var renderNow = function (telem, opts, dt) {
     if (!vm) { return; }
     vm.renderFrame(telem, dt, opts);
+    if (vm.bootCompleted) {
+      vm.bootCompleted = false;
+      post({ type: 'bootComplete' });
+    }
   };
 
   var loop = function (nowMs) {
@@ -120,6 +130,8 @@
       reportError('渲染失败: ' + (e && e.message ? e.message : e));
     }
   };
+
+  var captureVM = null;
 
   var api = {
     loadThemeBase64: function (b64) {
@@ -210,6 +222,41 @@
         post({ type: 'error', message: '帧捕获失败: ' + (e && e.message ? e.message : e) });
         return '';
       }
+    },
+
+    captureSessionReset: function () {
+      if (!pkg) { return 'no-package'; }
+      captureVM = new NtmVM(pkg, captureGfx);
+      return 'ok';
+    },
+
+    captureSessionStep: function (telemJSON, frames, dt, optsJSON) {
+      try {
+        if (!pkg) { return ''; }
+        if (!captureVM) { captureVM = new NtmVM(pkg, captureGfx); }
+        var telem = parseJSON(telemJSON, null);
+        if (!telem || typeof telem !== 'object') { return ''; }
+        var opts = parseJSON(optsJSON, null) || { dock: 2, pop: 0, modal: null, cardAnim: 1, standby: false };
+        var count = Math.max(1, Math.min(120, Math.floor(Number(frames) || 1)));
+        var step = (typeof dt === 'number' && dt > 0) ? Math.min(0.1, dt) : (1 / 30);
+        var t = Object.assign({}, telem);
+        for (var i = 0; i < count; i++) {
+          captureVM.renderFrame(t, step, opts);
+          t.time_s = (Number(t.time_s) || 0) + step;
+        }
+        return captureCanvas.toDataURL('image/png');
+      } catch (e) {
+        post({ type: 'error', message: '帧捕获失败: ' + (e && e.message ? e.message : e) });
+        return '';
+      }
+    },
+
+    skipBoot: function () {
+      if (vm && vm.bootActive) {
+        vm.reset();
+        vm.bootActive = 0; vm.bootTime = 0; vm.bootCompleted = true;
+      }
+      return 'ok';
     },
 
     snapshotDataURL: function () {

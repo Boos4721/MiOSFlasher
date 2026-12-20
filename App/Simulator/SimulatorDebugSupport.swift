@@ -5,6 +5,12 @@ import MiOSFlasherCore
 /// DEBUG-only hook: render fixed NTM scenes through the bundled WKWebView VM and
 /// write PNG frames + the exact telemetry/options manifest to Documents/simcapture.
 /// Used for parity checks against the Python toolchain renderer and for screenshots.
+///
+/// Includes:
+/// - stateless fixed scenes (cockpit/night/navi/call/volume/settings/music/battery/phone/gears A,E,S)
+/// - stateful boot sequence (PROG_BOOT timing → cockpit handoff, and skip)
+/// - stateful settings edit-pulse sequence (rows 14/16/17/19 before/pulse/after)
+/// - stateful tour keyframes (reverse / boost / gear progression / volume steps)
 @MainActor
 final class SimulatorDebugCapture {
     static let shared = SimulatorDebugCapture()
@@ -60,6 +66,19 @@ final class SimulatorDebugCapture {
         let frames: Int
     }
 
+    private struct CaptureStep {
+        let name: String?
+        let state: ThemeSimulatorState
+        let frames: Int
+        let dt: Double
+        var note: String? = nil
+    }
+
+    private struct Sequence {
+        let name: String
+        let steps: [CaptureStep]
+    }
+
     private func captureScenes(engine: ThemeSimulatorEngine, outDir: URL, doneURL: URL, theme: String) {
         var night = ThemeSimulatorState.cockpitDefault
         night.weatherFlag = 0
@@ -90,6 +109,23 @@ final class SimulatorDebugCapture {
         phone.callElapsedSeconds = 65
         phone.incomingCall = true
         phone.callContact = PreviewTour.callContact
+        var gearA = ThemeSimulatorState.cockpitDefault
+        gearA.gear = .a
+        var gearE = ThemeSimulatorState.cockpitDefault
+        gearE.gear = .e
+        var gearS = ThemeSimulatorState.cockpitDefault
+        gearS.gear = .s
+        var powerOff = ThemeSimulatorState.cockpitDefault
+        powerOff.powerState = .off
+        var standbyCharge = ThemeSimulatorState.cockpitDefault
+        standbyCharge.powerState = .standbyCharge
+        standbyCharge.gear = .p
+        standbyCharge.speedKmh = 0
+        var chargingOn = ThemeSimulatorState.cockpitDefault
+        chargingOn.powerState = .on
+        chargingOn.charging = true
+        chargingOn.gear = .p
+        chargingOn.speedKmh = 0
 
         let scenes = [
             Scene(name: "cockpit_day", state: .cockpitDefault, frames: 6),
@@ -101,29 +137,32 @@ final class SimulatorDebugCapture {
             Scene(name: "settings_edit", state: settingsEdit, frames: 8),
             Scene(name: "music_day", state: music, frames: 8),
             Scene(name: "battery_day", state: battery, frames: 8),
-            Scene(name: "phone_incall", state: phone, frames: 8)
+            Scene(name: "phone_incall", state: phone, frames: 8),
+            Scene(name: "gear_A", state: gearA, frames: 6),
+            Scene(name: "gear_E", state: gearE, frames: 6),
+            Scene(name: "gear_S", state: gearS, frames: 6),
+            Scene(name: "power_off", state: powerOff, frames: 4),
+            Scene(name: "standby_charge", state: standbyCharge, frames: 8),
+            Scene(name: "charging_on", state: chargingOn, frames: 8)
         ]
-        capture(index: 0, scenes: scenes, engine: engine, outDir: outDir, doneURL: doneURL, theme: theme, manifest: [])
+        capture(index: 0, scenes: scenes, engine: engine, outDir: outDir, manifest: []) { [weak self] manifest in
+            guard let self else { return }
+            self.runSequences(engine: engine,
+                              outDir: outDir,
+                              doneURL: doneURL,
+                              theme: theme,
+                              manifest: manifest)
+        }
     }
 
     private func capture(index: Int,
                          scenes: [Scene],
                          engine: ThemeSimulatorEngine,
                          outDir: URL,
-                         doneURL: URL,
-                         theme: String,
-                         manifest: [[String: Any]]) {
+                         manifest: [[String: Any]],
+                         completion: @escaping ([[String: Any]]) -> Void) {
         guard index < scenes.count else {
-            let info = engine.themeInfo
-            writeStatus(doneURL, [
-                "ok": true,
-                "theme": theme,
-                "title": info?.title ?? "",
-                "slug": info?.slug ?? "",
-                "size": info?.size ?? 0,
-                "flags": info?.flags ?? 0,
-                "scenes": manifest
-            ])
+            completion(manifest)
             return
         }
         let scene = scenes[index]
@@ -134,14 +173,14 @@ final class SimulatorDebugCapture {
                             dt: ThemeSimulatorBridge.defaultFrameInterval) { [weak self] dataURL in
             guard let self else { return }
             guard let dataURL = dataURL, let png = SimulatorDebugCapture.decodeDataURL(dataURL) else {
-                self.writeStatus(doneURL, ["ok": false, "error": "场景 \(scene.name) 帧捕获失败"])
+                completion(manifest)
                 return
             }
             let fileURL = outDir.appendingPathComponent("\(scene.name).png")
             do {
                 try png.write(to: fileURL)
             } catch {
-                self.writeStatus(doneURL, ["ok": false, "error": "写入失败: \(error.localizedDescription)"])
+                completion(manifest)
                 return
             }
             var next = manifest
@@ -151,11 +190,280 @@ final class SimulatorDebugCapture {
                 "telemetry": telemetryJSON,
                 "options": optionsJSON,
                 "frames": scene.frames,
-                "dt": ThemeSimulatorBridge.defaultFrameInterval
+                "dt": ThemeSimulatorBridge.defaultFrameInterval,
+                "kind": "stateless"
             ])
             self.capture(index: index + 1, scenes: scenes, engine: engine, outDir: outDir,
-                         doneURL: doneURL, theme: theme, manifest: next)
+                         manifest: next, completion: completion)
         }
+    }
+
+    // MARK: - Stateful sequences
+
+    private func runSequences(engine: ThemeSimulatorEngine,
+                              outDir: URL,
+                              doneURL: URL,
+                              theme: String,
+                              manifest: [[String: Any]]) {
+        let sequences = buildSequences(engine: engine)
+        runSequence(index: 0, sequences: sequences, engine: engine, outDir: outDir, manifest: manifest) { [weak self] finalManifest in
+            guard let self else { return }
+            let info = engine.themeInfo
+            self.writeStatus(doneURL, [
+                "ok": true,
+                "theme": theme,
+                "title": info?.title ?? "",
+                "slug": info?.slug ?? "",
+                "size": info?.size ?? 0,
+                "flags": info?.flags ?? 0,
+                "programs": Array(info?.programs ?? []).sorted(),
+                "scenes": finalManifest
+            ])
+        }
+    }
+
+    private func runSequence(index: Int,
+                             sequences: [Sequence],
+                             engine: ThemeSimulatorEngine,
+                             outDir: URL,
+                             manifest: [[String: Any]],
+                             completion: @escaping ([[String: Any]]) -> Void) {
+        guard index < sequences.count else {
+            completion(manifest)
+            return
+        }
+        let sequence = sequences[index]
+        engine.resetCaptureSession { [weak self] _ in
+            guard let self else { return }
+            self.runStep(sequence: sequence,
+                         stepIndex: 0,
+                         engine: engine,
+                         outDir: outDir,
+                         manifest: manifest) { next in
+                self.runSequence(index: index + 1, sequences: sequences, engine: engine,
+                                 outDir: outDir, manifest: next, completion: completion)
+            }
+        }
+    }
+
+    private func runStep(sequence: Sequence,
+                         stepIndex: Int,
+                         engine: ThemeSimulatorEngine,
+                         outDir: URL,
+                         manifest: [[String: Any]],
+                         completion: @escaping ([[String: Any]]) -> Void) {
+        guard stepIndex < sequence.steps.count else {
+            completion(manifest)
+            return
+        }
+        let step = sequence.steps[stepIndex]
+        let (telemetryJSON, optionsJSON) = ThemeSimulatorBridge.encodeState(step.state)
+        let dt = step.dt > 0 ? step.dt : ThemeSimulatorBridge.defaultFrameInterval
+        engine.captureSessionStep(telemetryJSON: telemetryJSON,
+                                  optionsJSON: optionsJSON,
+                                  frames: step.frames,
+                                  dt: dt) { [weak self] dataURL in
+            guard let self else { return }
+            var next = manifest
+            if let name = step.name,
+               let dataURL = dataURL,
+               let png = SimulatorDebugCapture.decodeDataURL(dataURL) {
+                let fileURL = outDir.appendingPathComponent("\(name).png")
+                if (try? png.write(to: fileURL)) != nil {
+                    var entry: [String: Any] = [
+                        "name": name,
+                        "file": "\(name).png",
+                        "telemetry": telemetryJSON,
+                        "options": optionsJSON,
+                        "frames": step.frames,
+                        "dt": dt,
+                        "kind": "sequence",
+                        "sequence": sequence.name
+                    ]
+                    if let note = step.note { entry["note"] = note }
+                    next.append(entry)
+                }
+            }
+            self.runStep(sequence: sequence,
+                         stepIndex: stepIndex + 1,
+                         engine: engine,
+                         outDir: outDir,
+                         manifest: next,
+                         completion: completion)
+        }
+    }
+
+    private func buildSequences(engine: ThemeSimulatorEngine) -> [Sequence] {
+        var sequences: [Sequence] = []
+        let info = engine.themeInfo
+        let supportsBoot = (info?.flags ?? 0) & 1 != 0 && (info?.hasProgram(0) ?? true)
+
+        if supportsBoot {
+            sequences.append(bootPlaySequence())
+            sequences.append(bootSkipSequence())
+            sequences.append(bootControlSequence())
+        }
+        sequences.append(contentsOf: settingsPulseSequences())
+        sequences.append(tourReverseSequence())
+        sequences.append(tourBoostSequence())
+        sequences.append(tourGearSequence())
+        sequences.append(tourVolumeSequence())
+        return sequences
+    }
+
+    private func bootPlaySequence() -> Sequence {
+        var state = ThemeSimulatorState.cockpitDefault
+        state.powerState = .on
+        state.bootRequest = 1
+        let dt = 1.0 / 30.0
+        let captureFrames: [Int: String] = [
+            15: "boot_t0_5",
+            42: "boot_t1_4",
+            63: "boot_t2_1",
+            80: "boot_t2_67",
+            90: "boot_t3_0_cockpit",
+            102: "boot_t3_4_cockpit"
+        ]
+        var steps: [CaptureStep] = []
+        for frame in 1...102 {
+            steps.append(CaptureStep(name: captureFrames[frame], state: state, frames: 1, dt: dt,
+                                     note: String(format: "t=%.3fs", Double(frame) * dt)))
+        }
+        return Sequence(name: "boot_play", steps: steps)
+    }
+
+    private func bootSkipSequence() -> Sequence {
+        var booting = ThemeSimulatorState.cockpitDefault
+        booting.powerState = .on
+        booting.bootRequest = 1
+        var skipped = booting
+        skipped.bootSkip = 1
+        let dt = 1.0 / 30.0
+        return Sequence(name: "boot_skip", steps: [
+            CaptureStep(name: "boot_skip_before", state: booting, frames: 6, dt: dt, note: "0.2s into boot"),
+            CaptureStep(name: "boot_skip_after", state: skipped, frames: 1, dt: dt, note: "skip token → immediate cockpit"),
+            CaptureStep(name: "boot_skip_settled", state: skipped, frames: 6, dt: dt, note: "no boot residue"),
+        ])
+    }
+
+    /// Same frame count / elapsed time as the boot sequences but without PROG_BOOT,
+    /// so cockpit frames after handoff/skip can be diffed against a clean reference.
+    private func bootControlSequence() -> Sequence {
+        var state = ThemeSimulatorState.cockpitDefault
+        state.powerState = .on
+        let dt = 1.0 / 30.0
+        let captureFrames: [Int: String] = [
+            1: "control_f1",
+            6: "control_f6",
+            7: "control_f7",
+            13: "control_f13",
+            90: "control_t3_0_cockpit",
+            102: "control_t3_4_cockpit"
+        ]
+        var steps: [CaptureStep] = []
+        for frame in 1...102 {
+            steps.append(CaptureStep(name: captureFrames[frame], state: state, frames: 1, dt: dt,
+                                     note: String(format: "control frame %d t=%.3fs", frame, Double(frame) * dt)))
+        }
+        return Sequence(name: "boot_control", steps: steps)
+    }
+
+    private func settingsPulseSequences() -> [Sequence] {
+        // cat3 rows: 0=主题风格(global 14), 2=氮气触发延时(16), 3=背景风格(17), last=退出设置(19)
+        let rows: [(row: Int, tag: String)] = [
+            (14, "theme_style"),
+            (16, "nitro_delay"),
+            (17, "background_style"),
+            (19, "exit_settings")
+        ]
+        let dt = 1.0 / 30.0
+        return rows.map { item in
+            let indexInCategory = item.row - 14
+            var base = ThemeSimulatorState.cockpitDefault
+            // 夜间配色（EXT281=0）下 主题风格→外观 切换才有明显明暗切换。
+            base.weatherFlag = 0
+            base.weatherType = 1
+            base.dockPage = .settings
+            base.settings = ThemeSimulatorSettingsState(category: 3,
+                                                        rowInCategory: indexInCategory,
+                                                        editing: false,
+                                                        values: [:])
+            var pulsing = base
+            pulsing.sendSettingsEditPulse()
+            let prefix = "settings_\(item.tag)_row\(item.row)"
+            var baseCockpit = base
+            baseCockpit.dockPage = .home
+            var afterCockpit = pulsing
+            afterCockpit.dockPage = .home
+            return Sequence(name: "settings_\(item.tag)", steps: [
+                CaptureStep(name: "\(prefix)_cockpit_before", state: baseCockpit, frames: 5, dt: dt),
+                CaptureStep(name: "\(prefix)_before", state: base, frames: 6, dt: dt),
+                CaptureStep(name: "\(prefix)_pulse", state: pulsing, frames: 1, dt: dt,
+                            note: "setEditPulse=\(pulsing.settingsEditPulse) one frame"),
+                CaptureStep(name: "\(prefix)_after", state: pulsing, frames: 5, dt: dt),
+                CaptureStep(name: "\(prefix)_cockpit_after", state: afterCockpit, frames: 5, dt: dt),
+            ])
+        }
+    }
+
+    private func tourSteps(scene: PreviewTourScene,
+                           captures: [(elapsed: Double, name: String)]) -> [CaptureStep] {
+        let dt = 1.0 / 30.0
+        var tour = PreviewTour(baseState: .cockpitDefault)
+        tour.start(at: scene)
+        let maxElapsed = captures.map(\.elapsed).max() ?? 0
+        let maxFrame = max(1, Int((maxElapsed * 30).rounded()))
+        var namesByFrame: [Int: String] = [:]
+        for capture in captures {
+            let frame = max(1, Int((capture.elapsed * 30).rounded()))
+            namesByFrame[frame] = capture.name
+        }
+        var steps: [CaptureStep] = []
+        for frame in 1...maxFrame {
+            guard let state = tour.tick(dt: dt) else { break }
+            steps.append(CaptureStep(name: namesByFrame[frame], state: state, frames: 1, dt: dt,
+                                     note: String(format: "scene=%@ t=%.3fs", scene.title, Double(frame) * dt)))
+        }
+        return steps
+    }
+
+    private func tourReverseSequence() -> Sequence {
+        Sequence(name: "tour_reverse", steps: tourSteps(scene: .reverse, captures: [
+            (0.3, "tour_reverse_stationary"),
+            (1.2, "tour_reverse_creep"),
+            (2.5, "tour_reverse_hold"),
+            (3.8, "tour_reverse_stopped")
+        ]))
+    }
+
+    private func tourBoostSequence() -> Sequence {
+        Sequence(name: "tour_boost", steps: tourSteps(scene: .boost, captures: [
+            (0.5, "tour_boost_start"),
+            (2.5, "tour_boost_peak")
+        ]))
+    }
+
+    private func tourGearSequence() -> Sequence {
+        Sequence(name: "tour_gear_progression", steps: tourSteps(scene: .shift, captures: [
+            (0.15, "tour_gear_A"),
+            (0.5, "tour_gear_E"),
+            (0.85, "tour_gear_D"),
+            (1.2, "tour_gear_S"),
+            (1.55, "tour_gear_X1"),
+            (1.85, "tour_gear_X2"),
+            (2.5, "tour_gear_decel_D")
+        ]))
+    }
+
+    private func tourVolumeSequence() -> Sequence {
+        Sequence(name: "tour_volume", steps: tourSteps(scene: .volumeHUD, captures: [
+            (0.1, "tour_volume_start_40"),
+            (0.4, "tour_volume_step1_50"),
+            (1.0, "tour_volume_step2_60"),
+            (1.6, "tour_volume_step3_70"),
+            (2.4, "tour_volume_step4_down_60"),
+            (2.9, "tour_volume_hold")
+        ]))
     }
 
     private static func decodeDataURL(_ dataURL: String) -> Data? {

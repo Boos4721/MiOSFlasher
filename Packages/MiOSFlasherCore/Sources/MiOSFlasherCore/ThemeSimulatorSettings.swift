@@ -68,8 +68,26 @@ public struct ThemeSimulatorSettingDefinition: Equatable, Sendable {
     public let detail: String
     public let options: [String]
     public let defaultValue: Int
+    /// 固件行语义提示（来自共享 settings_defs.json，供设置页底部提示使用，不硬编码主题名）。
+    public let semantic: String
 
     public var optionCount: Int { Swift.max(1, options.count) }
+
+    public init(index: Int,
+                kind: ThemeSimulatorSettingKind,
+                title: String,
+                detail: String,
+                options: [String],
+                defaultValue: Int,
+                semantic: String = "") {
+        self.index = index
+        self.kind = kind
+        self.title = title
+        self.detail = detail
+        self.options = options
+        self.defaultValue = defaultValue
+        self.semantic = semantic
+    }
 }
 
 public struct ThemeSimulatorSettingCategory: Equatable, Sendable {
@@ -77,88 +95,113 @@ public struct ThemeSimulatorSettingCategory: Equatable, Sendable {
     public let title: String
     public let firstRow: Int
     public let rowCount: Int
+
+    public init(index: Int, title: String, firstRow: Int, rowCount: Int) {
+        self.index = index
+        self.title = title
+        self.firstRow = firstRow
+        self.rowCount = rowCount
+    }
 }
 
-/// Host-side mirror of the VM `SET_DEFS` settings table.
+/// 共享 `App/Resources/Simulator/settings_defs.json` 的解码结果。
+public struct ThemeSimulatorSettingsCatalogData: Equatable, Sendable {
+    public let categories: [ThemeSimulatorSettingCategory]
+    public let definitions: [ThemeSimulatorSettingDefinition]
+}
+
+/// Host-side mirror of the VM `SET_DEFS` settings table, loaded from the
+/// shared `settings_defs.json` resource (single source of truth for the
+/// simulator settings panel and the health matrix).
 public enum ThemeSimulatorSettingsCatalog {
-    public static let categories: [ThemeSimulatorSettingCategory] = [
-        ThemeSimulatorSettingCategory(index: 0, title: "车辆控制", firstRow: 0, rowCount: 9),
-        ThemeSimulatorSettingCategory(index: 1, title: "声光与屏幕", firstRow: 9, rowCount: 5),
-        ThemeSimulatorSettingCategory(index: 2, title: "设备信息", firstRow: 0, rowCount: 0),
-        ThemeSimulatorSettingCategory(index: 3, title: "仪表设置", firstRow: 14, rowCount: 6)
-    ]
+    public static let resourceName = "settings_defs"
 
-    public static let definitions: [ThemeSimulatorSettingDefinition] = [
-        ThemeSimulatorSettingDefinition(index: 0, kind: .toggle, title: "新国标 25 码",
-                                        detail: "最高显示速度锁定 25 km/h",
-                                        options: ["关闭", "开启"], defaultValue: 0),
-        ThemeSimulatorSettingDefinition(index: 1, kind: .segmented, title: "能量回收",
-                                        detail: "滑行与刹车回收力度",
-                                        options: ["关闭", "弱", "标准"], defaultValue: 1),
-        ThemeSimulatorSettingDefinition(index: 2, kind: .toggle, title: "边撑感应",
-                                        detail: "放下边撑自动切入 P 档",
-                                        options: ["关闭", "开启"], defaultValue: 1),
-        ThemeSimulatorSettingDefinition(index: 3, kind: .toggle, title: "坐垫感应",
-                                        detail: "离座防误拧油门保护",
-                                        options: ["关闭", "开启"], defaultValue: 1),
-        ThemeSimulatorSettingDefinition(index: 4, kind: .toggle, title: "TCS 牵引力控制",
-                                        detail: "仅查看，请在九号出行 App 中调整",
-                                        options: ["关闭", "开启"], defaultValue: 1),
-        ThemeSimulatorSettingDefinition(index: 5, kind: .stepper, title: "自动关机",
-                                        detail: "静止超时自动下电时长",
-                                        options: ["关闭", "1分钟", "3分钟", "5分钟", "10分钟", "15分钟"],
-                                        defaultValue: 2),
-        ThemeSimulatorSettingDefinition(index: 6, kind: .segmented, title: "灯光模式",
-                                        detail: "自动感应或手动控制",
-                                        options: ["自动", "常开", "常关"], defaultValue: 0),
-        ThemeSimulatorSettingDefinition(index: 7, kind: .toggle, title: "ABS 防抱死",
-                                        detail: "仅查看，请在九号出行 App 中调整",
-                                        options: ["关闭", "开启"], defaultValue: 1),
-        ThemeSimulatorSettingDefinition(index: 8, kind: .action, title: "自定义按键",
-                                        detail: "点击切换车把自定义功能",
-                                        options: ["未设置", "定速巡航", "推车助力", "能量回收", "坐桶开启",
-                                                  "大灯切换", "双闪", "倒车", "切换模式", "音乐播放",
-                                                  "静音", "一键锁车"],
-                                        defaultValue: 1),
-        ThemeSimulatorSettingDefinition(index: 9, kind: .segmented, title: "屏幕亮度",
-                                        detail: "背光等级与自动调光",
-                                        options: ["自动", "20%", "50%", "80%", "100%"], defaultValue: 3),
-        ThemeSimulatorSettingDefinition(index: 10, kind: .action, title: "音量调节",
-                                        detail: "短按发送一次音量脉冲",
-                                        options: ["音量 +"], defaultValue: 0),
-        ThemeSimulatorSettingDefinition(index: 11, kind: .segmented, title: "提示音风格",
-                                        detail: "车辆解锁与转向音效",
-                                        options: ["默认", "科技", "运动", "静音"], defaultValue: 0),
-        ThemeSimulatorSettingDefinition(index: 12, kind: .toggle, title: "蓝牙媒体",
-                                        detail: "手机音频连接状态",
-                                        options: ["未连接", "已连接"], defaultValue: 1),
-        ThemeSimulatorSettingDefinition(index: 13, kind: .segmented, title: "提示音量",
-                                        detail: "仪表系统音效音量",
-                                        options: ["低", "中", "高"], defaultValue: 1),
-        ThemeSimulatorSettingDefinition(index: 14, kind: .segmented, title: "主题风格",
-                                        detail: "内置默认界面风格",
-                                        options: ["运动", "极简"], defaultValue: 0),
-        ThemeSimulatorSettingDefinition(index: 15, kind: .toggle, title: "氮气加速动画",
-                                        detail: "急加速视觉增强开关",
-                                        options: ["关闭", "开启"], defaultValue: 1),
-        ThemeSimulatorSettingDefinition(index: 16, kind: .segmented, title: "氮气触发延时",
-                                        detail: "满足条件后等待时长",
-                                        options: ["0.0秒", "0.5秒", "1.0秒", "1.5秒", "2.0秒"], defaultValue: 2),
-        ThemeSimulatorSettingDefinition(index: 17, kind: .segmented, title: "背景风格",
-                                        detail: "驾驶舱氛围灯带样式",
-                                        options: ["呼吸光", "纯黑"], defaultValue: 0),
-        ThemeSimulatorSettingDefinition(index: 18, kind: .stepper, title: "外部主题管理",
-                                        detail: "切换内置或 /data 外部主题",
-                                        options: ["内置 MiOS", "外部主题"], defaultValue: 1),
-        ThemeSimulatorSettingDefinition(index: 19, kind: .action, title: "退出设置",
-                                        detail: "返回主驾驶舱界面",
-                                        options: ["返回"], defaultValue: 0)
-    ]
+    private struct JSONCatalog: Decodable {
+        struct Category: Decodable {
+            let index: Int
+            let title: String
+            let firstRow: Int
+            let rowCount: Int
+        }
+        struct Row: Decodable {
+            let index: Int
+            let kind: Int
+            let title: String
+            let detail: String
+            let options: [String]
+            let defaultValue: Int
+            let semantic: String?
+        }
+        let schema: Int
+        let categories: [Category]
+        let rows: [Row]
+    }
 
-    public static let defaultValues: [Int] = definitions.map(\.defaultValue)
+    public static func resourceURL() -> URL? {
+        var candidates: [URL] = []
+        candidates.append(contentsOf: [
+            Bundle.main.url(forResource: resourceName, withExtension: "json", subdirectory: "Simulator"),
+            Bundle.main.url(forResource: resourceName, withExtension: "json"),
+        ].compactMap { $0 })
+        // Repo checkout fallback for `swift test` / previews where Bundle.main is the test runner.
+        let sourceRoot = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+        candidates.append(sourceRoot
+            .appendingPathComponent("App/Resources/Simulator/\(resourceName).json"))
+        return candidates.first { FileManager.default.fileExists(atPath: $0.path) }
+    }
+
+    public static func rawJSONData() -> Data? {
+        guard let url = resourceURL() else { return nil }
+        return try? Data(contentsOf: url)
+    }
+
+    public static func rawJSONString() -> String? {
+        rawJSONData().map { String(decoding: $0, as: UTF8.self) }
+    }
+
+    public static func decode(_ data: Data) throws -> ThemeSimulatorSettingsCatalogData {
+        let json = try JSONDecoder().decode(JSONCatalog.self, from: data)
+        let categories = json.categories
+            .sorted { $0.index < $1.index }
+            .map { ThemeSimulatorSettingCategory(index: $0.index,
+                                                 title: $0.title,
+                                                 firstRow: $0.firstRow,
+                                                 rowCount: $0.rowCount) }
+        let definitions = json.rows
+            .sorted { $0.index < $1.index }
+            .map { row in
+                ThemeSimulatorSettingDefinition(index: row.index,
+                                                kind: ThemeSimulatorSettingKind(rawValue: row.kind) ?? .toggle,
+                                                title: row.title,
+                                                detail: row.detail,
+                                                options: row.options,
+                                                defaultValue: row.defaultValue,
+                                                semantic: row.semantic ?? "")
+            }
+        return ThemeSimulatorSettingsCatalogData(categories: categories, definitions: definitions)
+    }
+
+    private static let loaded: ThemeSimulatorSettingsCatalogData = {
+        if let data = rawJSONData(), let decoded = try? decode(data) {
+            return decoded
+        }
+        return ThemeSimulatorSettingsCatalogData(categories: [], definitions: [])
+    }()
+
+    public static var categories: [ThemeSimulatorSettingCategory] { loaded.categories }
+    public static var definitions: [ThemeSimulatorSettingDefinition] { loaded.definitions }
+    public static var defaultValues: [Int] { definitions.map(\.defaultValue) }
 
     public static func category(_ index: Int) -> ThemeSimulatorSettingCategory {
-        categories[Swift.min(Swift.max(0, index), categories.count - 1)]
+        guard !categories.isEmpty else {
+            return ThemeSimulatorSettingCategory(index: index, title: "", firstRow: 0, rowCount: 0)
+        }
+        return categories[Swift.min(Swift.max(0, index), categories.count - 1)]
     }
 
     public static func definition(row: Int) -> ThemeSimulatorSettingDefinition? {
@@ -174,8 +217,13 @@ public enum ThemeSimulatorSettingsCatalog {
         definition(row: row)?.defaultValue ?? 0
     }
 
+    public static func semantic(row: Int) -> String {
+        definition(row: row)?.semantic ?? ""
+    }
+
     public static func clampCategory(_ index: Int) -> Int {
-        Swift.min(Swift.max(0, index), categories.count - 1)
+        guard !categories.isEmpty else { return 0 }
+        return Swift.min(Swift.max(0, index), categories.count - 1)
     }
 
     public static func clampRowInCategory(category: Int, row: Int) -> Int {

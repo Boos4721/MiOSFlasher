@@ -89,11 +89,15 @@ public struct HealthMatrixVector: Equatable, Sendable, Codable {
     public var gearValue: ThemeSimulatorGear {
         switch (gear ?? "D").uppercased() {
         case "P": return .p
-        case "N": return .n
         case "R": return .r
         case "H": return .h
+        case "A": return .a
+        case "E": return .e
+        case "D": return .d
+        case "S": return .s
         case "X1": return .x1
         case "X2": return .x2
+        case "N": return .a // 固件 ABI 无 N；旧向量按空挡 A 处理
         default: return .d
         }
     }
@@ -153,6 +157,13 @@ public enum HealthMatrixCatalog {
     private struct HealthMatrixVectorList: Codable {
         let schema: Int
         let vectors: [HealthMatrixVector]
+    }
+
+    /// 与模拟器设置面板共用的固件 `SET_DEFS`（`App/Resources/Simulator/settings_defs.json`）。
+    public static func loadSettingsCatalog() -> ThemeSimulatorSettingsCatalogData? {
+        guard let url = ThemeSimulatorSettingsCatalog.resourceURL(),
+              let data = try? Data(contentsOf: url) else { return nil }
+        return try? ThemeSimulatorSettingsCatalog.decode(data)
     }
 
     public static func loadBundled() -> [HealthMatrixVector] {

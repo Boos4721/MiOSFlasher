@@ -26,7 +26,7 @@ final class ThemeHealthMatrixTests: XCTestCase {
         let url = repoRoot.appendingPathComponent("App/Resources/Simulator/health_matrix.json")
         let data = try Data(contentsOf: url)
         let vectors = try HealthMatrixCatalog.decode(data)
-        XCTAssertEqual(vectors.count, 54)
+        XCTAssertEqual(vectors.count, 56)
         XCTAssertEqual(Set(vectors.map(\.id)).count, vectors.count, "vector IDs must be unique")
 
         let groups = Set(vectors.map(\.group))
@@ -41,10 +41,10 @@ final class ThemeHealthMatrixTests: XCTestCase {
         XCTAssertTrue(groups.contains(.contact))
         XCTAssertTrue(groups.contains(.dock))
 
-        // battery 0/20/100, speeds 0/42/88/120, gears P/N/D/R/H/X1/X2
+        // battery 0/20/100, speeds 0/42/88/120, gears P/A/E/D/S/R/H/X1/X2
         XCTAssertEqual(Set(vectors.filter { $0.group == .battery }.compactMap(\.battery)), [0, 20, 100])
         XCTAssertEqual(Set(vectors.filter { $0.group == .speed }.compactMap(\.speed)), [0, 42, 88, 120])
-        XCTAssertEqual(Set(vectors.filter { $0.group == .gear }.compactMap(\.gear)), ["P", "N", "D", "R", "H", "X1", "X2"])
+        XCTAssertEqual(Set(vectors.filter { $0.group == .gear }.compactMap(\.gear)), ["P", "A", "E", "D", "S", "R", "H", "X1", "X2"])
         // weather 1..18 valid + invalid extras
         let weatherValid = vectors.filter { $0.group == .weather && $0.weatherValid == true && ($0.weatherType ?? 0) >= 1 }
         XCTAssertEqual(Set(weatherValid.compactMap(\.weatherType)), Set(1...18))
@@ -74,6 +74,17 @@ final class ThemeHealthMatrixTests: XCTestCase {
         XCTAssertEqual(modalByPage["battery"] ?? nil, ThemeSimulatorBridge.batteryModalProgram)
         XCTAssertNil(modalByPage["home"] ?? nil)
         XCTAssertNil(modalByPage["phone"] ?? nil)
+    }
+
+    func testHealthMatrixConsumesSharedSettingsCatalog() throws {
+        let catalog = try XCTUnwrap(HealthMatrixCatalog.loadSettingsCatalog())
+        XCTAssertEqual(catalog.categories.count, 4)
+        XCTAssertEqual(catalog.definitions.count, 20)
+        XCTAssertEqual(catalog.definitions[14].title, "主题风格")
+        XCTAssertEqual(catalog.definitions[16].title, "氮气触发延时")
+        XCTAssertEqual(catalog.definitions[17].title, "背景风格")
+        XCTAssertEqual(catalog.definitions[19].title, "退出设置")
+        XCTAssertEqual(catalog.definitions.map(\.index), Array(0..<20))
     }
 
     func testVectorStateMappingLeavesDefaultsAndAppliesOverrides() {
@@ -107,6 +118,9 @@ final class ThemeHealthMatrixTests: XCTestCase {
         XCTAssertEqual(gearR.gear, .r)
         let gearX2 = HealthMatrixVector(id: "x2", group: .gear, title: "X2", gear: "x2").simulatorState()
         XCTAssertEqual(gearX2.gear, .x2)
+        XCTAssertEqual(HealthMatrixVector(id: "a", group: .gear, title: "A", gear: "A").simulatorState().gear, .a)
+        XCTAssertEqual(HealthMatrixVector(id: "e", group: .gear, title: "E", gear: "e").simulatorState().gear, .e)
+        XCTAssertEqual(HealthMatrixVector(id: "s", group: .gear, title: "S", gear: "S").simulatorState().gear, .s)
     }
 
     func testCleanRunPassesAllAndHasNoIssues() {

@@ -109,7 +109,12 @@ final class TourVideoExporter: ObservableObject {
             } else {
                 tour.start()
             }
-            frameIndexLoop(plan: plan, tour: tour, engine: engine, frame: 0)
+            engine.resetCaptureSession { [weak self] _ in
+                Task { @MainActor in
+                    guard let self, !self.cancelled else { return }
+                    self.frameIndexLoop(plan: plan, tour: tour, engine: engine, frame: 0)
+                }
+            }
         } catch {
             fail(error.localizedDescription)
         }
@@ -142,10 +147,10 @@ final class TourVideoExporter: ObservableObject {
         let snapshot = mutableTour.tick(dt: plan.frameInterval) ?? mutableTour.currentState
             ?? ThemeSimulatorState.cockpitDefault
         let (telemetryJSON, optionsJSON) = ThemeSimulatorBridge.encodeState(snapshot)
-        engine.captureFrame(telemetryJSON: telemetryJSON,
-                            optionsJSON: optionsJSON,
-                            frames: 1,
-                            dt: plan.frameInterval) { [weak self] dataURL in
+        engine.captureSessionStep(telemetryJSON: telemetryJSON,
+                                  optionsJSON: optionsJSON,
+                                  frames: 1,
+                                  dt: plan.frameInterval) { [weak self] dataURL in
             Task { @MainActor in
                 guard let self else { return }
                 guard !self.cancelled else {

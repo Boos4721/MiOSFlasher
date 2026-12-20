@@ -27,15 +27,24 @@ final class ThemeSimulatorBridgeTests: XCTestCase {
         XCTAssertGreaterThan(telemetry.powerW, 0)
     }
 
-    func testGearMappingAllSevenGears() {
+    func testGearMappingAllNineGears() {
         func make(_ gear: ThemeSimulatorGear, speed: Double = 30) -> ThemeSimulatorState {
             ThemeSimulatorState(speedKmh: speed, gear: gear)
         }
+        XCTAssertEqual(ThemeSimulatorGear.pickerOrder.map(\.rawValue),
+                       ["P", "R", "H", "A", "E", "D", "S", "X1", "X2"])
+        XCTAssertEqual(ThemeSimulatorGear.allCases, ThemeSimulatorGear.pickerOrder)
+
         let p = ThemeSimulatorBridge.telemetry(for: make(.p))
         XCTAssertEqual(p.gearId, 0); XCTAssertEqual(p.ready, 0); XCTAssertEqual(p.speed, 0)
 
-        let n = ThemeSimulatorBridge.telemetry(for: make(.n))
-        XCTAssertEqual(n.gearId, 0); XCTAssertEqual(n.ready, 1); XCTAssertEqual(n.speed, 30)
+        let a = ThemeSimulatorBridge.telemetry(for: make(.a))
+        XCTAssertEqual(a.gearId, 1); XCTAssertEqual(a.ready, 1); XCTAssertEqual(a.speed, 30)
+        XCTAssertEqual(a.powerW, 0, "A neutral has no drive power")
+        XCTAssertEqual(a.nitroAct, 0)
+
+        let e = ThemeSimulatorBridge.telemetry(for: make(.e))
+        XCTAssertEqual(e.gearId, 2); XCTAssertEqual(e.ready, 1); XCTAssertEqual(e.reverseState, 0)
 
         let d = ThemeSimulatorBridge.telemetry(for: make(.d))
         XCTAssertEqual(d.gearId, 3); XCTAssertEqual(d.ready, 1); XCTAssertEqual(d.reverseState, 0)
@@ -49,11 +58,115 @@ final class ThemeSimulatorBridgeTests: XCTestCase {
         let h = ThemeSimulatorBridge.telemetry(for: make(.h))
         XCTAssertEqual(h.gearId, 0); XCTAssertEqual(h.ready, 0); XCTAssertEqual(h.hillHold, 1); XCTAssertEqual(h.speed, 0)
 
+        let s = ThemeSimulatorBridge.telemetry(for: make(.s))
+        XCTAssertEqual(s.gearId, 4); XCTAssertEqual(s.ready, 1)
+
         let x1 = ThemeSimulatorBridge.telemetry(for: make(.x1))
         XCTAssertEqual(x1.gearId, 5); XCTAssertEqual(x1.ready, 1)
+        XCTAssertEqual(x1.nosPct, 100); XCTAssertEqual(x1.nitroAct, 0)
 
         let x2 = ThemeSimulatorBridge.telemetry(for: make(.x2))
         XCTAssertEqual(x2.gearId, 6); XCTAssertEqual(x2.ready, 1); XCTAssertEqual(x2.nitroAct, 1)
+        XCTAssertEqual(x2.nosPct, 100)
+
+        // Per-gear power: A neutral = 0, E low < D normal < S high < X2 nitro.
+        let speed = 42.0
+        let pe = ThemeSimulatorBridge.telemetry(for: make(.e, speed: speed)).powerW
+        let pd = ThemeSimulatorBridge.telemetry(for: make(.d, speed: speed)).powerW
+        let ps = ThemeSimulatorBridge.telemetry(for: make(.s, speed: speed)).powerW
+        let px1 = ThemeSimulatorBridge.telemetry(for: make(.x1, speed: speed)).powerW
+        let px2 = ThemeSimulatorBridge.telemetry(for: make(.x2, speed: speed)).powerW
+        XCTAssertGreaterThan(pe, 0)
+        XCTAssertLessThan(pe, pd)
+        XCTAssertGreaterThan(ps, pd)
+        XCTAssertGreaterThan(px1, pd)
+        XCTAssertGreaterThan(px2, px1)
+    }
+
+    func testPowerStateAndBootOptionEncoding() throws {
+        var off = ThemeSimulatorState.cockpitDefault
+        off.powerState = .off
+        off.charging = true
+        XCTAssertFalse(off.effectiveCharging)
+        let offTelemetry = ThemeSimulatorBridge.telemetry(for: off)
+        XCTAssertEqual(offTelemetry.charging, 0)
+        let offOptions = ThemeSimulatorBridge.renderOptions(for: off)
+        XCTAssertEqual(offOptions.standby, false)
+        XCTAssertEqual(offOptions.powerOn, false)
+        XCTAssertEqual(offOptions.powerOff, true)
+        let offDecoded = decode(ThemeSimulatorBridge.encodeOptions(offOptions))
+        XCTAssertEqual(offDecoded["powerOff"] as? Bool, true)
+        XCTAssertEqual(offDecoded["powerOn"] as? Bool, false)
+
+        var standby = ThemeSimulatorState.cockpitDefault
+        standby.powerState = .standbyCharge
+        XCTAssertTrue(standby.effectiveCharging)
+        let standbyTelemetry = ThemeSimulatorBridge.telemetry(for: standby)
+        XCTAssertEqual(standbyTelemetry.charging, 1)
+        XCTAssertEqual(standbyTelemetry.standbyCharging, 1)
+        let standbyOptions = ThemeSimulatorBridge.renderOptions(for: standby)
+        XCTAssertEqual(standbyOptions.standby, true)
+        XCTAssertEqual(standbyOptions.powerOn, true)
+        let standbyDecoded = decode(ThemeSimulatorBridge.encodeOptions(standbyOptions))
+        XCTAssertEqual(standbyDecoded["standby"] as? Bool, true)
+        XCTAssertEqual(standbyDecoded["powerOn"] as? Bool, true)
+        XCTAssertNil(standbyDecoded["powerOff"])
+        let telemetryDecoded = decode(ThemeSimulatorBridge.encodeTelemetry(standbyTelemetry))
+        XCTAssertEqual(telemetryDecoded["standby_charging"] as? Int, 1)
+
+        var on = ThemeSimulatorState.cockpitDefault
+        on.bootRequest = 3
+        on.bootSkip = 2
+        on.sendSettingsEditPulse()
+        let decoded = decode(ThemeSimulatorBridge.encodeOptions(ThemeSimulatorBridge.renderOptions(for: on)))
+        XCTAssertEqual(decoded["bootRequest"] as? Int, 3)
+        XCTAssertEqual(decoded["bootSkip"] as? Int, 2)
+        XCTAssertEqual(decoded["setEditPulse"] as? Int, 1)
+        XCTAssertEqual(decoded["setEdit"] as? Int, 0)
+        XCTAssertEqual(decoded["powerOn"] as? Bool, true)
+        XCTAssertNil(decoded["powerOff"])
+    }
+
+    func testSettingsCatalogMatchesSharedJSON() throws {
+        let repoRoot = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+        let url = repoRoot.appendingPathComponent("App/Resources/Simulator/settings_defs.json")
+        let data = try Data(contentsOf: url)
+        let decoded = try ThemeSimulatorSettingsCatalog.decode(data)
+        XCTAssertEqual(ThemeSimulatorSettingsCatalog.categories, decoded.categories)
+        XCTAssertEqual(ThemeSimulatorSettingsCatalog.definitions, decoded.definitions)
+        XCTAssertEqual(decoded.categories.map(\.title), ["车辆控制", "声光与屏幕", "设备信息", "仪表设置"])
+        XCTAssertEqual(decoded.categories.map(\.firstRow), [0, 9, 0, 14])
+        XCTAssertEqual(decoded.categories.map(\.rowCount), [9, 5, 0, 6])
+        XCTAssertEqual(decoded.definitions.count, 20)
+        XCTAssertEqual(decoded.definitions.map(\.index), Array(0..<20))
+        // Firmware cat3 row semantics: 主题风格=row0, 氮气触发延时=row2, 背景风格=row3, 退出设置=last.
+        XCTAssertEqual(decoded.definitions[14].title, "主题风格")
+        XCTAssertEqual(decoded.definitions[16].title, "氮气触发延时")
+        XCTAssertEqual(decoded.definitions[17].title, "背景风格")
+        XCTAssertEqual(decoded.definitions[19].title, "退出设置")
+        for definition in decoded.definitions {
+            XCTAssertFalse(definition.semantic.isEmpty, "row \(definition.index) needs a semantic hint")
+        }
+        var settings = ThemeSimulatorSettingsState()
+        settings.selectCategory(3)
+        let rows = (0..<settings.rowCount).map { index -> Int in
+            settings.selectRow(index)
+            return settings.globalRow
+        }
+        XCTAssertEqual(rows, [14, 15, 16, 17, 18, 19])
+        var state = ThemeSimulatorState.cockpitDefault
+        state.dockPage = .settings
+        state.settings = settings
+        state.settings.selectRow(3) // 背景风格 → cat3 rowInCategory 3, global row 17
+        let options = ThemeSimulatorBridge.renderOptions(for: state)
+        XCTAssertEqual(options.setCat, 3)
+        XCTAssertEqual(options.setRow, 17)
+        XCTAssertEqual(options.setRow, 14 + options.setRow! - 14)
     }
 
     func testSignalsBeamChargingAndMusicEncoding() {
