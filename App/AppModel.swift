@@ -1194,6 +1194,22 @@ final class AppModel: ObservableObject {
             wifiStatus = "Wi-Fi 通道状态: \(reason)"
             return
         }
+        let host = tftIP.trimmingCharacters(in: .whitespaces)
+        guard HotspotAutoJoinPolicy.isValidIPv4(host) else {
+            endOperation(.wifi)
+            let message = "车机 IP「\(host.isEmpty ? "(空)" : host)」无效，请先读取车机 Wi-Fi 参数或填写正确的 IPv4 地址"
+            wifiStatus = "Wi-Fi 通道状态: \(message)"
+            log("[ERR] \(message)")
+            return
+        }
+        let port = Int(tftPort.trimmingCharacters(in: .whitespaces)) ?? 16868
+        guard (1...65535).contains(port) else {
+            endOperation(.wifi)
+            let message = "车机端口 \(port) 无效，请先读取车机 Wi-Fi 参数"
+            wifiStatus = "Wi-Fi 通道状态: \(message)"
+            log("[ERR] \(message)")
+            return
+        }
         hotspotFallbackReason = nil
         hotspotFallbackPasswordCopied = false
         hotspotFallbackTimedOut = false

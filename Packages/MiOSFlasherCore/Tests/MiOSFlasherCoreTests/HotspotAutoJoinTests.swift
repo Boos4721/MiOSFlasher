@@ -129,6 +129,73 @@ final class HotspotAutoJoinTests: XCTestCase {
         XCTAssertFalse(HotspotAutoJoinPolicy.shouldAutoJoin(enabled: true, ssid: "  ", host: "192.168.1.1", port: 16868))
         XCTAssertFalse(HotspotAutoJoinPolicy.shouldAutoJoin(enabled: true, ssid: "Ninebot-TFT", host: "999.1.1.1", port: 16868))
         XCTAssertFalse(HotspotAutoJoinPolicy.shouldAutoJoin(enabled: true, ssid: "Ninebot-TFT", host: "192.168.1.1", port: 0))
+        XCTAssertFalse(HotspotAutoJoinPolicy.shouldAutoJoin(enabled: true, ssid: "Ninebot-TFT", host: "192.168.1.1", port: 70000))
+        XCTAssertFalse(HotspotAutoJoinPolicy.shouldAutoJoin(enabled: true, ssid: "Ninebot-TFT", host: "192.168.1", port: 16868))
+        XCTAssertTrue(HotspotAutoJoinPolicy.shouldAutoJoin(enabled: true, ssid: "Ninebot-TFT", host: " 192.168.1.1 ", port: 16869))
         XCTAssertEqual(HotspotAutoJoinPolicy.fallbackPollTimeout, 45)
+    }
+
+    func testSameSubnetRequiresValidIPv4() {
+        XCTAssertTrue(HotspotJoinClassifier.sameSubnet("192.168.1.7", "192.168.1.1"))
+        XCTAssertFalse(HotspotJoinClassifier.sameSubnet("192.168.2.7", "192.168.1.1"))
+        XCTAssertFalse(HotspotJoinClassifier.sameSubnet("192.168.1", "192.168.1.1"))
+        XCTAssertFalse(HotspotJoinClassifier.sameSubnet("", "192.168.1.1"))
+    }
+
+    func testFallbackGuidanceOnlyInFallbackOrFailed() {
+        var machine = HotspotAutoJoinMachine()
+        XCTAssertFalse(machine.showsFallbackGuidance)
+        machine.parametersRead(autoJoinEnabled: true)
+        machine.beginConnecting()
+        machine.manualConnectionDetected() // 非兜底状态下忽略
+        XCTAssertEqual(machine.stage, .connecting)
+        machine.beginVerifying()
+        machine.reachable()
+        machine.beginVerifying() // 已就绪后不回退
+        XCTAssertEqual(machine.stage, .ready)
+        XCTAssertTrue(machine.showsFallbackGuidance == false)
+        machine.enterFallback(.timeout)
+        XCTAssertTrue(machine.showsFallbackGuidance)
+        XCTAssertEqual(machine.failure, .timeout)
+        machine.reachable()
+        XCTAssertFalse(machine.showsFallbackGuidance)
+        XCTAssertNil(machine.failure)
+        XCTAssertFalse(machine.manualPollingActive)
+    }
+
+    func testClassifyAllJoinOutcomes() {
+        XCTAssertEqual(HotspotJoinClassifier.classifyApply(domain: HotspotJoinClassifier.hotspotErrorDomain,
+                                                           code: 8,
+                                                           message: ""),
+                       .entitlementUnavailable)
+        XCTAssertEqual(HotspotJoinClassifier.classifyApply(domain: HotspotJoinClassifier.hotspotErrorDomain,
+                                                           code: 7,
+                                                           message: "user denied"),
+                       .userDenied)
+        XCTAssertEqual(HotspotJoinClassifier.classifyApply(domain: HotspotJoinClassifier.hotspotErrorDomain,
+                                                           code: 13,
+                                                           message: ""),
+                       .applied)
+        XCTAssertEqual(HotspotJoinClassifier.classifyApply(domain: HotspotJoinClassifier.timeoutErrorDomain,
+                                                           code: 1,
+                                                           message: ""),
+                       .timeout)
+        XCTAssertEqual(HotspotJoinClassifier.classifyApply(domain: "NSError", code: 1, message: "operation timed out"),
+                       .timeout)
+        XCTAssertEqual(HotspotJoinClassifier.classifyApply(domain: "NSError", code: 1, message: "not entitled to HotspotConfiguration"),
+                       .entitlementUnavailable)
+        XCTAssertEqual(HotspotJoinClassifier.classifyApply(domain: "NSError", code: 1, message: "boom"),
+                       .other("boom"))
+        XCTAssertEqual(HotspotJoinClassifier.classifyLink(wifiAddress: "192.168.1.7", host: "192.168.1.1", reachable: true),
+                       .applied)
+        XCTAssertEqual(HotspotJoinClassifier.classifyLink(wifiAddress: "10.0.0.7", host: "192.168.1.1", reachable: false),
+                       .wrongSubnet)
+        XCTAssertNil(HotspotJoinClassifier.classifyLink(wifiAddress: nil, host: "192.168.1.1", reachable: false))
+        XCTAssertEqual(HotspotJoinClassifier.classifyTimeout(wifiAddress: nil, host: "192.168.1.1", portUnreachable: true),
+                       .portUnreachable)
+        XCTAssertEqual(HotspotJoinClassifier.classifyTimeout(wifiAddress: "192.168.1.7", host: "192.168.1.1"),
+                       .timeout)
+        XCTAssertEqual(HotspotJoinClassifier.classifyTimeout(wifiAddress: "10.0.0.7", host: "192.168.1.1"),
+                       .wrongSubnet)
     }
 }

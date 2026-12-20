@@ -406,7 +406,7 @@ final class HotspotJoiner: @unchecked Sendable {
         }
     }
 
-    private static let applyTimeoutDomain = "MiOSFlasher.HotspotTimeout"
+    private static let applyTimeoutDomain = HotspotJoinClassifier.timeoutErrorDomain
     fileprivate static let applyTimeout: TimeInterval = 30
 
     private static func apply(ssid: String, password: String, completion: @escaping (Error?) -> Void) {
