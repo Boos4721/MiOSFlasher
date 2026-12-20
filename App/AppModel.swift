@@ -930,10 +930,21 @@ final class AppModel: ObservableObject {
                 do {
                     try await session.login(identity: identity, key: saved)
                 } catch {
-                    self.keyStore.remove(identifier: identity.serial)
-                    self.statusText = "已清除过期密钥，请直接点击「临时配对」并按车把键确认"
-                    self.statusColor = Palette.amber
-                    self.log("[ERR] 自动认证未通过: \(error.localizedDescription)")
+                    let kind = AutoLoginPolicy.classify(error)
+                    self.log("[ERR] 自动认证未通过 (\(kind)): \(error.localizedDescription)")
+                    // 若连接已断开（handleDisconnected 已清空 identity 并设置状态），不要覆盖断开状态。
+                    let disconnected = self.identity == nil || self.identity?.serial != identity.serial
+                    if AutoLoginPolicy.shouldDeleteSavedKey(for: error) {
+                        self.keyStore.remove(identifier: identity.serial)
+                        self.savedKeyCount = self.keyStore.count()
+                        if !disconnected {
+                            self.statusText = "已清除无效密钥，请直接点击「临时配对」并按车把键确认"
+                            self.statusColor = Palette.amber
+                        }
+                    } else if !disconnected {
+                        self.statusText = AutoLoginPolicy.retryStatusText(for: error)
+                        self.statusColor = Palette.amber
+                    }
                     self.endOperation(.connecting)
                 }
             }
