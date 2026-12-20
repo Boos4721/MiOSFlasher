@@ -5,7 +5,7 @@
 [![Build IPA](https://github.com/Boos4721/MiOSFlasher/actions/workflows/build-ipa.yml/badge.svg)](https://github.com/Boos4721/MiOSFlasher/actions/workflows/build-ipa.yml)
 ![Platform](https://img.shields.io/badge/platform-iOS%2015%2B-lightgrey)
 ![Swift](https://img.shields.io/badge/Swift-6-orange)
-![Upstream](https://img.shields.io/badge/upstream%20firmware-v1.6.1-blue)
+![Upstream](https://img.shields.io/badge/upstream%20firmware-v1.6.2-blue)
 
 把 Android 版 MiOS Flasher（`com.mios.flasher`）**完整逆向后重写为 Swift / SwiftUI 的 iOS 实现**：BLE Encryption2 认证、固件 OTA、NTM 主题管理与 Android 原实现逐字节一致，云端自动编译产出可自签的 IPA。
 
@@ -50,7 +50,6 @@
 | 包 | 说明 |
 | --- | --- |
 | `…-unsigned.ipa` | 未签名，适合 TrollStore 或自签工具 |
-| `…-adhoc.ipa` | ad-hoc 签名，适合自签测试环境 |
 | `…-adhoc-hotspot.ipa` | 带 HotspotConfiguration entitlement 的版本，**一键加入车机热点需要这个**（且需付费开发者账号签名，见下） |
 
 安装方式任选其一：

@@ -263,12 +263,12 @@ enum UIDemo {
         let eva = ThemeFileEntry(
             path: "/demo/Documents/eva_system01.ntm",
             fileName: "eva_system01.ntm",
-            size: 440_768,
+            size: 439_936,
             modifiedAt: now.addingTimeInterval(-600),
             validation: .valid(ThemePackageInfo(title: "EVA 战术蜂窝",
                                                 slug: "eva_system01",
-                                                size: 440_768,
-                                                fullCrc32: 0x0BEB_8964,
+                                                size: 439_936,
+                                                fullCrc32: 0x6963_D93A,
                                                 flags: NtmFlags(0x15FF))))
         let ktm = ThemeFileEntry(
             path: "/demo/Documents/ktm_track_big.ntm",
@@ -320,7 +320,7 @@ private final class DemoRpcChannel: RpcChannel {
     private let catalogSeq: UInt32 = 42
     private let maxThemeBytes = 1_048_576
     private let seeds: [Seed] = [
-        Seed(slot: 0, size: 440_768, crc: 0x1A2B_3C4D, slug: "eva_system01", title: "EVA 战术蜂窝"),
+        Seed(slot: 0, size: 439_936, crc: 0x1A2B_3C4D, slug: "eva_system01", title: "EVA 战术蜂窝"),
         Seed(slot: 1, size: 482_000, crc: 0x2B3C_4D5E, slug: "ktm_track_big", title: "KTM 赛道·大数字"),
         Seed(slot: 2, size: 950_664, crc: 0x3C4D_5E6F, slug: "bmw_id8", title: "BMW iDrive 8"),
         Seed(slot: 3, size: 424_346, crc: 0x4D5E_6F70, slug: "cloud_break_01", title: "苍穹·凌霄 2.0"),

@@ -64,9 +64,9 @@ op：`HELLO(1)` `LIST(2)` `BEGIN(16)` `DATA(17)` `COMMIT(18)` `ABORT(19)` `SELEC
 
 ---
 
-## 同步上游更新（上游仓库已到 v1.6.1）
+## 同步上游更新（上游仓库已到 v1.6.2）
 
-上游每发一版，按下面四步同步即可，本仓库已按此流程对齐到 **v1.6.1**：
+上游每发一版，按下面四步同步即可，本仓库已按此流程对齐到 **v1.6.2**：
 
 1. **拉新包**：`gh release download <tag> --repo ampm801031-ux/ninebot-tft-miui-firmware`，拿到新 APK 与新资产。
 2. **判协议是否变了**：`jadx -d src --no-res <apk>`，与上一版反编译结果比对
@@ -75,6 +75,19 @@ op：`HELLO(1)` `LIST(2)` `BEGIN(16)` `DATA(17)` `COMMIT(18)` `ABORT(19)` `SELEC
    （jadx 偶尔会把某些方法判为"Method not decompiled"，那是反编译失败不是改动，用 `--fallback` 或比对字面量/常量确认。）
 3. **换本地内置资源（可选）**：`unzip -p <apk> assets/xxx > App/Resources/xxx`，并同步更新仓库根目录 **`assets.json`**（唯一来源：`upstream` + 每个资产的 `size` / `sha256` / `role`）。`AppModel` 运行时从打包进来的 `assets.json` 读取固件/主题校验值；CI 通过 `.github/scripts/upstream_assets.py fetch` 按 manifest 下载并校验。`App/Resources/*.bin|*.ntm` 已被 `.gitignore` 忽略，只留在本地，不要提交。
 4. **验证 + 云编译**：`swift test`（核心层）→ 推送 → 等 macos-15 Actions → `gh release upload` 更新资产。`.github/workflows/sync-upstream.yml` 每日自动检查上游 Release：有新版本时下载 APK、更新 `assets.json` 与夹具、跑全套无跳过测试；通过后提交 `assets.json`、打 tag `v<上游版本>-build<N>` 并触发 `build-ipa.yml`；失败则开 issue 并中止，不提交、不打 tag。
+
+### v1.6.2 同步记录（2026-12-20）
+
+| 项目 | v1.6.1 | v1.6.2 |
+| --- | --- | --- |
+| 固件 `mios-tft.bin` | 4,160,663 B · SHA-256 `8af82440…` | 4,160,624 B · SHA-256 `c00844a2…` |
+| EVA 主题 `eva_system01.ntm` | 440,768 B · SHA-256 `c89a3921…` | 439,936 B · SHA-256 `549f2597…` |
+| BMW / KTM 主题、回滚包 | — | 尺寸与 SHA-256 均未变 |
+
+- **来电通话交互修复**：来电响铃阶段实时弹出可持续操作的来电界面（滚轮下接听 / 上拒接），通话阶段显示联系人与计时（滚轮确认挂断、上下调通话音量联动音量 HUD）。
+- **新增 NTM1 通话寄存器**：`EXT_CALL_STATE (285)`（0=空闲、1=来电响铃、2=通话中）与 `EXT_CALL_ELAPSED_S (286)`（通话秒数）；`DYN_POPUP_BODY (4)` 开放 `sub_idx=1` 纯联系人、`sub_idx=2` 通话计时 `MM:SS`。`eva_system01.ntm` 已接入来电响铃与通话中双态弹窗。
+- **动能回收文案修正**：三档文案对齐原厂语义为「关闭 / 弱 / 标准」。
+- 本仓库同步方式不变：`assets.json` 更新至 v1.6.2（固件 MD5 `99a17341…`，EVA CRC32 `0x6963D93A`），协议测试期望值随之更新，固件校验器接受新固件（四分区结构与 2.5.15 版本标不变）。
 
 ### v1.6.1 同步记录（2026-12-20）
 
