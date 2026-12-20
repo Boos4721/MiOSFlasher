@@ -97,8 +97,7 @@ struct LogScreen: View {
     private var footer: some View {
         VStack(spacing: 3) {
             (Text("MIOS Flasher · ").foregroundColor(Palette.textSecondary)
-             + Text("Boos").foregroundColor(Palette.toneA)
-             + Text("4721").foregroundColor(Palette.toneB)
+             + Text("Boos4721").foregroundColor(Palette.textSecondary)
              + Text(" · v1.6.1 · \(model.buildLabel)").foregroundColor(Palette.textSecondary))
                 .font(.caption2.weight(.semibold))
             Text("协议移植自 miosflasher_v1.6.1.apk (com.mios.flasher) · 仅用于自车仪表固件/主题维护")

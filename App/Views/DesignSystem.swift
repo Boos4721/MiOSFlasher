@@ -811,10 +811,9 @@ struct LocalFileList: View {
     }
 }
 
-/// Two-tone author signature: "Boos" in tone A (orange), "4721" in tone B (cyan).
+/// Author signature in a single plain color (no two-tone split).
 struct SignatureText: View {
     var body: some View {
-        Text("Boos").foregroundColor(Palette.toneA)
-        + Text("4721").foregroundColor(Palette.toneB)
+        Text("Boos4721").foregroundColor(Palette.textSecondary)
     }
 }
