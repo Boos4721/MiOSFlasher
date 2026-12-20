@@ -87,7 +87,7 @@ enum BuiltinTheme: String, CaseIterable, Identifiable, Sendable {
 }
 
 /// App 沙盒 Documents（含 Inbox）里可直接导入的文件。
-struct LocalFile: Identifiable, Equatable {
+struct LocalFile: Identifiable, Equatable, Sendable {
     let path: String
     let url: URL
     let name: String
@@ -101,8 +101,13 @@ private struct FailureMessage: Error, Sendable {
     let message: String
 }
 
+private struct ImportedFile: Sendable {
+    let data: [UInt8]
+    let stamp: String
+}
+
 private enum ImportOutcome: Sendable {
-    case success([UInt8])
+    case success(ImportedFile)
     case tooLarge(Int)
     case failure(String)
 }
@@ -118,6 +123,15 @@ private struct FirmwareInspection: Sendable {
     let totalBytes: Int
     let firmwareVersion: Int32
     let partitionLines: [String]
+}
+
+private struct ValidatedFirmware: Sendable {
+    let cacheKey: String
+    let choice: FirmwareChoice
+    let label: String
+    let data: [UInt8]
+    let info: FirmwareValidator.PackageInfo
+    let inspection: FirmwareInspection
 }
 
 private struct WifiProbeOutcome: Sendable {
@@ -171,6 +185,9 @@ final class AppModel: ObservableObject {
     @Published var flashStats = "进度: 0% | 速率: - | 剩余: -"
     @Published var flashing = false
     @Published var flashFailed = false
+    @Published private(set) var cooldownRemaining = 0
+    @Published var pendingPostFlashVerify = false
+    @Published var postFlashVerifyResult: String?
 
     // MARK: Themes
     @Published var catalog: MthClient.Catalog?
@@ -180,6 +197,9 @@ final class AppModel: ObservableObject {
     @Published var themeFailed = false
     @Published var importedThemeName: String?
     @Published var importedThemeData: [UInt8]?
+
+    // MARK: Operation coordination
+    @Published private(set) var operation: OperationState = .idle
 
     // MARK: Log
     @Published var logs: [String] = []
@@ -194,6 +214,15 @@ final class AppModel: ObservableObject {
     private let session = VehicleSession()
     private let keyStore = PairingKeyStore()
     private var flashToken: CancelToken?
+    private var gate = OperationGate()
+    private var cooldownTask: Task<Void, Never>?
+    private var validatedFirmwareCache: ValidatedFirmware?
+    private var importedFirmwareStamp: String?
+    private var firmwareValidationGeneration = 0
+    private var hotspotJoiner: HotspotJoiner?
+
+    nonisolated static let postFlashCooldownSeconds: TimeInterval = 45
+    nonisolated static let maxLogLines = 600
 
     nonisolated static let miosAsset = FirmwareAsset(resourceName: "mios-tft",
                                          expectedSize: 4_160_663,
@@ -289,8 +318,8 @@ final class AppModel: ObservableObject {
         let safeMessage = redactedLogMessage(message)
         let stamp = DateFormatter.localizedString(from: Date(), dateStyle: .none, timeStyle: .medium)
         logs.append("[\(stamp)] \(safeMessage)")
-        if logs.count > 600 {
-            logs.removeFirst(logs.count - 600)
+        if logs.count > AppModel.maxLogLines {
+            logs.removeFirst(logs.count - AppModel.maxLogLines)
         }
     }
 
@@ -313,6 +342,16 @@ final class AppModel: ObservableObject {
     /// Info.plist 里 UIFileSharingEnabled = true，所以用户可以在
     /// 「文件 → 我的 iPhone → MIOS Flasher」里放文件，这条路不依赖系统选择器。
     func refreshLocalFiles() {
+        Task {
+            let found = await Task.detached(priority: .utility) {
+                AppModel.listLocalFiles()
+            }.value
+            self.localFiles = found
+            self.log("本机文件目录已刷新: \(found.count) 个可用文件 (.bin/.ntm)")
+        }
+    }
+
+    nonisolated private static func listLocalFiles() -> [LocalFile] {
         let fm = FileManager.default
         var roots: [URL] = []
         if let docs = fm.urls(for: .documentDirectory, in: .userDomainMask).first {
@@ -339,8 +378,7 @@ final class AppModel: ObservableObject {
             }
         }
         found.sort { $0.name.lowercased() < $1.name.lowercased() }
-        localFiles = found
-        log("本机文件目录已刷新: \(found.count) 个可用文件 (.bin/.ntm)")
+        return found
     }
 
     func importLocalFile(_ file: LocalFile, asTheme: Bool) {
@@ -349,6 +387,61 @@ final class AppModel: ObservableObject {
         } else {
             pickFirmwareFile(url: file.url)
         }
+    }
+
+    // MARK: - Operation coordination
+
+    private func operationTitle(_ state: OperationState) -> String {
+        switch state {
+        case .idle: return "空闲"
+        case .connecting: return "蓝牙连接/配对"
+        case .wifi: return "Wi-Fi 操作"
+        case .flashing: return "刷机"
+        case .theme: return "主题操作"
+        }
+    }
+
+    func conflictReason(for target: OperationState) -> String? {
+        if gate.current != .idle && gate.current != target {
+            return "\(operationTitle(gate.current))进行中，请等待完成后再操作"
+        }
+        if (target == .flashing || target == .theme) && gate.inCooldown() {
+            let remaining = cooldownRemaining > 0 ? cooldownRemaining : Int(ceil(gate.cooldownRemaining()))
+            return "仪表重启校验中，请等待冷却倒计时结束（剩余 \(remaining) 秒）"
+        }
+        return nil
+    }
+
+    var flashConflictReason: String? { conflictReason(for: .flashing) }
+    var themeConflictReason: String? { conflictReason(for: .theme) }
+    var wifiConflictReason: String? { conflictReason(for: .wifi) }
+
+    var disconnectBlockReason: String? {
+        switch operation {
+        case .flashing: return "刷机进行中，暂不可断开蓝牙连接"
+        case .theme: return "主题操作进行中，暂不可断开蓝牙连接"
+        default: return nil
+        }
+    }
+
+    @discardableResult
+    private func beginOperation(_ target: OperationState) -> Bool {
+        guard gate.begin(target) else { return false }
+        operation = target
+        return true
+    }
+
+    private func endOperation(_ target: OperationState) {
+        gate.end(target)
+        operation = gate.current
+    }
+
+    @discardableResult
+    private func rejectOperation(_ target: OperationState, action: String) -> String {
+        let reason = conflictReason(for: target)
+            ?? (gate.current == target ? "\(operationTitle(target))正在进行中，请稍候" : "当前无法执行\(action)")
+        log("[ERR] \(reason)")
+        return reason
     }
 
     // MARK: - BLE actions
@@ -367,7 +460,10 @@ final class AppModel: ObservableObject {
     }
 
     func connect(_ device: DiscoveredDevice) {
-        guard !busy else { return }
+        guard beginOperation(.connecting) else {
+            _ = rejectOperation(.connecting, action: "连接")
+            return
+        }
         scanStop()
         resetVehicleScopedState()
         busy = true
@@ -378,6 +474,7 @@ final class AppModel: ObservableObject {
                 try await session.connect(device)
             } catch {
                 self.busy = false
+                self.endOperation(.connecting)
                 self.statusText = error.localizedDescription
                 self.statusColor = Palette.red
                 self.log("[ERR] \(error.localizedDescription)")
@@ -391,6 +488,7 @@ final class AppModel: ObservableObject {
     }
 
     /// 换车/断开后清空与上一台车绑定的状态，避免用旧车 IP/主题目录误操作。
+    /// 正在进行的刷机/主题传输状态不会被清掉；刷后冷却与核对提示也会保留。
     private func resetVehicleScopedState() {
         authenticated = false
         identity = nil
@@ -400,17 +498,36 @@ final class AppModel: ObservableObject {
         tftIP = ""
         tftPort = "16868"
         wifiStatus = "Wi-Fi 通道状态: 待建立"
-        catalog = nil
-        themeStage = "主题传输状态: 待命"
-        themeProgress = 0
-        themeFailed = false
-        flashStage = "状态: 待命"
-        flashProgress = 0
-        flashStats = "进度: 0% | 速率: - | 剩余: -"
-        flashFailed = false
+        if !themeBusy {
+            catalog = nil
+            themeStage = "主题传输状态: 待命"
+            themeProgress = 0
+            themeFailed = false
+        }
+        if !flashing {
+            flashStage = "状态: 待命"
+            flashProgress = 0
+            flashStats = "进度: 0% | 速率: - | 剩余: -"
+            flashFailed = false
+        }
     }
 
     func disconnect() {
+        if let reason = disconnectBlockReason {
+            log("[ERR] \(reason)")
+            return
+        }
+        if let joiner = hotspotJoiner {
+            joiner.cancel()
+            hotspotJoiner = nil
+        }
+        if wifiBusy {
+            wifiBusy = false
+            endOperation(.wifi)
+        }
+        if operation == .connecting {
+            endOperation(.connecting)
+        }
         session.disconnect()
         resetVehicleScopedState()
         busy = false
@@ -427,20 +544,26 @@ final class AppModel: ObservableObject {
                 do {
                     try await session.login(identity: identity, key: saved)
                 } catch {
-                    keyStore.remove(identifier: identity.serial)
+                    self.keyStore.remove(identifier: identity.serial)
                     self.statusText = "已清除过期密钥，请直接点击「临时配对」并按车把键确认"
                     self.statusColor = Palette.amber
                     self.log("[ERR] 自动认证未通过: \(error.localizedDescription)")
+                    self.endOperation(.connecting)
                 }
             }
         } else {
             statusText = "已识别车辆，请点击「临时配对」并按车把键确认"
             statusColor = Palette.amber
+            endOperation(.connecting)
         }
     }
 
     func pair() {
-        guard let identity = identity, !busy else { return }
+        guard let identity = identity else { return }
+        guard !busy, beginOperation(.connecting) else {
+            _ = rejectOperation(.connecting, action: "临时配对")
+            return
+        }
         busy = true
         statusText = "正在临时配对，请准备按车把键..."
         statusColor = Palette.amber
@@ -452,6 +575,7 @@ final class AppModel: ObservableObject {
                 self.log("临时配对成功，密钥已保存到钥匙串")
             } catch {
                 self.busy = false
+                self.endOperation(.connecting)
                 self.statusText = "临时配对失败: \(error.localizedDescription)"
                 self.statusColor = Palette.red
                 self.log("[ERR] \(error.localizedDescription)")
@@ -475,12 +599,27 @@ final class AppModel: ObservableObject {
             if let dis = versions.dis {
                 self.log("DIS (0x01) reg 0x1A = 0x\(AppModel.hex4(dis)) (\(NinebotVersion.format(dis)))")
             }
+            self.endOperation(.connecting)
+            if self.pendingPostFlashVerify {
+                self.evaluatePostFlashVerify()
+            }
         }
     }
 
     private func handleDisconnected(_ reason: String) {
         resetVehicleScopedState()
         busy = false
+        if operation == .connecting {
+            endOperation(.connecting)
+        }
+        if let joiner = hotspotJoiner {
+            joiner.cancel()
+            hotspotJoiner = nil
+        }
+        if wifiBusy {
+            wifiBusy = false
+            endOperation(.wifi)
+        }
         statusText = reason
         statusColor = Palette.muted
     }
@@ -488,8 +627,13 @@ final class AppModel: ObservableObject {
     // MARK: - Wi-Fi
 
     func readWifiInfo() {
-        guard authenticated, !wifiBusy else {
+        guard authenticated else {
             log("[ERR] 请先完成蓝牙连接与认证")
+            return
+        }
+        guard beginOperation(.wifi) else {
+            let reason = rejectOperation(.wifi, action: "读取 Wi-Fi 参数")
+            wifiStatus = "Wi-Fi 通道状态: \(reason)"
             return
         }
         wifiBusy = true
@@ -507,16 +651,21 @@ final class AppModel: ObservableObject {
                 self.log("[ERR] \(error.localizedDescription)")
             }
             self.wifiBusy = false
+            self.endOperation(.wifi)
         }
     }
 
     /// 一键加入车机热点并实测是否真的连上（系统 API 需要签名带 HotspotConfiguration entitlement，
     /// 失败时自动降级为「复制密码 + 打开无线局域网设置」）。
     func joinHotspot() {
-        guard !wifiBusy else { return }
         guard let info = wifiInfo, !info.ssid.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             wifiStatus = "Wi-Fi 通道状态: 还没有车机 SSID，请先点「通过蓝牙读取车机 Wi-Fi 参数」"
             log("[ERR] 未读到车机 SSID，无法加入热点")
+            return
+        }
+        guard beginOperation(.wifi) else {
+            let reason = rejectOperation(.wifi, action: "加入热点")
+            wifiStatus = "Wi-Fi 通道状态: \(reason)"
             return
         }
         let host = tftIP.trimmingCharacters(in: .whitespaces)
@@ -524,16 +673,21 @@ final class AppModel: ObservableObject {
         wifiBusy = true
         wifiStatus = "Wi-Fi 通道状态: 正在请求加入车机热点 \(info.ssid) ..."
         log("[热点] 请求加入 SSID=\(info.ssid)，随后等待 Wi-Fi 关联并实测 \(host):\(port)")
-        HotspotJoiner.onProgress = { [weak self] msg in
+        hotspotJoiner?.cancel()
+        let joiner = HotspotJoiner()
+        joiner.onProgress = { [weak self] msg in
             Task { @MainActor in
                 self?.log("[热点] \(msg)")
                 self?.wifiStatus = "Wi-Fi 通道状态: \(msg)"
             }
         }
-        HotspotJoiner.join(ssid: info.ssid, password: info.password, host: host, port: port) { [weak self] outcome in
+        hotspotJoiner = joiner
+        joiner.join(ssid: info.ssid, password: info.password, host: host, port: port) { [weak self, weak joiner] outcome in
             Task { @MainActor in
-                guard let self = self else { return }
+                guard let self, let joiner, self.hotspotJoiner === joiner else { return }
+                self.hotspotJoiner = nil
                 self.wifiBusy = false
+                self.endOperation(.wifi)
                 self.wifiStatus = "Wi-Fi 通道状态: \(outcome.message)"
                 self.log(outcome.joined ? "[热点] \(outcome.message)" : "[WARN] [热点] \(outcome.message)")
             }
@@ -553,7 +707,12 @@ final class AppModel: ObservableObject {
     func testWifiChannel() {
         let host = tftIP.trimmingCharacters(in: .whitespaces)
         let port = UInt16(tftPort.trimmingCharacters(in: .whitespaces)) ?? 16868
-        guard !host.isEmpty, !wifiBusy else { return }
+        guard !host.isEmpty else { return }
+        guard beginOperation(.wifi) else {
+            let reason = rejectOperation(.wifi, action: "测试 Wi-Fi 连通")
+            wifiStatus = "Wi-Fi 通道状态: \(reason)"
+            return
+        }
         wifiBusy = true
         wifiStatus = "Wi-Fi 通道状态: 正在测试 TCP \(host):\(port) ..."
         Task {
@@ -571,6 +730,7 @@ final class AppModel: ObservableObject {
                 }
             }.value
             self.wifiBusy = false
+            self.endOperation(.wifi)
             if let rtt = outcome.rtt {
                 self.wifiStatus = "Wi-Fi 通道已就绪: \(host):\(port) (延迟 \(rtt) ms) [可直接刷机]"
                 self.log("TCP \(host):\(port) 已连通，延迟 \(rtt) ms")
@@ -588,7 +748,7 @@ final class AppModel: ObservableObject {
         let accessing = url.startAccessingSecurityScopedResource()
         defer { if accessing { url.stopAccessingSecurityScopedResource() } }
         do {
-            let values = try url.resourceValues(forKeys: [.fileSizeKey])
+            let values = try url.resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey])
             if let size = values.fileSize, size > maxBytes {
                 return .tooLarge(size)
             }
@@ -596,7 +756,9 @@ final class AppModel: ObservableObject {
             guard data.count <= maxBytes else {
                 return .tooLarge(data.count)
             }
-            return .success(data)
+            let mtime = values.contentModificationDate?.timeIntervalSince1970 ?? 0
+            let stamp = "\(url.standardizedFileURL.path)|\(data.count)|\(mtime)"
+            return .success(ImportedFile(data: data, stamp: stamp))
         } catch {
             return .failure(error.localizedDescription)
         }
@@ -616,16 +778,17 @@ final class AppModel: ObservableObject {
                 AppModel.readImportedFile(url: url, maxBytes: maxBytes)
             }.value
             switch outcome {
-            case .success(let data):
-                self.importedFirmwareData = data
+            case .success(let file):
+                self.importedFirmwareData = file.data
                 self.importedFirmwareName = name
+                self.importedFirmwareStamp = file.stamp
                 self.firmwareChoice = .custom
-                if data.count >= 4, Array(data[0..<4]) == Array("D2X5".utf8) {
-                    let message = "已载入本地固件 \(name) (\(data.count) B)"
+                if file.data.count >= 4, Array(file.data[0..<4]) == Array("D2X5".utf8) {
+                    let message = "已载入本地固件 \(name) (\(file.data.count) B)"
                     self.log(message)
                     self.notice = message
                 } else {
-                    let message = "已载入 \(name) (\(data.count) B)，但不是明文 D2X5 包，刷写前请先点「校验固件包」"
+                    let message = "已载入 \(name) (\(file.data.count) B)，但不是明文 D2X5 包，刷写前请先点「校验固件包」"
                     self.log(message)
                     self.notice = message
                 }
@@ -672,31 +835,93 @@ final class AppModel: ObservableObject {
         return data
     }
 
+    nonisolated private static func firmwareCacheKey(choice: FirmwareChoice,
+                                                     customStamp: String?,
+                                                     customName: String?,
+                                                     customDataCount: Int) -> String {
+        switch choice {
+        case .mios:
+            return "mios|\(miosAsset.resourceName)|\(miosAsset.expectedSize)|\(miosAsset.expectedSha256)"
+        case .stock:
+            return "stock|\(stockAsset.resourceName)|\(stockAsset.expectedSize)|\(stockAsset.expectedSha256)"
+        case .custom:
+            return "custom|\(customStamp ?? "")|\(customName ?? "")|\(customDataCount)"
+        }
+    }
+
+    /// 在后台线程完成读盘 + SHA-256 + ZIP/D2X5/分区 MD5 校验；key 命中时直接复用结果。
+    nonisolated private static func validateFirmware(choice: FirmwareChoice,
+                                                     customData: [UInt8]?,
+                                                     customName: String?,
+                                                     cacheKey: String,
+                                                     cached: ValidatedFirmware?) -> Result<ValidatedFirmware, FailureMessage> {
+        if let cached, cached.choice == choice, cached.cacheKey == cacheKey {
+            return .success(cached)
+        }
+        do {
+            let loaded = try loadFirmware(choice, customData: customData, customName: customName)
+            let info = try FirmwareValidator.validate(loaded.data)
+            let partitionLines = info.partitions.map { "\($0.name): \($0.size) B, md5=\(Hex.encode($0.md5))" }
+            let inspection = FirmwareInspection(label: loaded.label,
+                                                versionLabel: info.versionLabel,
+                                                totalBytes: info.totalBytes,
+                                                firmwareVersion: info.firmwareVersion,
+                                                partitionLines: partitionLines)
+            return .success(ValidatedFirmware(cacheKey: cacheKey,
+                                              choice: choice,
+                                              label: loaded.label,
+                                              data: loaded.data,
+                                              info: info,
+                                              inspection: inspection))
+        } catch {
+            return .failure(FailureMessage(message: error.localizedDescription))
+        }
+    }
+
+    private func currentFirmwareCacheKey() -> String {
+        AppModel.firmwareCacheKey(choice: firmwareChoice,
+                                  customStamp: importedFirmwareStamp,
+                                  customName: importedFirmwareName,
+                                  customDataCount: importedFirmwareData?.count ?? 0)
+    }
+
+    private func storeValidatedFirmware(_ validated: ValidatedFirmware) {
+        if validated.cacheKey == currentFirmwareCacheKey() {
+            validatedFirmwareCache = validated
+        }
+    }
+
     /// Parses + fully validates the selected firmware package and dumps the
     /// partition table into the log, exactly like the Android 固件包生态链 check.
     func inspectFirmware() {
+        if gate.current != .idle {
+            let message = "\(operationTitle(gate.current))进行中，请等待完成后再校验固件"
+            flashStage = "状态: \(message)"
+            log("[ERR] \(message)")
+            return
+        }
         let choice = firmwareChoice
         let customData = importedFirmwareData
         let customName = importedFirmwareName
+        let cacheKey = currentFirmwareCacheKey()
+        let cached = validatedFirmwareCache
+        firmwareValidationGeneration += 1
+        let generation = firmwareValidationGeneration
         flashStage = "状态: 正在解析并校验固件包..."
         flashFailed = false
         Task {
-            let outcome: Result<FirmwareInspection, FailureMessage> = await Task.detached(priority: .userInitiated) {
-                do {
-                    let loaded = try AppModel.loadFirmware(choice, customData: customData, customName: customName)
-                    let info = try FirmwareValidator.validate(loaded.data)
-                    let partitionLines = info.partitions.map { "\($0.name): \($0.size) B, md5=\(Hex.encode($0.md5))" }
-                    return .success(FirmwareInspection(label: loaded.label,
-                                                       versionLabel: info.versionLabel,
-                                                       totalBytes: info.totalBytes,
-                                                       firmwareVersion: info.firmwareVersion,
-                                                       partitionLines: partitionLines))
-                } catch {
-                    return .failure(FailureMessage(message: error.localizedDescription))
-                }
+            let outcome: Result<ValidatedFirmware, FailureMessage> = await Task.detached(priority: .userInitiated) {
+                AppModel.validateFirmware(choice: choice,
+                                          customData: customData,
+                                          customName: customName,
+                                          cacheKey: cacheKey,
+                                          cached: cached)
             }.value
+            guard generation == self.firmwareValidationGeneration, !self.flashing else { return }
             switch outcome {
-            case .success(let info):
+            case .success(let validated):
+                self.storeValidatedFirmware(validated)
+                let info = validated.inspection
                 self.flashFailed = false
                 self.flashStage = "包信息: \(info.label) | 版本 \(info.versionLabel) | \(info.totalBytes) B"
                 self.log("固件包校验通过: \(info.label), fwVer=\(info.firmwareVersion), 总长 \(info.totalBytes) B")
@@ -712,8 +937,21 @@ final class AppModel: ObservableObject {
     }
 
     func startFlash() {
-        guard !busy, !flashing else {
+        guard !flashing else {
             log("[ERR] 当前有任务正在进行中，请稍候")
+            return
+        }
+        if let reason = conflictReason(for: .flashing) {
+            flashStage = "状态: \(reason)"
+            flashFailed = false
+            log("[ERR] \(reason)")
+            return
+        }
+        if busy {
+            let reason = "蓝牙连接/配对进行中，请等待完成后再刷机"
+            flashStage = "状态: \(reason)"
+            flashFailed = false
+            log("[ERR] \(reason)")
             return
         }
         guard let version = tftVersionRaw else {
@@ -746,27 +984,48 @@ final class AppModel: ObservableObject {
         let choice = firmwareChoice
         let customData = importedFirmwareData
         let customName = importedFirmwareName
+        let cacheKey = currentFirmwareCacheKey()
+        let cached = validatedFirmwareCache
+        guard beginOperation(.flashing) else {
+            let reason = rejectOperation(.flashing, action: "刷机")
+            flashStage = "状态: \(reason)"
+            return
+        }
         flashing = true
         flashFailed = false
         flashProgress = 0
         flashStats = "进度: 0% | 速率: - | 剩余: -"
         flashStage = "状态: 正在校验固件包..."
+        firmwareValidationGeneration += 1
         let token = CancelToken()
         flashToken = token
         log("开始刷机: \(choice.shortTitle) -> \(host):\(port)")
 
         Task {
+            let resolution = await Task.detached(priority: .userInitiated) {
+                AppModel.validateFirmware(choice: choice,
+                                          customData: customData,
+                                          customName: customName,
+                                          cacheKey: cacheKey,
+                                          cached: cached)
+            }.value
+            let validated: ValidatedFirmware
+            switch resolution {
+            case .success(let value):
+                self.storeValidatedFirmware(value)
+                validated = value
+            case .failure(let failure):
+                self.finishFlashFailure(failure.message)
+                return
+            }
+            self.log("固件校验通过: \(validated.label) | \(validated.inspection.versionLabel) | \(validated.inspection.totalBytes) B | MD5 \(Hex.encode(Array(validated.info.md5[0..<6])))")
+            self.flashStage = "状态: 正在连接车机 \(host):\(port) ..."
+
             let outcome = await Task.detached(priority: .userInitiated) { () -> FlashOutcome in
                 let link = TcpOtaLink(host: host, port: port)
                 do {
-                    let loaded = try AppModel.loadFirmware(choice, customData: customData, customName: customName)
-                    let info = try FirmwareValidator.validate(loaded.data)
-                    Task { @MainActor [weak self] in
-                        self?.log("固件校验通过: \(loaded.label) | \(info.versionLabel) | \(info.totalBytes) B | MD5 \(Hex.encode(Array(info.md5[0..<6])))")
-                        self?.flashStage = "状态: 正在连接车机 \(host):\(port) ..."
-                    }
                     try link.open(timeout: 4.5)
-                    let session = TftOtaSession(link: link, firmware: loaded.data, packageInfo: info)
+                    let session = TftOtaSession(link: link, firmware: validated.data, packageInfo: validated.info)
                     try session.run(stage: { message in
                         Task { @MainActor [weak self] in
                             self?.flashStage = "状态: \(message)"
@@ -783,7 +1042,7 @@ final class AppModel: ObservableObject {
                         }
                     }, isCancelled: { token.isCancelled })
                     link.close()
-                    return FlashOutcome(label: loaded.label, error: nil)
+                    return FlashOutcome(label: validated.label, error: nil)
                 } catch {
                     link.close()
                     return FlashOutcome(label: nil, error: error.localizedDescription)
@@ -791,25 +1050,100 @@ final class AppModel: ObservableObject {
             }.value
             self.flashing = false
             self.flashToken = nil
+            self.endOperation(.flashing)
             if let label = outcome.label {
                 self.flashFailed = false
                 self.flashProgress = 1
                 self.flashStage = "状态: 刷机指令完成，等待仪表写入并重启（30-60 秒）"
                 self.log("刷机完成: \(label)")
+                self.startPostFlashCooldown()
             } else {
-                let message = outcome.error ?? "未知错误"
-                self.flashFailed = true
-                self.flashProgress = 0
-                self.flashStats = "进度: 失败 | 速率: - | 剩余: -"
-                self.flashStage = "状态: 刷机失败 - \(message)"
-                self.log("[ERR] 刷机失败: \(message)")
+                self.finishFlashFailure(outcome.error ?? "未知错误")
             }
         }
+    }
+
+    private func finishFlashFailure(_ message: String) {
+        flashing = false
+        flashToken = nil
+        endOperation(.flashing)
+        flashFailed = true
+        flashProgress = 0
+        flashStats = "进度: 失败 | 速率: - | 剩余: -"
+        flashStage = "状态: 刷机失败 - \(message)"
+        log("[ERR] 刷机失败: \(message)")
     }
 
     func cancelFlash() {
         flashToken?.cancel()
         log("已请求取消刷机（当前包发送完成后停止）")
+    }
+
+    // MARK: - Post-flash cooldown & verification
+
+    private func startPostFlashCooldown() {
+        gate.startCooldown(seconds: AppModel.postFlashCooldownSeconds)
+        pendingPostFlashVerify = true
+        postFlashVerifyResult = nil
+        cooldownTask?.cancel()
+        cooldownRemaining = Int(AppModel.postFlashCooldownSeconds.rounded(.up))
+        log("刷后冷却开始：约 \(cooldownRemaining) 秒内仪表重启并校验分区，期间禁止再次刷机/主题操作")
+        cooldownTask = Task { [weak self] in
+            while !Task.isCancelled {
+                guard let self else { return }
+                let remaining = Int(ceil(self.gate.cooldownRemaining()))
+                if remaining <= 0 { break }
+                if self.cooldownRemaining != remaining {
+                    self.cooldownRemaining = remaining
+                }
+                try? await Task.sleep(nanoseconds: 250_000_000)
+            }
+            guard !Task.isCancelled, let self else { return }
+            self.cooldownRemaining = 0
+            self.gate.clearCooldown()
+            self.log("刷后冷却结束：仪表应已完成重启校验，请核对 TFT 版本")
+            if self.pendingPostFlashVerify && self.authenticated {
+                self.verifyPostFlashVersion()
+            }
+        }
+    }
+
+    private func evaluatePostFlashVerify() {
+        guard pendingPostFlashVerify else { return }
+        guard let tft = tftVersionRaw else {
+            postFlashVerifyResult = "暂未读到 TFT 版本寄存器；请确认仪表已重启并重新连接蓝牙后再核对"
+            return
+        }
+        pendingPostFlashVerify = false
+        if tft == NinebotVersion.tft215Raw {
+            postFlashVerifyResult = "刷后核对通过：TFT 版本仍为 \(NinebotVersion.format(tft)) (0x025F)"
+            log("[核对] \(postFlashVerifyResult!)")
+        } else {
+            postFlashVerifyResult = "警告：刷后 TFT 版本为 \(NinebotVersion.format(tft)) (0x\(AppModel.hex4(tft)))，不是预期的 2.5.15，请重新校验或回滚"
+            log("[ERR] \(postFlashVerifyResult!)")
+        }
+    }
+
+    /// 刷后核对引导：重新连接认证后会自动调用；按钮也可手动触发。
+    func verifyPostFlashVersion() {
+        guard authenticated else {
+            postFlashVerifyResult = "请先在卡片 1 重新连接车机蓝牙；认证后会自动核对 TFT 版本，也可再点此按钮"
+            log("[核对] \(postFlashVerifyResult!)")
+            return
+        }
+        guard beginOperation(.connecting) else {
+            let reason = rejectOperation(.connecting, action: "核对 TFT 版本")
+            postFlashVerifyResult = reason
+            return
+        }
+        postFlashVerifyResult = "正在重新读取 TFT 版本..."
+        Task {
+            let versions = await session.probeVersions()
+            self.tftVersionRaw = versions.tft
+            self.disVersionRaw = versions.dis
+            self.endOperation(.connecting)
+            self.evaluatePostFlashVerify()
+        }
     }
 
     // MARK: - Themes
@@ -854,6 +1188,12 @@ final class AppModel: ObservableObject {
     func refreshCatalog() {
         let host = tftIP.trimmingCharacters(in: .whitespaces)
         guard !host.isEmpty, !themeBusy else { return }
+        guard beginOperation(.theme) else {
+            let reason = rejectOperation(.theme, action: "查询主题目录")
+            self.themeFailed = true
+            self.themeStage = "主题查询失败: \(reason)"
+            return
+        }
         themeBusy = true
         themeFailed = false
         themeStage = "主题传输状态: 正在查询 /data/mios 目录..."
@@ -869,6 +1209,7 @@ final class AppModel: ObservableObject {
                 }
             }.value
             self.themeBusy = false
+            self.endOperation(.theme)
             switch outcome {
             case .success(let catalog):
                 self.catalog = catalog
@@ -898,15 +1239,15 @@ final class AppModel: ObservableObject {
                 AppModel.readImportedFile(url: url, maxBytes: maxBytes)
             }.value
             switch outcome {
-            case .success(let data):
-                self.importedThemeData = data
+            case .success(let file):
+                self.importedThemeData = file.data
                 self.importedThemeName = name
-                if data.count >= 4, Array(data[0..<4]) == Array("NTM1".utf8) {
-                    let message = "已载入本地主题 \(name) (\(data.count) B)"
+                if file.data.count >= 4, Array(file.data[0..<4]) == Array("NTM1".utf8) {
+                    let message = "已载入本地主题 \(name) (\(file.data.count) B)"
                     self.log(message)
                     self.notice = message
                 } else {
-                    let message = "已载入 \(name) (\(data.count) B)，但不是 NTM1 主题包，无法上传"
+                    let message = "已载入 \(name) (\(file.data.count) B)，但不是 NTM1 主题包，无法上传"
                     self.log(message)
                     self.notice = message
                 }
@@ -925,6 +1266,13 @@ final class AppModel: ObservableObject {
     func uploadTheme(builtinTheme: BuiltinTheme? = nil) {
         let host = tftIP.trimmingCharacters(in: .whitespaces)
         guard !host.isEmpty, !themeBusy else { return }
+        guard beginOperation(.theme) else {
+            let reason = rejectOperation(.theme, action: "上传主题")
+            self.themeFailed = true
+            self.themeProgress = 0
+            self.themeStage = "主题上传失败: \(reason)"
+            return
+        }
         let importedData = importedThemeData
         let importedName = importedThemeName
         themeBusy = true
@@ -974,6 +1322,7 @@ final class AppModel: ObservableObject {
                 }
             }.value
             self.themeBusy = false
+            self.endOperation(.theme)
             if let error = outcome.error {
                 self.themeFailed = true
                 self.themeProgress = 0
@@ -997,6 +1346,12 @@ final class AppModel: ObservableObject {
     func selectSlot(_ slot: Int) {
         let host = tftIP.trimmingCharacters(in: .whitespaces)
         guard !host.isEmpty, !themeBusy, let catalog = catalog else { return }
+        guard beginOperation(.theme) else {
+            let reason = rejectOperation(.theme, action: "切换主题")
+            self.themeFailed = true
+            self.themeStage = "切换失败: \(reason)"
+            return
+        }
         let target = catalog.slots.first { $0.slot == slot }
         let expectedSeq = catalog.seq
         let expectedCrc = target?.crc32 ?? 0
@@ -1018,6 +1373,7 @@ final class AppModel: ObservableObject {
                 }
             }.value
             self.themeBusy = false
+            self.endOperation(.theme)
             switch outcome {
             case .success(let result):
                 self.themeFailed = result.activeSlot != slot
@@ -1038,6 +1394,12 @@ final class AppModel: ObservableObject {
     func selectBuiltinTheme() {
         let host = tftIP.trimmingCharacters(in: .whitespaces)
         guard !host.isEmpty, !themeBusy, let catalog = catalog else { return }
+        guard beginOperation(.theme) else {
+            let reason = rejectOperation(.theme, action: "切回内置主题")
+            self.themeFailed = true
+            self.themeStage = "切回内置失败: \(reason)"
+            return
+        }
         let expectedSeq = catalog.seq
         themeBusy = true
         themeFailed = false
@@ -1057,6 +1419,7 @@ final class AppModel: ObservableObject {
                 }
             }.value
             self.themeBusy = false
+            self.endOperation(.theme)
             switch outcome {
             case .success(let result):
                 let switched = result.activeSlot == MthClient.builtinSlot
@@ -1079,6 +1442,12 @@ final class AppModel: ObservableObject {
     func deleteSlot(_ slot: Int) {
         let host = tftIP.trimmingCharacters(in: .whitespaces)
         guard !host.isEmpty, !themeBusy, let catalog = catalog else { return }
+        guard beginOperation(.theme) else {
+            let reason = rejectOperation(.theme, action: "删除槽位")
+            self.themeFailed = true
+            self.themeStage = "删除失败: \(reason)"
+            return
+        }
         let target = catalog.slots.first { $0.slot == slot }
         let expectedSeq = catalog.seq
         let expectedCrc = target?.crc32 ?? 0
@@ -1100,6 +1469,7 @@ final class AppModel: ObservableObject {
                 }
             }.value
             self.themeBusy = false
+            self.endOperation(.theme)
             if let failure = failure {
                 self.themeFailed = true
                 self.themeProgress = 0
