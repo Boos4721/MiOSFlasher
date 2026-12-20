@@ -7,13 +7,13 @@ public enum FirmwareValidator {
     public static let maxPackageBytes = 7_340_032
     public static let tft215FirmwareVersion: Int32 = 132_367 // 0x0002050F
 
-    public struct PartitionInfo {
+    public struct PartitionInfo: Sendable {
         public let name: String
         public let size: Int
         public let md5: [UInt8]
     }
 
-    public struct PackageInfo {
+    public struct PackageInfo: Sendable {
         public let firmwareVersion: Int32
         public let totalBytes: Int
         public let md5: [UInt8]
@@ -76,7 +76,7 @@ public enum FirmwareValidator {
             guard entry.uncompressedSize <= limit else {
                 throw NinebotError.validation("\(entry.name) 解压尺寸越界 (\(entry.uncompressedSize) B > \(limit) B)")
             }
-            contents[entry.name] = try archive.extract(entry)
+            contents[entry.name] = try archive.extract(entry, maxOutput: limit)
         }
 
         var partitions = [PartitionInfo]()

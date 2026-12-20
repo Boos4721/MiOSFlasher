@@ -13,6 +13,7 @@ public enum Inflate {
         case invalidDistance
         case invalidBlockType
         case invalidStoredLength
+        case outputLimitExceeded
 
         public var errorDescription: String? {
             switch self {
@@ -21,6 +22,7 @@ public enum Inflate {
             case .invalidDistance: return "DEFLATE 回溯距离越界"
             case .invalidBlockType: return "DEFLATE 块类型无效"
             case .invalidStoredLength: return "DEFLATE 存储块长度校验失败"
+            case .outputLimitExceeded: return "DEFLATE 输出超过安全上限"
             }
         }
     }
@@ -110,11 +112,13 @@ public enum Inflate {
                                         7, 7, 8, 8, 9, 9, 10, 10, 11, 11, 12, 12, 13, 13]
     private static let codeLengthOrder = [16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15]
 
-    public static func decompress(_ input: [UInt8], expectedSize: Int? = nil) throws -> [UInt8] {
+    public static func decompress(_ input: [UInt8], expectedSize: Int? = nil, maxOutput: Int? = nil) throws -> [UInt8] {
         var reader = BitReader(data: input)
         var output = [UInt8]()
+        let limit = maxOutput.map { Swift.max(0, $0) } ?? Int.max
         if let expectedSize = expectedSize, expectedSize > 0 {
-            output.reserveCapacity(expectedSize)
+            // Never pre-allocate attacker-controlled declared sizes wholesale.
+            output.reserveCapacity(Swift.min(expectedSize, limit, 8 * 1024 * 1024))
         }
 
         var finalBlock = false
@@ -123,13 +127,13 @@ public enum Inflate {
             let blockType = try reader.bits(2)
             switch blockType {
             case 0:
-                try copyStoredBlock(&reader, output: &output)
+                try copyStoredBlock(&reader, output: &output, maxOutput: limit)
             case 1:
                 let (literal, distance) = try fixedTables()
-                try inflateBlock(&reader, output: &output, literalTree: literal, distanceTree: distance)
+                try inflateBlock(&reader, output: &output, literalTree: literal, distanceTree: distance, maxOutput: limit)
             case 2:
                 let (literal, distance) = try dynamicTables(&reader)
-                try inflateBlock(&reader, output: &output, literalTree: literal, distanceTree: distance)
+                try inflateBlock(&reader, output: &output, literalTree: literal, distanceTree: distance, maxOutput: limit)
             default:
                 throw Failure.invalidBlockType
             }
@@ -137,7 +141,7 @@ public enum Inflate {
         return output
     }
 
-    private static func copyStoredBlock(_ reader: inout BitReader, output: inout [UInt8]) throws {
+    private static func copyStoredBlock(_ reader: inout BitReader, output: inout [UInt8], maxOutput: Int) throws {
         reader.alignToByte()
         guard reader.bytePosition + 4 <= reader.data.count else { throw Failure.truncated }
         let length = Int(reader.data[reader.bytePosition]) | (Int(reader.data[reader.bytePosition + 1]) << 8)
@@ -145,6 +149,7 @@ public enum Inflate {
         guard (length ^ 0xFFFF) == inverse else { throw Failure.invalidStoredLength }
         reader.bytePosition += 4
         guard reader.bytePosition + length <= reader.data.count else { throw Failure.truncated }
+        guard length <= maxOutput - output.count else { throw Failure.outputLimitExceeded }
         output.append(contentsOf: reader.data[reader.bytePosition..<(reader.bytePosition + length)])
         reader.bytePosition += length
     }
@@ -152,10 +157,12 @@ public enum Inflate {
     private static func inflateBlock(_ reader: inout BitReader,
                                      output: inout [UInt8],
                                      literalTree: Huffman,
-                                     distanceTree: Huffman) throws {
+                                     distanceTree: Huffman,
+                                     maxOutput: Int) throws {
         while true {
             let symbol = try literalTree.decode(&reader)
             if symbol < 256 {
+                guard output.count < maxOutput else { throw Failure.outputLimitExceeded }
                 output.append(UInt8(symbol))
                 continue
             }
@@ -175,6 +182,7 @@ public enum Inflate {
                 distance += try reader.bits(extraDistanceBits)
             }
             guard distance > 0 && distance <= output.count else { throw Failure.invalidDistance }
+            guard length <= maxOutput - output.count else { throw Failure.outputLimitExceeded }
             let start = output.count - distance
             for index in 0..<length {
                 output.append(output[start + index])

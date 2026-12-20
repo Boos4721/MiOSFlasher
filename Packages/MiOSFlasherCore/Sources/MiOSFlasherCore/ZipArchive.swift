@@ -17,6 +17,7 @@ public struct ZipArchive {
         case badEntry(String)
         case unsupportedCompression(Int)
         case sizeMismatch(String)
+        case crcMismatch(String)
 
         public var errorDescription: String? {
             switch self {
@@ -24,6 +25,7 @@ public struct ZipArchive {
             case .badEntry(let name): return "ZIP 条目损坏: \(name)"
             case .unsupportedCompression(let method): return "不支持的 ZIP 压缩方式: \(method)"
             case .sizeMismatch(let name): return "ZIP 条目解压尺寸不符: \(name)"
+            case .crcMismatch(let name): return "ZIP 条目 CRC32 校验失败: \(name)"
             }
         }
     }
@@ -66,6 +68,7 @@ public struct ZipArchive {
             let extraLength = bytes.u16le(at: position + 30)
             let commentLength = bytes.u16le(at: position + 32)
             let localOffset = Int(bytes.u32le(at: position + 42))
+            guard position + 46 + nameLength <= bytes.count else { throw Failure.notAZip }
             let nameBytes = bytes.slice((position + 46)..<(position + 46 + nameLength))
             let name = String(decoding: nameBytes, as: UTF8.self)
             let isDirectory = name.hasSuffix("/")
@@ -86,7 +89,7 @@ public struct ZipArchive {
         return entries.first { $0.name == name }
     }
 
-    public func extract(_ entry: Entry) throws -> [UInt8] {
+    public func extract(_ entry: Entry, maxOutput: Int? = nil) throws -> [UInt8] {
         let local = entry.localHeaderOffset
         guard local + 30 <= bytes.count,
               bytes[local] == 0x50, bytes[local + 1] == 0x4B,
@@ -100,17 +103,23 @@ public struct ZipArchive {
             throw Failure.badEntry(entry.name)
         }
         let raw = bytes.slice(dataStart..<(dataStart + entry.compressedSize))
+        let declared = Swift.max(0, entry.uncompressedSize)
+        let effectiveMax = maxOutput.map { Swift.max(0, Swift.min($0, declared)) } ?? declared
         let output: [UInt8]
         switch entry.method {
         case 0:
+            guard raw.count <= effectiveMax else { throw Failure.sizeMismatch(entry.name) }
             output = raw
         case 8:
-            output = try Inflate.decompress(raw, expectedSize: entry.uncompressedSize)
+            output = try Inflate.decompress(raw, expectedSize: entry.uncompressedSize, maxOutput: effectiveMax)
         default:
             throw Failure.unsupportedCompression(entry.method)
         }
         guard output.count == entry.uncompressedSize else {
             throw Failure.sizeMismatch(entry.name)
+        }
+        guard CRC32.checksum(output) == entry.crc32 else {
+            throw Failure.crcMismatch(entry.name)
         }
         return output
     }
