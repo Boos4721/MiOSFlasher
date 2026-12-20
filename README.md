@@ -45,7 +45,7 @@
 
 ## 📥 下载与安装
 
-到 [Releases](https://github.com/Boos4721/MiOSFlasher/releases) 下载最新 IPA。每个 Release 提供三种包：
+到 [Releases](https://github.com/Boos4721/MiOSFlasher/releases) 下载最新 IPA。每个 Release 提供两个包：
 
 | 包 | 说明 |
 | --- | --- |
@@ -95,7 +95,7 @@ Release 说明里会标注该版本对应的上游固件版本与资产 SHA-256�
 1. `sync-upstream` 工作流每天检查上游最新 Release；
 2. 发现新版本 → 下载 APK → 提取 `assets/` 中的固件与三套主题 → 计算 SHA-256 更新清单；
 3. 跑全量协议测试（含新固件校验用例，**任何失败或跳过都会中止发布**并开 Issue）；
-4. 测试全绿 → 提交、打 tag `v<上游版本>-build<N>` → 构建三个 IPA → 发布 Release，说明中附上游版本与资产哈希表。
+4. 测试全绿 → 提交、打 tag `v<上游版本>-build<N>` → 构建两个 IPA → 发布 Release，说明中附上游版本与资产哈希表。
 
 仓库 Git 历史**不包含**第三方固件/主题二进制；CI 构建时临时从上游下载并打入 IPA。你也可以按下面「自己编译」用本地资产构建。
 
@@ -105,7 +105,7 @@ Release 说明里会标注该版本对应的上游固件版本与资产 SHA-256�
 
 ### 云端（推荐）
 
-Fork 本仓库后，在 Actions 里手动运行 `Build IPA`，或推送到 `main` / 打 `v*` tag 自动构建。产物即上面三种 IPA。
+Fork 本仓库后，在 Actions 里手动运行 `Build IPA`，或推送到 `main` / 打 `v*` tag 自动构建。产物即上面两个 IPA。
 
 ### 本地
 
