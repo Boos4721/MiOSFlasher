@@ -321,8 +321,22 @@ final class AppModel: ObservableObject {
     @Published var shareError: String?
     @Published var shareNotice: String?
     @Published var showShareScanner = false
-    /// 主题分享面板请求（生成二维码 / 扫码）。
+    /// 深链中携带的分享主题名（接收页头部展示，可选）。
+    @Published var shareIncomingName: String?
+    /// 主题分享面板请求（分享 / 扫码接收）。
     @Published var shareSheetRequest: ThemeShareSheet.Mode?
+    /// build32 分享上传状态（进度 / 各线路结果 / 取消）与最近分享历史。
+    @Published var shareUploading = false
+    @Published var shareUploadStates: [ShareRoute: ShareRouteUploadState] = [:]
+    @Published var shareUploadResult: ShareUploadOutcome?
+    @Published var shareUploadError: String?
+    @Published var shareUploadAssetID: String?
+    @Published var shareHistory: [ShareHistoryEntry] = []
+    let shareHistoryStore = ShareHistoryStore()
+    var shareUploader: ThemeShareUploader?
+    var shareUploadGeneration = 0
+    /// 仅 DEBUG 截图演示用：分享面板初始标签 / 粘贴预填等。
+    @Published var shareDemoConfig: ShareSheetDemoConfig?
     /// 导入结果提示：非 nil 时界面上弹窗，避免「点了没反应」看不出失败原因。
     @Published var notice: String?
 
@@ -467,6 +481,7 @@ final class AppModel: ObservableObject {
         autoConnectRememberedVehicle = vehicleMemory.autoConnectEnabled
         autoJoinHotspotAfterRead = hotspotPreferences.autoJoinEnabled
         loadAppUpdatePreferences()
+        shareHistory = shareHistoryStore.load()
         log("miosflasher iOS v\(AppModel.appVersion) 初始化完成")
         if AppModel.bundledAssetsManifest == nil {
             log("[WARN] 未找到 assets.json：内置固件/主题视为未内置，请重新生成工程或本地导入")

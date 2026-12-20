@@ -45,6 +45,7 @@ struct ThemeSimulatorScreen: View {
     @State private var compareLoadingB = false
     @State private var compareErrorB: String?
     @State private var showComparePicker = false
+    @State private var shareAsset: ThemeShareAsset?
     @State private var compareTicker = Timer.publish(every: 1.0 / 30.0, on: .main, in: .common).autoconnect()
     @State private var compareLastTickAt: Date?
 
@@ -182,11 +183,32 @@ struct ThemeSimulatorScreen: View {
                 loadCompareThemeB(source)
             }
         }
+        .sheet(item: $shareAsset) { asset in
+            ThemeShareSheet(mode: .share(asset))
+                .environmentObject(model)
+        }
         .onChange(of: engine.errorMessage) { message in
             if message != nil {
                 stopTour()
             }
         }
+    }
+
+    private func openShareSheet(data: Data) {
+        let info = engine.themeInfo
+        let name = (info?.title.isEmpty == false ? info?.title : nil) ?? request.themeName
+        let slug = info?.slug
+        let fileName = request.themeFileURL?.lastPathComponent
+            ?? "\((slug?.isEmpty == false ? slug! : "theme")).ntm"
+        guard let asset = model.makeShareAsset(themeName: name,
+                                               fileName: fileName,
+                                               slug: slug,
+                                               data: data) else {
+            model.notice = "无法读取当前主题数据，无法分享。"
+            return
+        }
+        model.resetShareUploadState()
+        shareAsset = asset
     }
 
     private func loadRequestTheme() {
@@ -497,6 +519,22 @@ struct ThemeSimulatorScreen: View {
                 }
                 .buttonStyle(PressableButtonStyle())
                 .accessibilityLabel(state.animationPlaying ? "暂停动画" : "播放动画")
+
+                if let data = request.data, engine.errorMessage == nil, !engine.isLoading {
+                    Button {
+                        openShareSheet(data: data)
+                    } label: {
+                        Image(systemName: "square.and.arrow.up")
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundColor(Palette.toneB)
+                            .frame(width: 38, height: 38)
+                            .background(Circle().fill(Palette.toneB.opacity(0.14)))
+                            .overlay(Circle().stroke(Palette.toneB.opacity(0.35), lineWidth: 1))
+                    }
+                    .buttonStyle(PressableButtonStyle())
+                    .accessibilityLabel("分享当前主题")
+                    .accessibilityIdentifier("simulator-share-button")
+                }
 
                 if !tour.status.isActive, engine.errorMessage == nil, !engine.isLoading {
                     AppButton(title: "一键预览",

@@ -412,7 +412,7 @@ struct ThemeManagerView: View {
                                            onValidate: { validateThemeFile(entry) },
                                            onHealthCheck: { model.runHealthCheck(file: entry) },
                                            onExportVideo: { model.exportTourVideo(file: entry) },
-                                           onShareLink: { model.shareSheetRequest = .generate(entry: entry) },
+                                           onShareLink: { model.openThemeShare(entry: entry) },
                                            onRename: { renameTarget = entry },
                                            onShare: { fileSheet = .share(entry) },
                                            onDelete: { pendingDeletion = .file(entry) })

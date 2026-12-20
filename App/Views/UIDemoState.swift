@@ -45,6 +45,16 @@ enum UIDemo {
         #endif
     }
 
+    /// 巡览导出完成页截图演示（"done" / "saved"），仅 DEBUG。
+    static var tourExportDemo: String? {
+        #if DEBUG
+        let value = ProcessInfo.processInfo.environment["MIOS_UI_DEMO_TOUR_STATE"]
+        return (value?.isEmpty ?? true) ? nil : value
+        #else
+        return nil
+        #endif
+    }
+
     static var initialThemeScrollAnchor: String? {
         #if DEBUG
         let anchor = ProcessInfo.processInfo.environment["MIOS_UI_DEMO_THEME_ANCHOR"]
@@ -464,23 +474,70 @@ enum UIDemo {
                let data = try? Data(contentsOf: url) {
                 model.tourExportRequest = TourExportRequest(themeName: theme.title, data: data)
             }
-        case "theme_share":
-            if let entry = model.localThemeFiles.first(where: { $0.isValid }) {
-                model.shareSheetRequest = .generate(entry: entry)
-            } else if let theme = AppModel.availableBuiltinThemes.first,
-                      let url = AppModel.bundledURL(theme.rawValue, "ntm") {
-                let entry = ThemeFileEntry(path: url.path,
-                                           fileName: "\(theme.rawValue).ntm",
-                                           size: (try? Data(contentsOf: url).count) ?? 439_936,
-                                           modifiedAt: Date(),
-                                           validation: .valid(ThemePackageInfo(title: theme.title,
-                                                                               slug: theme.rawValue,
-                                                                               size: 439_936,
-                                                                               fullCrc32: 0x6963_D93A,
-                                                                               flags: NtmFlags(0x15FF))))
-                model.shareSheetRequest = .generate(entry: entry)
+        case "theme_share", "theme_share_upload", "theme_share_progress",
+             "theme_share_qr", "theme_share_paste", "theme_share_history":
+            guard let asset = demoShareAsset(model) else { break }
+            model.resetShareUploadState()
+            model.shareDemoConfig = nil
+            model.shareSheetRequest = .share(asset)
+            switch ProcessInfo.processInfo.environment["MIOS_UI_DEMO_STATE"] ?? "" {
+            case "theme_share_progress":
+                let demoURL = URL(string: "https://files.catbox.moe/eva-549f2597.ntm")!
+                model.shareUploadAssetID = asset.id
+                model.shareUploading = true
+                model.shareUploadStates = [
+                    .catbox: .failure("HTTP 503"),
+                    .litterbox: .uploading(0.58),
+                    .zeroXZero: .pending
+                ]
+                model.log("[UI Demo] 分享上传进度演示: \(demoURL.absoluteString)")
+            case "theme_share_qr":
+                let url = URL(string: "https://files.catbox.moe/eva-\(String(asset.sha256.prefix(8))).ntm")!
+                let entry = ShareHistoryEntry.make(themeName: asset.themeName, route: .catbox,
+                                                   url: url, sha256: asset.sha256)
+                model.shareUploadAssetID = asset.id
+                model.shareUploadStates = [.catbox: .success(url)]
+                model.shareUploadResult = ShareUploadOutcome(assetID: asset.id,
+                                                             themeName: asset.themeName,
+                                                             fileName: asset.fileName,
+                                                             size: asset.size,
+                                                             sha256: asset.sha256,
+                                                             route: .catbox,
+                                                             url: url,
+                                                             historyEntry: entry)
+            case "theme_share_paste":
+                model.shareDemoConfig = ShareSheetDemoConfig(tab: "粘贴直链",
+                                                             pasteURL: "https://example.com/themes/eva_system01.ntm",
+                                                             pasteSHA: asset.sha256,
+                                                             pasteName: asset.themeName,
+                                                             autoGeneratePaste: true,
+                                                             showHistoryQR: false)
+            case "theme_share_history":
+                let now = Date()
+                let entries: [ShareHistoryEntry] = [
+                    ShareHistoryEntry.make(themeName: asset.themeName, route: .catbox,
+                                           url: URL(string: "https://files.catbox.moe/eva-\(String(asset.sha256.prefix(8))).ntm")!,
+                                           sha256: asset.sha256, at: now),
+                    ShareHistoryEntry.make(themeName: "KTM 赛道·大数字", route: .litterbox,
+                                           url: URL(string: "https://litter.catbox.moe/ktm123.ntm")!,
+                                           sha256: String(repeating: "b", count: 64), at: now.addingTimeInterval(-3600)),
+                    ShareHistoryEntry.make(themeName: "BMW iDrive 8", route: nil,
+                                           url: URL(string: "https://example.com/themes/bmw_id8.ntm")!,
+                                           sha256: String(repeating: "c", count: 64), at: now.addingTimeInterval(-7200))
+                ]
+                model.shareHistory = entries
+                model.shareDemoConfig = ShareSheetDemoConfig(tab: "最近分享", showHistoryQR: true)
+            default:
+                break
             }
         case "theme_share_scan":
+            model.shareSheetRequest = .scan
+        case "theme_share_sha_mismatch":
+            model.shareIncomingName = "EVA 战术蜂窝"
+            model.sharePreview = nil
+            model.shareDownloading = false
+            model.shareError = ThemeShareDownloadError.sha256Mismatch(expected: String(repeating: "a", count: 64),
+                                                                      actual: String(repeating: "b", count: 64)).message
             model.shareSheetRequest = .scan
         case "theme_share_preview":
             let data = AppModel.availableBuiltinThemes.first
@@ -586,6 +643,16 @@ enum UIDemo {
 
     #if DEBUG
     @MainActor private static var applied = false
+
+    @MainActor private static func demoShareAsset(_ model: AppModel) -> ThemeShareAsset? {
+        guard let theme = AppModel.availableBuiltinThemes.first,
+              let url = AppModel.bundledURL(theme.rawValue, "ntm"),
+              let data = try? Data(contentsOf: url) else { return nil }
+        return model.makeShareAsset(themeName: theme.title,
+                                    fileName: "\(theme.rawValue).ntm",
+                                    slug: theme.rawValue,
+                                    data: data)
+    }
 
     private static func demoLocalThemeFiles() -> [ThemeFileEntry] {
         let now = Date()

@@ -2,17 +2,35 @@ import SwiftUI
 import AVFoundation
 import MiOSFlasherCore
 
-/// W3 主题分享面板：生成深链 + 二维码、扫码、校验预览（SHA-256/大小/名称）、
-/// 一键模拟器预览，只有用户显式确认后才导入 Documents。
+/// W3 / build32 主题分享面板：
+/// - 分享模式：匿名直链上传生成二维码（catbox / litterbox / 0x0.st）、粘贴直链生成二维码、最近分享历史；
+/// - 接收模式：扫码 / 粘贴深链 → HTTPS 下载（1088 KB 上限）→ NTM1 校验 + SHA-256 比对 → 显式确认导入。
+/// 永不自动启用或刷写。
 struct ThemeShareSheet: View {
     enum Mode: Identifiable {
-        case generate(entry: ThemeFileEntry)
+        case share(ThemeShareAsset)
         case scan
 
         var id: String {
             switch self {
-            case .generate(let entry): return "gen-\(entry.path)"
+            case .share(let asset): return "share-\(asset.id)"
             case .scan: return "scan"
+            }
+        }
+    }
+
+    enum ShareTab: String, CaseIterable, Identifiable {
+        case upload = "上传分享"
+        case paste = "粘贴直链"
+        case history = "最近分享"
+
+        var id: String { rawValue }
+
+        var icon: String {
+            switch self {
+            case .upload: return "icloud.and.arrow.up"
+            case .paste: return "link"
+            case .history: return "clock.arrow.circlepath"
             }
         }
     }
@@ -21,8 +39,15 @@ struct ThemeShareSheet: View {
     @Environment(\.dismiss) private var dismiss
     let mode: Mode
 
-    @State private var httpsURLText = ""
-    @State private var generatedLink: String?
+    @State private var shareTab: ShareTab = .upload
+    @State private var routeSelection: ShareRoute?
+    @State private var pasteURLText = ""
+    @State private var pasteSHAText = ""
+    @State private var pasteNameText = ""
+    @State private var pasteError: String?
+    @State private var pasteCard: ThemeShareCardModel?
+    @State private var historyCard: ThemeShareCardModel?
+    @State private var scanInputText = ""
     @State private var showScanner = false
 
     var body: some View {
@@ -32,34 +57,13 @@ struct ThemeShareSheet: View {
                 VStack(alignment: .leading, spacing: 12) {
                     header
                     switch mode {
-                    case .generate(let entry):
-                        generateContent(entry)
+                    case .share(let asset):
+                        shareContent(asset)
                     case .scan:
                         scanContent
                     }
-                    if model.shareDownloading {
-                        HStack(spacing: 8) {
-                            ProgressView().progressViewStyle(CircularProgressViewStyle(tint: Palette.toneA))
-                            Text("正在通过 HTTPS 下载并校验分享主题…")
-                                .font(.footnote.weight(.semibold))
-                                .foregroundColor(Palette.text)
-                        }
-                        .padding(12)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(RoundedRectangle(cornerRadius: Layout.innerRadius, style: .continuous).fill(Palette.surface))
-                        .overlay(RoundedRectangle(cornerRadius: Layout.innerRadius, style: .continuous).stroke(Palette.border, lineWidth: 1))
-                    }
-                    if let error = model.shareError {
-                        MessageBanner(tone: .error, message: error, title: "分享主题已拒绝")
-                    }
-                    if let notice = model.shareNotice {
-                        MessageBanner(tone: .success, message: notice, title: "提示")
-                    }
-                    if let preview = model.sharePreview {
-                        previewCard(preview)
-                    }
                     AppButton(title: "关闭", icon: "xmark", tone: .neutral) {
-                        dismiss()
+                        closeSheet()
                     }
                 }
                 .padding(Layout.screenPadding)
@@ -74,22 +78,46 @@ struct ThemeShareSheet: View {
                 showScanner = false
             }
         }
+        .onAppear {
+            applyDemoConfigIfNeeded()
+        }
+    }
+
+    private func applyDemoConfigIfNeeded() {
+        #if DEBUG
+        guard case .share = mode, let config = model.shareDemoConfig else { return }
+        if let rawTab = config.tab, let parsed = ShareTab(rawValue: rawTab) { shareTab = parsed }
+        if let url = config.pasteURL { pasteURLText = url }
+        if let sha = config.pasteSHA { pasteSHAText = sha }
+        if let name = config.pasteName { pasteNameText = name }
+        if config.autoGeneratePaste { generatePasteCard() }
+        if config.showHistoryQR, let first = model.shareHistory.first {
+            historyCard = cardModel(for: first)
+        }
+        #endif
+    }
+
+    private func closeSheet() {
+        if case .share = mode, model.shareUploading {
+            model.cancelShareUpload()
+        }
+        dismiss()
     }
 
     private var header: some View {
         HStack(alignment: .top, spacing: 10) {
             VStack(alignment: .leading, spacing: 2) {
-                Text("主题分享 · 二维码 / 深链")
+                Text(headerTitle)
                     .font(.headline)
                     .foregroundColor(Palette.text)
-                Text("miosflasher://theme?url=<https-url> · 仅 HTTPS 下载，校验后需显式确认才导入")
+                Text("miosflasher://theme?url=<https-url>&sha256=<hex>&name=<enc> · 仅 HTTPS 下载，校验后需显式确认才导入")
                     .font(.caption)
                     .foregroundColor(Palette.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
             Spacer(minLength: 0)
             Button {
-                dismiss()
+                closeSheet()
             } label: {
                 Image(systemName: "xmark.circle.fill")
                     .font(.title3)
@@ -102,67 +130,104 @@ struct ThemeShareSheet: View {
         }
     }
 
-    private func generateContent(_ entry: ThemeFileEntry) -> some View {
+    private var headerTitle: String {
+        switch mode {
+        case .share(let asset): return "分享主题 · \(asset.themeName)"
+        case .scan:
+            if let name = model.shareIncomingName, !name.isEmpty {
+                return "接收主题 · \(name)"
+            }
+            return "主题分享 · 扫码 / 接收"
+        }
+    }
+
+    // MARK: - Share content
+
+    @ViewBuilder
+    private func shareContent(_ asset: ThemeShareAsset) -> some View {
+        tabPicker
+        switch shareTab {
+        case .upload:
+            uploadTab(asset)
+        case .paste:
+            pasteTab
+        case .history:
+            historyTab
+        }
+    }
+
+    private var tabPicker: some View {
+        HStack(spacing: 6) {
+            ForEach(ShareTab.allCases) { tab in
+                Button {
+                    withAnimation(.easeOut(duration: 0.15)) { shareTab = tab }
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: tab.icon)
+                            .font(.caption2.weight(.semibold))
+                        Text(tab.rawValue)
+                            .font(.caption.weight(.semibold))
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.8)
+                    }
+                    .foregroundColor(shareTab == tab ? Palette.onFill : Palette.textSecondary)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 8)
+                    .frame(maxWidth: .infinity)
+                    .background(
+                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                            .fill(shareTab == tab ? Palette.toneA : Palette.surfaceInset)
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                            .stroke(shareTab == tab ? Color.clear : Palette.border, lineWidth: 1)
+                    )
+                }
+                .buttonStyle(PressableButtonStyle())
+                .accessibilityLabel("分享模式：\(tab.rawValue)")
+                .accessibilityIdentifier("share-tab-\(tab.rawValue)")
+            }
+        }
+    }
+
+    private func uploadTab(_ asset: ThemeShareAsset) -> some View {
         VStack(alignment: .leading, spacing: 10) {
             InsetPanel {
                 VStack(alignment: .leading, spacing: 4) {
-                    KeyValueRow(key: "主题", value: entry.displayName, monospaced: false)
-                    KeyValueRow(key: "文件", value: entry.fileName)
-                    KeyValueRow(key: "大小", value: FileSizeText.format(entry.size))
+                    KeyValueRow(key: "主题", value: asset.themeName, monospaced: false)
+                    KeyValueRow(key: "上传文件名", value: asset.uploadFileName)
+                    KeyValueRow(key: "大小", value: asset.sizeLabel)
+                    KeyValueRow(key: "SHA-256", value: asset.sha256, copyable: true)
                 }
             }
-            Text("填写该主题的 HTTPS 托管地址，生成深链与二维码：")
-                .font(.footnote.weight(.semibold))
-                .foregroundColor(Palette.text)
-            HStack(spacing: 8) {
-                TextField("https://example.com/theme.ntm", text: $httpsURLText)
-                    .font(.system(.footnote, design: .monospaced))
-                    .foregroundColor(Palette.text)
-                    .autocorrectionDisabled()
-                    .textInputAutocapitalization(.never)
-                    .keyboardType(.URL)
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 8)
-                    .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Palette.surfaceInset))
-                    .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(Palette.border, lineWidth: 1))
-                    .accessibilityLabel("主题 HTTPS 地址")
+
+            routePicker
+            MessageBanner(tone: .warning,
+                          message: "上传到匿名公共直链主机，无需账号；任何拿到链接的人都能下载。匿名主机可能随时删除文件：catbox 标注永久保存、litterbox 72 小时过期、0x0.st 可能被清理。",
+                          title: "诚实说明")
+
+            if model.shareUploading || !model.shareUploadStates.isEmpty {
+                uploadProgressCard(asset)
             }
-            AppButton(title: "生成深链与二维码", icon: "qrcode", tone: .accent, filled: true,
-                      disabled: httpsURLText.trimmingCharacters(in: .whitespaces).isEmpty) {
-                generateLink()
+
+            if let error = model.shareUploadError {
+                MessageBanner(tone: .error, message: error, title: "上传失败")
             }
-            if let link = generatedLink {
-                InsetPanel {
-                    KeyValueRow(key: "深链", value: link, copyable: true)
-                }
-                if let image = AppModel.qrCodeImage(for: link) {
-                    VStack(spacing: 6) {
-                        Image(uiImage: image)
-                            .interpolation(.none)
-                            .resizable()
-                            .scaledToFit()
-                            .frame(width: 190, height: 190)
-                            .padding(10)
-                            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.white))
-                            .accessibilityLabel("主题分享二维码")
-                        Text("扫码后只会在 App 内下载校验，导入前需你手动确认")
-                            .font(.caption2)
-                            .foregroundColor(Palette.textSecondary)
-                    }
-                    .frame(maxWidth: .infinity)
-                }
-                AdaptiveActionRow {
-                    AppButton(title: "复制深链", icon: "doc.on.doc", tone: .secondary, compact: true, expand: true) {
-                        UIPasteboard.general.string = link
-                        model.shareNotice = "已复制深链"
-                    }
-                    AppButton(title: "分享", icon: "square.and.arrow.up", tone: .accent, filled: true, compact: true, expand: true) {
-                        shareLink(link)
-                    }
-                }
+
+            AppButton(title: "生成二维码分享",
+                      icon: "qrcode",
+                      tone: .accent,
+                      filled: true,
+                      disabled: model.shareUploading,
+                      accessibilityLabel: "上传主题并生成二维码分享") {
+                model.startShareUpload(asset: asset, route: routeSelection)
             }
-            MessageBanner(tone: .info,
-                          message: "本 App 不会上传你的 .ntm 文件；请自行把 .ntm 放到 HTTPS 地址后把地址填入这里。链接中的非 HTTPS 地址会被拒绝。")
+
+            if let outcome = model.shareUploadResult, outcome.assetID == asset.id {
+                successBanner(outcome)
+                ThemeShareQRCard(model: cardModel(for: outcome))
+                    .id(outcome.url.absoluteString)
+            }
         }
         .padding(Layout.cardPadding)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -170,18 +235,373 @@ struct ThemeShareSheet: View {
         .overlay(RoundedRectangle(cornerRadius: Layout.cardRadius, style: .continuous).stroke(Palette.border, lineWidth: 1))
     }
 
-    private var scanContent: some View {
+    private var routePicker: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("上传线路")
+                .font(.footnote.weight(.semibold))
+                .foregroundColor(Palette.text)
+            routeOptionRow(route: nil,
+                           title: "自动",
+                           subtitle: "按 catbox → litterbox → 0x0.st 顺序自动回退",
+                           selected: routeSelection == nil)
+            ForEach(ShareRoute.autoOrder) { route in
+                routeOptionRow(route: route,
+                               title: route.title,
+                               subtitle: "\(route.shortExpiryLabel) · \(route.expectedHost)",
+                               selected: routeSelection == route)
+            }
+        }
+    }
+
+    private func routeOptionRow(route: ShareRoute?, title: String, subtitle: String, selected: Bool) -> some View {
+        Button {
+            guard !model.shareUploading else { return }
+            routeSelection = route
+        } label: {
+            HStack(alignment: .top, spacing: 8) {
+                Image(systemName: selected ? "largecircle.fill.circle" : "circle")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundColor(selected ? Palette.toneA : Palette.textSecondary)
+                    .padding(.top, 1)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title)
+                        .font(.caption.weight(.semibold))
+                        .foregroundColor(Palette.text)
+                    Text(subtitle)
+                        .font(.caption2)
+                        .foregroundColor(Palette.textSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(10)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(RoundedRectangle(cornerRadius: Layout.innerRadius, style: .continuous)
+                .fill(selected ? Palette.toneA.opacity(0.10) : Palette.surfaceInset))
+            .overlay(RoundedRectangle(cornerRadius: Layout.innerRadius, style: .continuous)
+                .stroke(selected ? Palette.toneA.opacity(0.55) : Palette.border, lineWidth: 1))
+        }
+        .buttonStyle(PressableButtonStyle())
+        .disabled(model.shareUploading)
+        .accessibilityLabel("上传线路：\(title)")
+    }
+
+    private func uploadProgressCard(_ asset: ThemeShareAsset) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 6) {
+                Image(systemName: "arrow.up.circle.fill")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundColor(Palette.toneB)
+                Text("上传进度")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundColor(Palette.text)
+                Spacer(minLength: 0)
+            }
+            let orderedRoutes = ShareRoute.autoOrder.filter { model.shareUploadStates[$0] != nil }
+            ForEach(orderedRoutes) { route in
+                if let state = model.shareUploadStates[route] {
+                    routeStatusRow(route: route, state: state)
+                }
+            }
+            if model.shareUploading {
+                AppButton(title: "取消上传", icon: "stop.circle", tone: .danger, compact: true, expand: false) {
+                    model.cancelShareUpload()
+                }
+            }
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: Layout.innerRadius, style: .continuous).fill(Palette.surfaceInset))
+        .overlay(RoundedRectangle(cornerRadius: Layout.innerRadius, style: .continuous).stroke(Palette.border, lineWidth: 1))
+        .accessibilityIdentifier("share-upload-progress")
+    }
+
+    @ViewBuilder
+    private func routeStatusRow(route: ShareRoute, state: ShareRouteUploadState) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 6) {
+                Text(route.title)
+                    .font(.caption.weight(.semibold))
+                    .foregroundColor(Palette.text)
+                Spacer(minLength: 0)
+                routeStatusLabel(route: route, state: state)
+            }
+            switch state {
+            case .uploading(let fraction):
+                ProgressView(value: min(1, max(0, fraction)))
+                    .tint(Palette.toneA)
+                    .accessibilityLabel("\(route.title) 上传进度")
+            case .success(let url):
+                Text(url.absoluteString)
+                    .font(.system(.caption2, design: .monospaced))
+                    .foregroundColor(Palette.green)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+            case .failure(let message):
+                Text(message)
+                    .font(.caption2)
+                    .foregroundColor(Palette.red)
+                    .fixedSize(horizontal: false, vertical: true)
+            case .pending, .cancelled:
+                EmptyView()
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func routeStatusLabel(route: ShareRoute, state: ShareRouteUploadState) -> some View {
+        switch state {
+        case .pending:
+            StatusBadge(text: "等待中", icon: "clock", color: Palette.textSecondary)
+        case .uploading(let fraction):
+            StatusBadge(text: "上传中 \(Int((fraction * 100).rounded()))%", icon: "arrow.up.circle", color: Palette.toneA, filled: true)
+        case .success:
+            StatusBadge(text: "成功", icon: "checkmark.circle.fill", color: Palette.green)
+        case .failure:
+            StatusBadge(text: "失败", icon: "xmark.octagon.fill", color: Palette.red)
+        case .cancelled:
+            StatusBadge(text: "已取消", icon: "slash.circle", color: Palette.textSecondary)
+        }
+    }
+
+    private func successBanner(_ outcome: ShareUploadOutcome) -> some View {
+        MessageBanner(tone: .success,
+                      message: "已上传到 \(outcome.route.title) · \(outcome.route.expiryNote)",
+                      title: "二维码已生成")
+    }
+
+    private func cardModel(for outcome: ShareUploadOutcome) -> ThemeShareCardModel {
+        ThemeShareCardModel(themeName: outcome.themeName,
+                            sizeLabel: FileSizeText.format(outcome.size),
+                            sha256: outcome.sha256,
+                            directURL: outcome.url.absoluteString,
+                            deepLink: outcome.deepLink ?? outcome.url.absoluteString,
+                            routeNote: outcome.route.expiryNote,
+                            routeLabel: outcome.route.shortTitle)
+    }
+
+    private func cardModel(for entry: ShareHistoryEntry) -> ThemeShareCardModel {
+        ThemeShareCardModel(themeName: entry.themeName,
+                            sizeLabel: nil,
+                            sha256: entry.sha256,
+                            directURL: entry.url,
+                            deepLink: entry.deepLink ?? entry.url,
+                            routeNote: entry.expiryNote,
+                            routeLabel: entry.routeLabel)
+    }
+
+    // MARK: - Paste link tab
+
+    private var pasteTab: some View {
         VStack(alignment: .leading, spacing: 10) {
             MessageBanner(tone: .info,
-                          message: "扫描主题分享二维码（miosflasher://theme?url=<https-url>）。非 HTTPS 链接与无效主题包会被拒绝；校验通过后展示 SHA-256 / 大小 / 主题名，只有你点「确认导入」才会保存到 Documents，绝不会自动启用或刷写。")
+                          message: "粘贴模式不会上传文件，只把 HTTPS 直链编码进二维码；接收方仍需通过 HTTPS 下载并校验 NTM1 后手动确认导入。")
+            VStack(alignment: .leading, spacing: 6) {
+                Text("主题 HTTPS 直链")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundColor(Palette.text)
+                textField("https://example.com/theme.ntm", text: $pasteURLText, label: "主题 HTTPS 直链")
+                Text("SHA-256（可选，64 位十六进制）")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundColor(Palette.text)
+                textField("可选：接收方将强制校验", text: $pasteSHAText, label: "主题 SHA-256")
+                Text("主题名（可选，显示在二维码与接收页）")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundColor(Palette.text)
+                textField("可选：例如 EVA 战术蜂窝", text: $pasteNameText, label: "主题名")
+            }
+            if let pasteError = pasteError {
+                MessageBanner(tone: .error, message: pasteError, title: "无法生成二维码")
+            }
+            AppButton(title: "生成二维码",
+                      icon: "qrcode",
+                      tone: .accent,
+                      filled: true,
+                      disabled: pasteURLText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty) {
+                generatePasteCard()
+            }
+            if let card = pasteCard {
+                ThemeShareQRCard(model: card)
+                    .id(card.deepLink)
+            }
+        }
+        .padding(Layout.cardPadding)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: Layout.cardRadius, style: .continuous).fill(Palette.surface))
+        .overlay(RoundedRectangle(cornerRadius: Layout.cardRadius, style: .continuous).stroke(Palette.border, lineWidth: 1))
+    }
+
+    private func generatePasteCard() {
+        pasteError = nil
+        pasteCard = nil
+        let rawURL = pasteURLText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let url = URL(string: rawURL),
+              url.scheme?.lowercased() == "https",
+              let host = url.host, !host.isEmpty else {
+            pasteError = "仅支持 https:// 直链（拒绝 http / 其他 scheme）"
+            return
+        }
+        var normalizedSHA: String?
+        let rawSHA = pasteSHAText.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !rawSHA.isEmpty {
+            guard let normalized = ThemeShareDigest.normalize(rawSHA) else {
+                pasteError = "SHA-256 需为 64 位十六进制（可带 sha256: 前缀）"
+                return
+            }
+            normalizedSHA = normalized
+        }
+        let trimmedName = pasteNameText.trimmingCharacters(in: .whitespacesAndNewlines)
+        let fallbackName = (url.lastPathComponent as NSString).deletingPathExtension
+        let name = trimmedName.isEmpty ? (fallbackName.isEmpty ? "共享主题" : fallbackName) : trimmedName
+        guard let link = ThemeShareLink.make(url: url, sha256: normalizedSHA, name: name) else {
+            pasteError = "无法生成分享深链，请检查直链与 SHA-256"
+            return
+        }
+        pasteCard = ThemeShareCardModel(themeName: name,
+                                        sizeLabel: nil,
+                                        sha256: normalizedSHA,
+                                        directURL: url.absoluteString,
+                                        deepLink: link,
+                                        routeNote: ShareHistoryEntry.directExpiryNote,
+                                        routeLabel: "粘贴直链")
+        model.recordPastedShare(themeName: name, url: url, sha256: normalizedSHA)
+        model.log("已生成粘贴直链分享二维码: \(name) · \(url.absoluteString)")
+    }
+
+    // MARK: - History tab
+
+    private var historyTab: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 6) {
+                Image(systemName: "clock.arrow.circlepath")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundColor(Palette.toneB)
+                Text("最近分享（\(model.shareHistory.count) / \(ShareHistoryStore.maxEntries)）")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundColor(Palette.text)
+                Spacer(minLength: 0)
+                if !model.shareHistory.isEmpty {
+                    Button {
+                        historyCard = nil
+                        model.clearShareHistory()
+                    } label: {
+                        Text("清空")
+                            .font(.caption.weight(.semibold))
+                            .foregroundColor(Palette.red)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 4)
+                    }
+                    .buttonStyle(PressableButtonStyle())
+                    .accessibilityLabel("清空最近分享")
+                }
+            }
+            Text("本地保存最近 50 条分享记录（主题名、线路、直链、SHA-256、时间与有效期说明）；匿名主机可能删除文件，请勿依赖长期有效。")
+                .font(.caption2)
+                .foregroundColor(Palette.muted)
+                .fixedSize(horizontal: false, vertical: true)
+
+            if let card = historyCard {
+                ThemeShareQRCard(model: card)
+                    .id(card.deepLink)
+            }
+
+            if model.shareHistory.isEmpty {
+                Text("还没有分享记录。上传主题或粘贴直链生成二维码后会显示在这里。")
+                    .font(.caption)
+                    .foregroundColor(Palette.textSecondary)
+                    .padding(12)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(RoundedRectangle(cornerRadius: Layout.innerRadius, style: .continuous).fill(Palette.surfaceInset))
+                    .overlay(RoundedRectangle(cornerRadius: Layout.innerRadius, style: .continuous).stroke(Palette.border, lineWidth: 1))
+            } else {
+                ForEach(model.shareHistory) { entry in
+                    historyRow(entry)
+                }
+            }
+        }
+        .padding(Layout.cardPadding)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: Layout.cardRadius, style: .continuous).fill(Palette.surface))
+        .overlay(RoundedRectangle(cornerRadius: Layout.cardRadius, style: .continuous).stroke(Palette.border, lineWidth: 1))
+        .accessibilityIdentifier("share-history-list")
+    }
+
+    private func historyRow(_ entry: ShareHistoryEntry) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(alignment: .top, spacing: 8) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(entry.themeName)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundColor(Palette.text)
+                        .lineLimit(2)
+                    Text("\(entry.routeLabel) · \(ThemeFileDateText.format(entry.createdAt))")
+                        .font(.caption2)
+                        .foregroundColor(Palette.textSecondary)
+                }
+                Spacer(minLength: 0)
+                StatusBadge(text: entry.route?.shortExpiryLabel ?? "直链",
+                            icon: entry.route == .litterbox ? "timer" : "link",
+                            color: entry.route == .litterbox ? Palette.amber : Palette.toneB)
+            }
+            Text(entry.expiryNote)
+                .font(.caption2)
+                .foregroundColor(Palette.textSecondary)
+                .fixedSize(horizontal: false, vertical: true)
+            KeyValueRow(key: "直链", value: entry.url, copyable: true)
+            if let sha = entry.sha256 {
+                KeyValueRow(key: "SHA-256", value: sha, copyable: true)
+            }
+            AdaptiveActionRow {
+                AppButton(title: "显示二维码", icon: "qrcode", tone: .accent, filled: true, compact: true, expand: true) {
+                    historyCard = cardModel(for: entry)
+                }
+                AppButton(title: "复制链接", icon: "link", tone: .secondary, compact: true, expand: true) {
+                    UIPasteboard.general.string = entry.deepLink ?? entry.url
+                    model.shareNotice = "已复制分享深链"
+                }
+                AppButton(title: "删除", icon: "trash", tone: .danger, compact: true, expand: false) {
+                    if historyCard?.deepLink == (entry.deepLink ?? entry.url) { historyCard = nil }
+                    model.deleteShareHistory(entry.id)
+                }
+            }
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: Layout.innerRadius, style: .continuous).fill(Palette.surfaceInset))
+        .overlay(RoundedRectangle(cornerRadius: Layout.innerRadius, style: .continuous).stroke(Palette.border, lineWidth: 1))
+    }
+
+    // MARK: - Scan / receive tab
+
+    private var scanContent: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            if let incoming = model.shareIncomingName, !incoming.isEmpty {
+                InsetPanel(tint: Palette.toneB) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack(spacing: 6) {
+                            Image(systemName: "arrow.down.circle.fill")
+                                .font(.footnote.weight(.semibold))
+                                .foregroundColor(Palette.toneB)
+                            Text("正在接收分享主题")
+                                .font(.footnote.weight(.semibold))
+                                .foregroundColor(Palette.text)
+                        }
+                        KeyValueRow(key: "分享名称", value: incoming, monospaced: false)
+                    }
+                }
+                .accessibilityIdentifier("share-receiving-header")
+            }
+            MessageBanner(tone: .info,
+                          message: "扫描主题分享二维码（miosflasher://theme?url=<https-url>&sha256=<hex>&name=<enc>）。非 HTTPS 链接、超过 1088 KB 的下载与无效主题包会被拒绝；若链接带 sha256 则强制比对，不匹配直接拒绝。校验通过后展示 SHA-256 / 大小 / 主题名，只有你点「确认导入」才会保存到 Documents，绝不会自动启用或刷写。")
             AppButton(title: "打开相机扫码", icon: "qrcode.viewfinder", tone: .accent, filled: true) {
                 if model.sharePreview != nil { model.dismissSharePreview() }
                 model.shareError = nil
                 model.shareNotice = nil
+                model.shareIncomingName = nil
                 showScanner = true
             }
             HStack(spacing: 8) {
-                TextField("或粘贴 miosflasher://theme?url=https://…", text: $httpsURLText)
+                TextField("或粘贴 miosflasher://theme?url=https://…", text: $scanInputText)
                     .font(.system(.caption, design: .monospaced))
                     .foregroundColor(Palette.text)
                     .autocorrectionDisabled()
@@ -193,8 +613,30 @@ struct ThemeShareSheet: View {
                     .accessibilityLabel("粘贴主题分享深链")
             }
             AppButton(title: "解析链接", icon: "link", tone: .secondary, compact: true,
-                      disabled: httpsURLText.trimmingCharacters(in: .whitespaces).isEmpty) {
-                model.handleIncomingThemeLink(httpsURLText.trimmingCharacters(in: .whitespacesAndNewlines))
+                      disabled: scanInputText.trimmingCharacters(in: .whitespaces).isEmpty) {
+                model.handleIncomingThemeLink(scanInputText.trimmingCharacters(in: .whitespacesAndNewlines))
+            }
+            if model.shareDownloading {
+                HStack(spacing: 8) {
+                    ProgressView().progressViewStyle(CircularProgressViewStyle(tint: Palette.toneA))
+                    Text("正在通过 HTTPS 下载并校验分享主题…")
+                        .font(.footnote.weight(.semibold))
+                        .foregroundColor(Palette.text)
+                }
+                .padding(12)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(RoundedRectangle(cornerRadius: Layout.innerRadius, style: .continuous).fill(Palette.surfaceInset))
+                .overlay(RoundedRectangle(cornerRadius: Layout.innerRadius, style: .continuous).stroke(Palette.border, lineWidth: 1))
+            }
+            if let error = model.shareError {
+                MessageBanner(tone: .error, message: error, title: "分享主题已拒绝")
+                    .accessibilityIdentifier("share-receive-error")
+            }
+            if let notice = model.shareNotice {
+                MessageBanner(tone: .success, message: notice, title: "提示")
+            }
+            if let preview = model.sharePreview {
+                previewCard(preview)
             }
         }
         .padding(Layout.cardPadding)
@@ -209,13 +651,16 @@ struct ThemeShareSheet: View {
                 Image(systemName: "checkmark.seal.fill")
                     .font(.footnote.weight(.semibold))
                     .foregroundColor(Palette.green)
-                Text("分享主题校验通过")
+                Text("分享主题校验通过" + (model.shareIncomingName.map { " · \($0)" } ?? ""))
                     .font(.footnote.weight(.semibold))
                     .foregroundColor(Palette.text)
                 Spacer(minLength: 0)
             }
             InsetPanel {
                 VStack(alignment: .leading, spacing: 4) {
+                    if let incoming = model.shareIncomingName, !incoming.isEmpty {
+                        KeyValueRow(key: "分享名称", value: incoming, monospaced: false)
+                    }
                     KeyValueRow(key: "主题名", value: preview.themeName, monospaced: false)
                     if let slug = preview.slug {
                         KeyValueRow(key: "slug", value: slug)
@@ -242,38 +687,29 @@ struct ThemeShareSheet: View {
         }
         .padding(Layout.cardPadding)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: Layout.cardRadius, style: .continuous).fill(Palette.surface))
+        .background(RoundedRectangle(cornerRadius: Layout.cardRadius, style: .continuous).fill(Palette.surfaceInset))
         .overlay(RoundedRectangle(cornerRadius: Layout.cardRadius, style: .continuous).stroke(Palette.green.opacity(0.45), lineWidth: 1))
         .accessibilityIdentifier("theme-share-preview")
     }
 
-    private func generateLink() {
-        let trimmed = httpsURLText.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let link = ThemeShareLink.make(urlString: trimmed) else {
-            model.shareError = ThemeShareLink.ParseError.insecureScheme(URL(string: trimmed)?.scheme ?? "unknown").message
-            generatedLink = nil
-            return
-        }
-        model.shareError = nil
-        generatedLink = link
-        model.log("已生成主题分享深链: \(link)")
-    }
+    // MARK: - Shared field
 
-    private func shareLink(_ link: String) {
-        let image = AppModel.qrCodeImage(for: link)
-        let sheet = UIActivityViewController(activityItems: [link as Any, image as Any].compactMap { $0 },
-                                             applicationActivities: nil)
-        if let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first,
-           let root = scene.windows.first(where: { $0.isKeyWindow })?.rootViewController {
-            var top = root
-            while let presented = top.presentedViewController { top = presented }
-            sheet.popoverPresentationController?.sourceView = top.view
-            top.present(sheet, animated: true)
-        }
+    private func textField(_ placeholder: String, text: Binding<String>, label: String) -> some View {
+        TextField(placeholder, text: text)
+            .font(.system(.footnote, design: .monospaced))
+            .foregroundColor(Palette.text)
+            .autocorrectionDisabled()
+            .textInputAutocapitalization(.never)
+            .keyboardType(.URL)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 8)
+            .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Palette.surfaceInset))
+            .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(Palette.border, lineWidth: 1))
+            .accessibilityLabel(label)
     }
 }
 
-/// 相机二维码扫描器（HTTPS 仅供本地扫码，不上传任何画面）。
+/// 相机二维码扫描器（仅供本地扫码，不上传任何画面）。
 struct QRScannerView: UIViewControllerRepresentable {
     let onCode: (String) -> Void
     let onCancel: () -> Void

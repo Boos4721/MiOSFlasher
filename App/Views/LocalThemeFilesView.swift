@@ -457,7 +457,7 @@ struct LocalThemeFileCard: View {
             Button {
                 onShareLink()
             } label: {
-                Label("生成分享二维码/深链", systemImage: "qrcode")
+                Label("分享主题", systemImage: "square.and.arrow.up.on.square")
             }
 
             Button {

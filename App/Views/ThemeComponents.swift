@@ -295,6 +295,11 @@ struct BuiltinThemeCard: View {
                     } label: {
                         Label("与…对比", systemImage: "rectangle.split.2x1")
                     }
+                    Button {
+                        model.openThemeShare(builtinTheme: theme)
+                    } label: {
+                        Label("分享主题", systemImage: "square.and.arrow.up.on.square")
+                    }
                 } label: {
                     Image(systemName: "ellipsis.circle")
                         .font(.title3)
