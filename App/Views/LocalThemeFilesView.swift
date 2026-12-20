@@ -171,6 +171,7 @@ struct LocalThemeFilesToolbarCard: View {
 
 struct LocalThemeFileCard: View {
     let entry: ThemeFileEntry
+    @ObservedObject var thumbnailStore: ThemeThumbnailStore
     let busy: Bool
     let uploadDisabled: Bool
     let validating: Bool
@@ -190,8 +191,18 @@ struct LocalThemeFileCard: View {
         busy || uploadDisabled || !entry.isValid || validating
     }
 
+    private var thumbnailTaskID: String {
+        "\(entry.path)|\(entry.size)|\(entry.modifiedAt.timeIntervalSince1970)|\(entry.isValid ? "v" : "i")"
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
+            if entry.isValid {
+                thumbnailArea
+                    .task(id: thumbnailTaskID) {
+                        thumbnailStore.request(entry)
+                    }
+            }
             HStack(alignment: .top, spacing: 10) {
                 ZStack {
                     RoundedRectangle(cornerRadius: 10, style: .continuous)
@@ -308,6 +319,57 @@ struct LocalThemeFileCard: View {
                 .stroke(entry.isValid ? Palette.border : Palette.red.opacity(0.42), lineWidth: 1)
         )
         .accessibilityElement(children: .contain)
+    }
+
+    private var thumbnailArea: some View {
+        Color.clear
+            .aspectRatio(ThemeSimulatorEngine.canvasWidth / ThemeSimulatorEngine.canvasHeight, contentMode: .fit)
+            .overlay(
+                Group {
+                    if let image = thumbnailStore.images[entry.path] {
+                        Image(uiImage: image)
+                            .resizable()
+                            .scaledToFill()
+                    } else {
+                        ZStack {
+                            Palette.surfaceInset
+                            if thumbnailStore.failedPaths.contains(entry.path) {
+                                VStack(spacing: 4) {
+                                    Image(systemName: "photo.badge.exclamationmark")
+                                        .font(.footnote.weight(.semibold))
+                                        .foregroundColor(Palette.muted)
+                                    Text("暂无预览")
+                                        .font(.caption2)
+                                        .foregroundColor(Palette.muted)
+                                }
+                            } else {
+                                VStack(spacing: 6) {
+                                    ProgressView()
+                                        .progressViewStyle(CircularProgressViewStyle(tint: Palette.toneB))
+                                        .scaleEffect(0.75)
+                                    Text("正在生成驾驶舱预览…")
+                                        .font(.caption2)
+                                        .foregroundColor(Palette.textSecondary)
+                                }
+                            }
+                        }
+                    }
+                }
+            )
+            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(Palette.border, lineWidth: 1))
+            .overlay(alignment: .bottomLeading) {
+                if thumbnailStore.images[entry.path] != nil {
+                    Text("D · 42 km/h · 86% · 白天")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundColor(.white)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 4)
+                        .background(Capsule().fill(Color.black.opacity(0.58)))
+                        .padding(8)
+                }
+            }
+            .accessibilityLabel("\(entry.displayName) 主题驾驶舱缩略图")
     }
 
     private var actionMenu: some View {

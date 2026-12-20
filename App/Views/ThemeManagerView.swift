@@ -46,6 +46,7 @@ struct ThemeManagerView: View {
     @State private var searchText = ""
     @State private var localSearchText = ""
     @State private var localSortOrder: ThemeFileSortOrder = .date
+    @StateObject private var thumbnailStore = ThemeThumbnailStore()
     @State private var pendingDeletion: PendingThemeDeletion?
     @State private var renameTarget: ThemeFileEntry?
     @State private var fileSheet: ThemeFileSheet?
@@ -331,6 +332,7 @@ struct ThemeManagerView: View {
                 } else {
                     ForEach(filteredLocalThemeFiles) { entry in
                         LocalThemeFileCard(entry: entry,
+                                           thumbnailStore: thumbnailStore,
                                            busy: model.themeBusy,
                                            uploadDisabled: !hasHost || model.themeBusy || model.themeConflictReason != nil,
                                            validating: validatingFileID == entry.path,
