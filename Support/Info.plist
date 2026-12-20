@@ -90,6 +90,14 @@
 	<string>用于连接九号 TFT 仪表，读取车辆信息与车机 Wi-Fi 参数，并完成 BLE 配对认证。</string>
 	<key>NSBluetoothPeripheralUsageDescription</key>
 	<string>用于连接九号 TFT 仪表完成蓝牙认证。</string>
+	<key>NSLocationWhenInUseUsageDescription</key>
+	<string>用于路测回放：录制遥测时同步记录 GPS 轨迹并在回放地图中显示路线。</string>
+	<key>NSLocationAlwaysAndWhenInUseUsageDescription</key>
+	<string>仅在您主动开启「后台记录 GPS」时用于路测轨迹记录，会明显增加耗电。</string>
+	<key>NSCameraUsageDescription</key>
+	<string>用于扫描主题分享二维码（miosflasher:// 深链）。</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>用于音乐页节拍演示（仅在主题支持电平寄存器时使用）。</string>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>刷写仪表固件与上传主题需要连接车机自身的 Wi-Fi 热点（本机局域网）。</string>
 	<key>NSBonjourServices</key>

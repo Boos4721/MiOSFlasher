@@ -16,6 +16,13 @@ struct ThemeSimulatorScreen: View {
     @State private var tourTicker = Timer.publish(every: PreviewTour.tickInterval, on: .main, in: .common).autoconnect()
     @State private var popAnimating = false
     @Environment(\.verticalSizeClass) private var verticalSizeClass
+    // F6 replay / W1 live co-pilot
+    @State private var replayClock: TelemetryReplayClock?
+    @State private var replayTicker = Timer.publish(every: 0.05, on: .main, in: .common).autoconnect()
+    @State private var replayActive = false
+    @State private var liveSample: TelemetrySample?
+    @State private var liveTicker = Timer.publish(every: 0.1, on: .main, in: .common).autoconnect()
+    @State private var replayLastTick: Date?
 
     private static let weatherNames = [
         "关闭", "晴", "多云", "阴", "阵雪", "雾", "扬沙", "霾", "雷阵雨",
@@ -34,6 +41,9 @@ struct ThemeSimulatorScreen: View {
                             VStack(spacing: 6) {
                                 canvasPane
                                     .frame(maxWidth: .infinity, maxHeight: .infinity)
+                                if replayActive, let clock = replayClock {
+                                    replayControlBar(clock)
+                                }
                                 if tour.status.isActive {
                                     tourControlBar
                                 }
@@ -52,6 +62,11 @@ struct ThemeSimulatorScreen: View {
                             canvasPane
                                 .padding(.horizontal, Layout.screenPadding)
                                 .padding(.top, 8)
+                            if replayActive, let clock = replayClock {
+                                replayControlBar(clock)
+                                    .padding(.horizontal, Layout.screenPadding)
+                                    .padding(.top, 8)
+                            }
                             if tour.status.isActive {
                                 tourControlBar
                                     .padding(.horizontal, Layout.screenPadding)
@@ -70,6 +85,12 @@ struct ThemeSimulatorScreen: View {
             engine.setPlaying(state.animationPlaying)
             engine.apply(state)
             loadRequestTheme()
+            startReplayOrLive()
+        }
+        .onDisappear {
+            if replayActive || request.liveCoPilot {
+                stopReplayOrLive()
+            }
         }
         .onChange(of: state) { newState in
             // A state change that does not match the tour snapshot came from
@@ -82,8 +103,19 @@ struct ThemeSimulatorScreen: View {
         .onReceive(tourTicker) { _ in
             if tour.status == .playing {
                 advanceTour()
-            } else {
+            } else if !replayActive {
                 tickDockPop()
+            }
+        }
+        .onReceive(replayTicker) { _ in
+            tickReplay()
+        }
+        .onReceive(liveTicker) { _ in
+            if liveSample != model.telemetryPipeline.latestSample {
+                liveSample = model.telemetryPipeline.latestSample
+            }
+            if request.liveCoPilot, let sample = liveSample {
+                applyLiveSample(sample)
             }
         }
         .onChange(of: engine.errorMessage) { message in
@@ -133,6 +165,140 @@ struct ThemeSimulatorScreen: View {
         } else {
             engine.setExternalError("无法读取主题数据。")
         }
+    }
+
+    // MARK: Replay / live co-pilot (F6 + W1)
+
+    private func startReplayOrLive() {
+        if let recording = request.replayRecording, recording.isValidForReplay {
+            stopTour()
+            replayActive = true
+            var clock = TelemetryReplayClock(duration: recording.durationSeconds, isPlaying: true, loop: true)
+            clock.play()
+            replayClock = clock
+            replayLastTick = Date()
+            if let sample = TelemetryReplayInterpolator.sample(in: recording, at: 0) {
+                state = TelemetryReplayInterpolator.state(from: sample, base: state)
+            }
+        } else if request.liveCoPilot {
+            stopTour()
+            liveSample = model.telemetryPipeline.latestSample
+        }
+    }
+
+    private func stopReplayOrLive() {
+        replayActive = false
+        replayClock = nil
+        replayLastTick = nil
+        if request.liveCoPilot {
+            model.stopLiveCoPilot()
+        }
+    }
+
+    private func tickReplay() {
+        guard replayActive, let recording = request.replayRecording, var clock = replayClock else { return }
+        guard clock.isPlaying else {
+            if replayClock != clock { replayClock = clock }
+            return
+        }
+        let now = Date()
+        let dt = replayLastTick.map { now.timeIntervalSince($0) } ?? 0.05
+        replayLastTick = now
+        clock.tick(dt: min(max(dt, 0), 0.25))
+        replayClock = clock
+        if let sample = TelemetryReplayInterpolator.sample(in: recording, at: clock.time) {
+            state = TelemetryReplayInterpolator.state(from: sample, base: state)
+        }
+    }
+
+    private func applyLiveSample(_ sample: TelemetrySample) {
+        state = TelemetryReplayInterpolator.state(from: sample, base: state)
+    }
+
+    private func replayControlBar(_ clock: TelemetryReplayClock) -> some View {
+        let recording = request.replayRecording
+        let duration = max(recording?.durationSeconds ?? 0, 0.1)
+        let binding = Binding<Double>(
+            get: { replayClock?.time ?? 0 },
+            set: { newValue in
+                var next = replayClock ?? TelemetryReplayClock(duration: recording?.durationSeconds ?? 0)
+                next.scrub(to: newValue)
+                replayClock = next
+                if let recording = recording,
+                   let sample = TelemetryReplayInterpolator.sample(in: recording, at: newValue) {
+                    state = TelemetryReplayInterpolator.state(from: sample, base: state)
+                }
+            })
+        return VStack(spacing: 6) {
+            HStack(spacing: 8) {
+                Button {
+                    var next = clock
+                    next.togglePlay()
+                    replayClock = next
+                    replayLastTick = Date()
+                } label: {
+                    Image(systemName: clock.isPlaying ? "pause.fill" : "play.fill")
+                        .font(.system(size: 12, weight: .bold))
+                        .foregroundColor(Palette.toneA)
+                        .frame(width: 30, height: 30)
+                        .background(Circle().fill(Palette.toneA.opacity(0.14)))
+                        .overlay(Circle().stroke(Palette.toneA.opacity(0.35), lineWidth: 1))
+                }
+                .buttonStyle(PressableButtonStyle())
+                .accessibilityLabel(clock.isPlaying ? "暂停回放" : "继续回放")
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(recording?.name ?? "遥测回放")
+                        .font(.caption.weight(.bold))
+                        .foregroundColor(Palette.text)
+                        .lineLimit(1)
+                    Text("\(formattedReplayTime(clock.time)) / \(formattedReplayTime(recording?.durationSeconds ?? 0))")
+                        .font(.system(.caption2, design: .monospaced))
+                        .foregroundColor(Palette.textSecondary)
+                }
+                Spacer(minLength: 4)
+                Button {
+                    var next = clock
+                    next.cycleSpeed()
+                    replayClock = next
+                } label: {
+                    Text(clock.speedLabel)
+                        .font(.system(.caption, design: .monospaced).weight(.bold))
+                        .foregroundColor(Palette.toneB)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 6)
+                        .background(Capsule().fill(Palette.toneB.opacity(0.12)))
+                        .overlay(Capsule().stroke(Palette.toneB.opacity(0.35), lineWidth: 1))
+                }
+                .buttonStyle(PressableButtonStyle())
+                .accessibilityLabel("回放倍速，当前 \(clock.speedLabel)")
+                Button {
+                    var next = clock
+                    next.loop.toggle()
+                    replayClock = next
+                } label: {
+                    Image(systemName: clock.loop ? "repeat" : "repeat.1")
+                        .font(.system(size: 12, weight: .bold))
+                        .foregroundColor(clock.loop ? Palette.green : Palette.textSecondary)
+                        .frame(width: 30, height: 30)
+                        .background(Circle().fill(Palette.surfaceInset))
+                        .overlay(Circle().stroke(Palette.border, lineWidth: 1))
+                }
+                .buttonStyle(PressableButtonStyle())
+                .accessibilityLabel(clock.loop ? "循环播放：开" : "循环播放：关")
+            }
+            Slider(value: binding, in: 0...duration)
+                .tint(Palette.toneA)
+                .accessibilityLabel("回放进度条")
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 8)
+        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Palette.surface))
+        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(Palette.border, lineWidth: 1))
+    }
+
+    private func formattedReplayTime(_ seconds: Double) -> String {
+        let total = max(0, Int(seconds.rounded(.down)))
+        return String(format: "%d:%02d", total / 60, total % 60)
     }
 
     // MARK: Tour driving
@@ -268,6 +434,28 @@ struct ThemeSimulatorScreen: View {
                 SimulatorWebView(engine: engine)
                     .frame(width: proxy.size.width, height: proxy.size.height)
             }
+            if request.liveCoPilot || replayActive {
+                VStack {
+                    HStack {
+                        HStack(spacing: 6) {
+                            Image(systemName: request.liveCoPilot ? "antenna.radiowaves.left.and.right" : "clock.arrow.circlepath")
+                                .font(.caption.weight(.bold))
+                            Text(request.liveCoPilot ? "驻车演示 · 实时只读遥测" : "回放演示 · 驻车观看")
+                                .font(.caption.weight(.bold))
+                        }
+                        .foregroundColor(.white)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 5)
+                        .background(Capsule().fill(Color.black.opacity(0.66)))
+                        Spacer()
+                    }
+                    Spacer()
+                }
+                .padding(8)
+                .allowsHitTesting(false)
+                .accessibilityIdentifier("simulator-park-demo-watermark")
+                .accessibilityLabel("驻车演示，请勿在骑行中操作")
+            }
             if let toast = hotReloadToast {
                 VStack {
                     HStack {
@@ -319,6 +507,12 @@ struct ThemeSimulatorScreen: View {
                         .stroke(Palette.border, lineWidth: 1)
                 )
                 .padding(14)
+            }
+        }
+        .overlay(alignment: .bottomTrailing) {
+            if replayActive, let recording = request.replayRecording, recording.hasGPS,
+               let track = recording.gpsTrack, !track.points.isEmpty {
+                ReplayMapOverlay(track: track, time: replayClock?.time ?? 0)
             }
         }
         .aspectRatio(ThemeSimulatorEngine.canvasWidth / ThemeSimulatorEngine.canvasHeight, contentMode: .fit)

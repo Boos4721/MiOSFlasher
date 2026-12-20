@@ -304,6 +304,14 @@ final class AppModel: ObservableObject {
     @Published var openSimulatorPath: String?
     /// F5 主题体检请求：非 nil 时弹出体检报告页。
     @Published var healthCheckRequest: ThemeHealthCheckRequest?
+    /// F6/W1 只读遥测流水线（录制 / 副仪表）。
+    let telemetryPipeline = TelemetryPipeline()
+    let telemetryStore = TelemetryRecordingStore()
+    @Published var telemetryRecordings: [TelemetryRecording] = []
+    @Published var telemetryNotice: String?
+    @Published var liveCoPilotActive = false
+    /// 录制/回放/副仪表管理页显示开关。
+    @Published var showTelemetryCenter = false
     /// 导入结果提示：非 nil 时界面上弹窗，避免「点了没反应」看不出失败原因。
     @Published var notice: String?
 
@@ -467,6 +475,9 @@ final class AppModel: ObservableObject {
             }
         }
     }
+
+    /// 供遥测扩展访问（只读寄存器路径）。
+    var telemetryVehicleSession: VehicleSession { session }
 
     // MARK: - Logging
 

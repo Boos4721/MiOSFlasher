@@ -145,6 +145,9 @@ struct ThemeManagerView: View {
         .sheet(isPresented: $showWatchSettings) {
             BuildFolderWatchView()
         }
+        .sheet(isPresented: $model.showTelemetryCenter) {
+            TelemetryRecordingsView(pipeline: model.telemetryPipeline)
+        }
         .sheet(isPresented: $showThemePicker) {
             DocumentPicker(
                 onPick: { url in
@@ -210,6 +213,37 @@ struct ThemeManagerView: View {
 
                 ThemeOverviewCard(showThemePicker: $showThemePicker)
                     .cardRow(top: 10, bottom: 5)
+
+                Button {
+                    model.showTelemetryCenter = true
+                } label: {
+                    HStack(spacing: 10) {
+                        Image(systemName: "waveform.path.ecg")
+                            .font(.footnote.weight(.semibold))
+                            .foregroundColor(Palette.toneA)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("遥测录制 · 回放 · 副仪表")
+                                .font(.footnote.weight(.semibold))
+                                .foregroundColor(Palette.text)
+                            Text("只读 BLE 遥测录制 · 合成示例回放 · 驻车演示副仪表 · GPS 轨迹")
+                                .font(.caption2)
+                                .foregroundColor(Palette.textSecondary)
+                                .lineLimit(2)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        Spacer(minLength: 4)
+                        Image(systemName: "chevron.right")
+                            .font(.caption.weight(.semibold))
+                            .foregroundColor(Palette.textSecondary)
+                    }
+                    .padding(12)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(RoundedRectangle(cornerRadius: Layout.innerRadius, style: .continuous).fill(Palette.surface))
+                    .overlay(RoundedRectangle(cornerRadius: Layout.innerRadius, style: .continuous).stroke(Palette.border, lineWidth: 1))
+                }
+                .buttonStyle(PressableButtonStyle())
+                .accessibilityLabel("遥测录制与回放")
+                .cardRow()
 
                 Button {
                     showWatchSettings = true

@@ -397,6 +397,35 @@ enum UIDemo {
             model.watchState = WatchedFolderState(folderName: "MiOSBuild", entries: [eva, ktm, broken])
             model.watchLastScanAt = now
             model.demoPinsWatchedThemes = true
+        case "telemetry":
+            model.refreshTelemetryRecordings()
+            model.showTelemetryCenter = true
+        case "replay":
+            model.refreshTelemetryRecordings()
+            if let recording = model.telemetryRecordings.first(where: { $0.isSynthetic }),
+               let theme = AppModel.availableBuiltinThemes.first,
+               let url = AppModel.bundledURL(theme.rawValue, "ntm"),
+               let data = try? Data(contentsOf: url) {
+                model.simulatorRequest = ThemeSimulatorRequest(themeName: theme.title,
+                                                               data: data,
+                                                               failureMessage: nil,
+                                                               autoPlayTour: false,
+                                                               replayRecording: recording,
+                                                               liveCoPilot: false,
+                                                               themeFileURL: url)
+            }
+        case "copilot":
+            if let theme = AppModel.availableBuiltinThemes.first,
+               let url = AppModel.bundledURL(theme.rawValue, "ntm"),
+               let data = try? Data(contentsOf: url) {
+                model.simulatorRequest = ThemeSimulatorRequest(themeName: theme.title,
+                                                               data: data,
+                                                               failureMessage: nil,
+                                                               autoPlayTour: false,
+                                                               replayRecording: nil,
+                                                               liveCoPilot: true,
+                                                               themeFileURL: url)
+            }
         case "health_check":
             model.healthCheckRequest = ThemeHealthCheckRequest(themeName: "EVA 战术蜂窝",
                                                                data: nil,
