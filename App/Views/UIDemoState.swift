@@ -652,6 +652,7 @@ enum UIDemo {
         if let sim = ProcessInfo.processInfo.environment["MIOS_UI_DEMO_OPEN_SIMULATOR"], !sim.isEmpty {
             let autoPlayTour = ProcessInfo.processInfo.environment["MIOS_UI_DEMO_TOUR"] == "1"
             switch sim {
+            case "minimal": model.openSimulator(builtinTheme: .minimal, autoPlayTour: autoPlayTour)
             case "bmw": model.openSimulator(builtinTheme: .bmw, autoPlayTour: autoPlayTour)
             case "ktm": model.openSimulator(builtinTheme: .ktm, autoPlayTour: autoPlayTour)
             case "local": if let entry = model.localThemeFiles.first {

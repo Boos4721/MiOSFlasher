@@ -225,6 +225,10 @@ struct BuiltinThemeStyle {
 
     init(theme: BuiltinTheme) {
         switch theme {
+        case .minimal:
+            color = Palette.toneA
+            icon = "circle.lefthalf.filled"
+            caption = "Boos4721 简约主题 · 日夜双配色 · 双色调可调"
         case .eva:
             color = Palette.eva
             icon = "bolt.fill"
@@ -275,9 +279,17 @@ struct BuiltinThemeCard: View {
                 .frame(width: 42, height: 42)
                 .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(theme.title)
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundColor(Palette.text)
+                    HStack(spacing: 6) {
+                        Text(theme.title)
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundColor(Palette.text)
+                        Text("内置")
+                            .font(.caption2.weight(.semibold))
+                            .foregroundColor(style.color)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
+                            .background(Capsule().fill(style.color.opacity(0.16)))
+                    }
                     Text(fileLine)
                         .font(.system(.caption, design: .monospaced))
                         .foregroundColor(Palette.textSecondary)
@@ -334,12 +346,12 @@ struct BuiltinThemeCard: View {
                           accessibilityLabel: "手动上传并启用 \(theme.title) 内置主题") {
                     model.uploadTheme(builtinTheme: theme)
                 }
-                AppButton(title: "模拟预览",
+                AppButton(title: "模拟器",
                           icon: "play.rectangle",
                           tone: .neutral,
                           compact: true,
                           expand: false,
-                          accessibilityLabel: "离线模拟预览 \(theme.title) 内置主题") {
+                          accessibilityLabel: "在模拟器中打开 \(theme.title) 内置主题") {
                     model.openSimulator(builtinTheme: theme)
                 }
             }

@@ -90,6 +90,7 @@ struct FirmwareAsset: Sendable {
 }
 
 enum BuiltinTheme: String, CaseIterable, Identifiable, Sendable {
+    case minimal = "pure_minimal"
     case eva = "eva_system01"
     case bmw = "bmw_id8"
     case ktm = "ktm_track_big"
@@ -98,6 +99,7 @@ enum BuiltinTheme: String, CaseIterable, Identifiable, Sendable {
 
     var title: String {
         switch self {
+        case .minimal: return "简约 · pure_minimal"
         case .eva: return "EVA 战术蜂窝"
         case .bmw: return "BMW iDrive 8"
         case .ktm: return "KTM 赛道·大数字"
@@ -424,9 +426,32 @@ final class AppModel: ObservableObject {
     nonisolated static var hasBundledStock: Bool {
         bundledAssetsManifest?.rollbackAsset != nil && bundledURL(stockAsset.resourceName, "bin") != nil
     }
+    /// 随 App 内置的自制主题清单（builtin-themes/builtin-themes.json），
+    /// 与上游 assets.json 分开维护：上游清单管固件与上游主题，本清单管自制内置主题。
+    nonisolated static let builtinThemesManifest: [String: Int] = {
+        guard let url = bundledURL("builtin-themes", "json"),
+              let data = try? Data(contentsOf: url),
+              let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let themes = root["themes"] as? [[String: Any]] else { return [:] }
+        var sizes: [String: Int] = [:]
+        for theme in themes {
+            if let name = theme["name"] as? String, let size = theme["size"] as? Int {
+                sizes[name] = size
+            }
+        }
+        return sizes
+    }()
+
     nonisolated static func hasBundledTheme(_ theme: BuiltinTheme) -> Bool {
-        bundledAssetsManifest?.asset(named: "\(theme.rawValue).ntm") != nil
-            && bundledURL(theme.rawValue, "ntm") != nil
+        guard let url = bundledURL(theme.rawValue, "ntm") else { return false }
+        if bundledAssetsManifest?.asset(named: "\(theme.rawValue).ntm") != nil {
+            return true
+        }
+        // 自制内置主题：清单登记 + 包内文件大小与清单一致才算内置成功。
+        guard let expectedSize = builtinThemesManifest["\(theme.rawValue).ntm"],
+              let values = try? url.resourceValues(forKeys: [.fileSizeKey]),
+              values.fileSize == expectedSize else { return false }
+        return true
     }
     nonisolated static var availableBuiltinThemes: [BuiltinTheme] {
         BuiltinTheme.allCases.filter { AppModel.hasBundledTheme($0) }
@@ -2240,13 +2265,13 @@ final class AppModel: ObservableObject {
                                   action: .themeOneTapFile(entry))
     }
 
-    /// 离线模拟预览本机 .ntm 文件：原样读取字节，由内置 VM 解析；无效包显示明确错误。
+    /// 在离线模拟器中打开本机 .ntm 文件：原样读取字节，由内置 VM 解析；无效包显示明确错误。
     /// autoPlayTour 为 true 时在加载成功后自动播放「演示视频」场景演示。
     func openSimulator(file entry: ThemeFileEntry, autoPlayTour: Bool = false) {
         let url = entry.url
         let name = entry.displayName
         let fileName = entry.fileName
-        log("打开主题模拟器: \(fileName)（\(autoPlayTour ? "演示视频" : "离线预览")）")
+        log("打开主题模拟器: \(fileName)（\(autoPlayTour ? "演示视频" : "手动模拟")）")
         Task {
             let outcome = await Task.detached(priority: .userInitiated) { () -> (Data?, String?) in
                 do {
@@ -2264,9 +2289,9 @@ final class AppModel: ObservableObject {
         }
     }
 
-    /// 离线模拟预览内置主题：从 App 包读取 .ntm 资源。
+    /// 在离线模拟器中打开内置主题：从 App 包读取 .ntm 资源。
     func openSimulator(builtinTheme theme: BuiltinTheme, autoPlayTour: Bool = false) {
-        log("打开主题模拟器: \(theme.fileLabel)（\(autoPlayTour ? "演示视频" : "离线预览")）")
+        log("打开主题模拟器: \(theme.fileLabel)（\(autoPlayTour ? "演示视频" : "手动模拟")）")
         guard let url = AppModel.bundledURL(theme.rawValue, "ntm") else {
             simulatorRequest = ThemeSimulatorRequest(
                 themeName: theme.title,

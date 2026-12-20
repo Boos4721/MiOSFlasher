@@ -81,6 +81,33 @@ final class AssetsManifestTests: XCTestCase {
         XCTAssertTrue(offenders.isEmpty, "硬编码版本号字面量出现在: \(offenders.joined(separator: ", "))")
     }
 
+    /// 防回归（build34）：用户可见文案统一用「模拟器」，不得再出现旧称「模拟预览」
+    /// （与「演示视频」区分：模拟器=手动调参，演示视频=自动播放）。扫描 App/Core 源码与 README。
+    func testNoLegacySimulatorPreviewWordingInSources() throws {
+        let repoRoot = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+        var offenders: [String] = []
+        func scan(_ url: URL) throws {
+            let text = try String(contentsOf: url, encoding: .utf8)
+            if text.contains("模拟" + "预览") {
+                offenders.append(url.path.replacingOccurrences(of: repoRoot.path + "/", with: ""))
+            }
+        }
+        for rootName in ["App", "Packages/MiOSFlasherCore/Sources"] {
+            let dir = repoRoot.appendingPathComponent(rootName)
+            guard let walker = FileManager.default.enumerator(at: dir, includingPropertiesForKeys: nil) else { continue }
+            for case let url as URL in walker where url.pathExtension == "swift" {
+                try scan(url)
+            }
+        }
+        try scan(repoRoot.appendingPathComponent("README.md"))
+        XCTAssertTrue(offenders.isEmpty, "旧称「模拟" + "预览」仍出现在: \(offenders.joined(separator: ", "))")
+    }
+
     func testDecodeRejectsMalformedJSON() {
         XCTAssertThrowsError(try AssetsManifest.decode(Data("not json".utf8)))
         XCTAssertThrowsError(try AssetsManifest.decode(Data("{\"schema\":1}".utf8)))

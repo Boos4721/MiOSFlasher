@@ -1,0 +1,13 @@
+{
+  "schema": 1,
+  "note": "随 App 内置的自制主题清单。更新简约主题时：替换 builtin-themes/pure_minimal.ntm，并同步更新本清单的 size/sha256/crc32（CI 与 App 都会按清单校验）。",
+  "themes": [
+    {
+      "name": "pure_minimal.ntm",
+      "title": "简约 · pure_minimal",
+      "size": 684000,
+      "sha256": "b3295581a4044c3e0271011d4b422da701b6a088084e84127a8111d0191b1505",
+      "crc32": "0xee4e4f7d"
+    }
+  ]
+}

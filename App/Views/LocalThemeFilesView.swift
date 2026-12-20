@@ -305,12 +305,12 @@ struct LocalThemeFileCard: View {
                           accessibilityLabel: "手动上传并启用 \(entry.displayName)") {
                     onUpload()
                 }
-                AppButton(title: "模拟预览",
+                AppButton(title: "模拟器",
                           icon: "play.rectangle",
                           tone: .neutral,
                           compact: true,
                           expand: false,
-                          accessibilityLabel: "离线模拟预览 \(entry.displayName)") {
+                          accessibilityLabel: "在模拟器中打开 \(entry.displayName)") {
                     onSimulate()
                 }
             }
@@ -332,7 +332,7 @@ struct LocalThemeFileCard: View {
                     onExportVideo()
                 }
             }
-            Text("一键启用：切回内置槽位 → 上传 → 激活新槽位 → 刷新目录确认。模拟预览完全离线，不会连接车辆。")
+            Text("一键启用：切回内置槽位 → 上传 → 激活新槽位 → 刷新目录确认。模拟器完全离线，不会连接车辆。")
                 .font(.caption2)
                 .foregroundColor(Palette.muted)
                 .fixedSize(horizontal: false, vertical: true)
@@ -427,7 +427,7 @@ struct LocalThemeFileCard: View {
             Button {
                 onSimulate()
             } label: {
-                Label("模拟预览", systemImage: "play.rectangle")
+                Label("模拟器", systemImage: "play.rectangle")
             }
 
             Button {
