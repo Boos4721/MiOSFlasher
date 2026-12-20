@@ -140,7 +140,7 @@ Packages/MiOSFlasherCore/     纯协议核心（可独立测试）
   Sources/MiOSFlasherCore/    加密、帧格式、固件/主题校验、OTA、MTH1、车型识别
   Tests/                      协议与校验回归测试
 .github/workflows/
-  build-ipa.yml               构建三种 IPA + 发布 Release
+  build-ipa.yml               构建两种 IPA + 发布 Release
   sync-upstream.yml           每日同步上游固件/主题
 ```
 
