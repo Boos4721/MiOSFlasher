@@ -2,7 +2,7 @@ import Foundation
 import MiOSFlasherCore
 
 /// 录制文件存储：Documents/Recordings/*.json；另有打包的合成示例录制。
-struct TelemetryRecordingStore {
+struct TelemetryRecordingStore: Sendable {
     static let folderName = "Recordings"
 
     let rootDirectory: URL
@@ -34,22 +34,31 @@ struct TelemetryRecordingStore {
         try? FileManager.default.removeItem(at: url)
     }
 
-    /// Saved recordings, newest first.
+    /// Saved recordings, newest first. Corrupt files are skipped silently;
+    /// use `listWithDiagnostics()` to surface them.
     func list() -> [TelemetryRecording] {
+        listWithDiagnostics().recordings
+    }
+
+    /// Saved recordings plus the file names that failed to decode (corrupt).
+    func listWithDiagnostics() -> (recordings: [TelemetryRecording], corruptFiles: [String]) {
         let fm = FileManager.default
         guard let urls = try? fm.contentsOfDirectory(at: rootDirectory,
                                                      includingPropertiesForKeys: nil,
                                                      options: [.skipsHiddenFiles]) else {
-            return []
+            return ([], [])
         }
         var recordings: [TelemetryRecording] = []
+        var corruptFiles: [String] = []
         for url in urls where url.pathExtension.lowercased() == "json" {
             if let data = try? Data(contentsOf: url),
                let recording = try? TelemetryRecording.decodeJSON(data) {
                 recordings.append(recording)
+            } else {
+                corruptFiles.append(url.lastPathComponent)
             }
         }
-        return recordings.sorted { $0.createdAt > $1.createdAt }
+        return (recordings.sorted { $0.createdAt > $1.createdAt }, corruptFiles.sorted())
     }
 
     /// Bundled synthetic sample recording (works without a vehicle).

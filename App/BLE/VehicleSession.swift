@@ -231,6 +231,13 @@ final class VehicleSession: NSObject, CBCentralManagerDelegate, CBPeripheralDele
         }
     }
 
+    /// Remaining Encryption2 frame counters before the 16-bit counter space is
+    /// exhausted (read-only). Used by telemetry recording to auto-stop with
+    /// headroom left for a clean save/disconnect.
+    func encryptionCounterHeadroom() async -> Int {
+        (try? await onQueue { 65536 - self.counter }) ?? 0
+    }
+
     // MARK: - Connect
 
     /// Establishes the GATT link; the vehicle identity is delivered through

@@ -57,10 +57,12 @@ final class LocationTrackRecorder: NSObject, ObservableObject, CLLocationManager
         }
     }
 
-    func start() {
+    /// Start a track. `referenceDate` is the recording zero shared with the
+    /// telemetry pipeline so GPS `t` and telemetry `t` line up.
+    func start(referenceDate: Date? = nil) {
         lastError = nil
         points = []
-        startDate = Date()
+        startDate = referenceDate ?? Date()
         switch manager.authorizationStatus {
         case .notDetermined:
             manager.requestWhenInUseAuthorization()
@@ -90,11 +92,25 @@ final class LocationTrackRecorder: NSObject, ObservableObject, CLLocationManager
         lastError = nil
     }
 
+    /// Filter raw fixes: drop invalid/negative accuracy and stale cached fixes
+    /// (older than 2 s before the recording zero). Returns nil when rejected.
+    static func point(for location: CLLocation, referenceDate: Date) -> TelemetryGPSTrack.Point? {
+        guard location.horizontalAccuracy >= 0 else { return nil }
+        let rawT = location.timestamp.timeIntervalSince(referenceDate)
+        guard rawT >= -2 else { return nil }
+        return TelemetryGPSTrack.Point(t: max(0, rawT),
+                                       latitude: location.coordinate.latitude,
+                                       longitude: location.coordinate.longitude)
+    }
+
     private func append(_ location: CLLocation) {
-        guard let start = startDate else { return }
-        let t = max(0, Date().timeIntervalSince(start))
-        points.append(.init(t: t, latitude: location.coordinate.latitude, longitude: location.coordinate.longitude))
-        if points.count > TelemetryRecording.maxSamples { points.removeFirst() }
+        guard let start = startDate,
+              let point = Self.point(for: location, referenceDate: start) else { return }
+        points.append(point)
+        if points.count > TelemetryRecording.maxSamples {
+            // Batch-remove 1024 so the UI does not re-publish on every fix.
+            points.removeFirst(min(1024, points.count))
+        }
     }
 
     nonisolated func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
