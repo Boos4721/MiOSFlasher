@@ -1,10 +1,16 @@
 import SwiftUI
 import UIKit
 import Combine
+import MiOSFlasherCore
+
+private struct LogExportItem: Identifiable {
+    let id = UUID()
+    let url: URL
+}
 
 struct LogScreen: View {
     @EnvironmentObject private var model: AppModel
-    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @State private var exportItem: LogExportItem?
 
     var body: some View {
         ZStack {
@@ -18,24 +24,18 @@ struct LogScreen: View {
             .padding(.top, 12)
             .padding(.bottom, Layout.tabBarClearance)
         }
+        .sheet(item: $exportItem) { item in
+            ShareSheet(items: [item.url])
+        }
     }
 
-    @ViewBuilder
     private var header: some View {
-        if dynamicTypeSize.isAccessibilitySize {
-            VStack(alignment: .leading, spacing: 10) {
-                headerTitle
-                AdaptiveActionRow {
-                    copyButton(expand: true)
-                    clearButton(expand: true)
-                }
-            }
-        } else {
-            HStack(alignment: .center, spacing: 8) {
-                headerTitle
-                Spacer(minLength: 4)
-                copyButton(expand: false)
-                clearButton(expand: false)
+        VStack(alignment: .leading, spacing: 10) {
+            headerTitle
+            AdaptiveActionRow {
+                copyButton(expand: true)
+                exportButton(expand: true)
+                clearButton(expand: true)
             }
         }
     }
@@ -56,7 +56,17 @@ struct LogScreen: View {
 
     private func copyButton(expand: Bool) -> some View {
         AppButton(title: "复制全部", icon: "doc.on.doc", tone: .neutral, compact: true, expand: expand) {
-            UIPasteboard.general.string = model.logs.joined(separator: "\n")
+            UIPasteboard.general.string = model.logExportText()
+        }
+    }
+
+    private func exportButton(expand: Bool) -> some View {
+        AppButton(title: "导出", icon: "square.and.arrow.up", tone: .secondary, compact: true, expand: expand,
+                  disabled: model.logs.isEmpty,
+                  accessibilityLabel: "导出日志为 .txt 文件") {
+            if let url = model.writeLogExportFile() {
+                exportItem = LogExportItem(url: url)
+            }
         }
     }
 
@@ -86,9 +96,9 @@ struct LogScreen: View {
             .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(Palette.border, lineWidth: 1))
             .onAppear { scrollToLatest(proxy) }
             .onReceive(model.$logs) { logs in
-                guard let last = logs.indices.last else { return }
+                guard let last = logs.last else { return }
                 withAnimation(.easeOut(duration: 0.15)) {
-                    proxy.scrollTo(last, anchor: .bottom)
+                    proxy.scrollTo(last.id, anchor: .bottom)
                 }
             }
         }
@@ -109,16 +119,16 @@ struct LogScreen: View {
     }
 
     private func scrollToLatest(_ proxy: ScrollViewProxy) {
-        guard let last = model.logs.indices.last else { return }
+        guard let last = model.logs.last else { return }
         withAnimation(.easeOut(duration: 0.15)) {
-            proxy.scrollTo(last, anchor: .bottom)
+            proxy.scrollTo(last.id, anchor: .bottom)
         }
     }
 }
 
 /// 日志行只在 `logs` 真正变化时重建；其它 @Published 高频刷新（进度/状态）不再触发全量重绘。
 private struct LogRowsView: View, Equatable {
-    let logs: [String]
+    let logs: [LogEntry]
 
     static func == (lhs: LogRowsView, rhs: LogRowsView) -> Bool {
         lhs.logs == rhs.logs
@@ -126,14 +136,14 @@ private struct LogRowsView: View, Equatable {
 
     var body: some View {
         LazyVStack(alignment: .leading, spacing: 3) {
-            ForEach(Array(logs.enumerated()), id: \.offset) { item in
-                Text(item.element)
+            ForEach(logs) { entry in
+                Text(entry.text)
                     .font(.system(.caption2, design: .monospaced))
-                    .foregroundColor(color(for: item.element))
+                    .foregroundColor(color(for: entry.text))
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .textSelection(.enabled)
                     .fixedSize(horizontal: false, vertical: true)
-                    .id(item.offset)
+                    .id(entry.id)
             }
         }
     }

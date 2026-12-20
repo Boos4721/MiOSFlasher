@@ -258,7 +258,7 @@ final class AppModel: ObservableObject {
     @Published private(set) var operation: OperationState = .idle
 
     // MARK: Log
-    @Published var logs: [String] = []
+    @Published var logs: [LogEntry] = []
 
     // MARK: Local import
     /// App 沙盒 Documents 里的 .bin / .ntm（免选择器直接导入用）。
@@ -273,6 +273,7 @@ final class AppModel: ObservableObject {
     private let session = VehicleSession()
     private let keyStore = PairingKeyStore()
     private let vehicleMemory = VehicleMemoryStore()
+    private var logBuffer = LogBuffer(capacity: AppModel.maxLogLines)
     private var autoConnectAttemptedSerial: String?
     private var flashToken: CancelToken?
     private var gate = OperationGate()
@@ -386,18 +387,39 @@ final class AppModel: ObservableObject {
     private func appendLog(_ message: String) {
         let safeMessage = redactedLogMessage(message)
         let stamp = DateFormatter.localizedString(from: Date(), dateStyle: .none, timeStyle: .medium)
-        logs.append("[\(stamp)] \(safeMessage)")
-        if logs.count > AppModel.maxLogLines {
-            logs.removeFirst(logs.count - AppModel.maxLogLines)
-        }
+        logBuffer.append("[\(stamp)] \(safeMessage)")
+        logs = logBuffer.entries
     }
 
     private func redactedLogMessage(_ message: String) -> String {
-        guard let password = wifiInfo?.password, !password.isEmpty else { return message }
-        return message.replacingOccurrences(of: password, with: "****")
+        LogExportFormatter.redact(message, password: wifiInfo?.password)
     }
 
-    func clearLog() { logs.removeAll() }
+    func clearLog() {
+        logBuffer.clear()
+        logs = []
+    }
+
+    /// 导出/复制用文本：对每一行再次应用 Wi-Fi 密码脱敏。
+    var logLines: [String] { logs.map(\.text) }
+
+    func logExportText() -> String {
+        LogExportFormatter.format(entries: logs, password: wifiInfo?.password)
+    }
+
+    /// 写入临时 .txt 文件并返回 URL 供分享面板导出。
+    func writeLogExportFile() -> URL? {
+        let content = logExportText()
+        let name = LogExportFormatter.suggestedFileName()
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(name)
+        do {
+            try Data(content.utf8).write(to: url, options: .atomic)
+            return url
+        } catch {
+            log("[ERR] 导出日志失败: \(error.localizedDescription)")
+            return nil
+        }
+    }
 
     // MARK: - Local files
 
