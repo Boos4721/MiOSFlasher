@@ -201,7 +201,7 @@ struct StatusHeaderView: View {
 
     private var buildLabel: some View {
         VStack(alignment: .trailing, spacing: 1) {
-            Text("v1.6.1 · \(model.buildLabel)")
+            Text("v\(AppModel.appVersion) · \(model.buildLabel)")
                 .font(.caption2)
                 .foregroundColor(Palette.muted)
                 .lineLimit(1)

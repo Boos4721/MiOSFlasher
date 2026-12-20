@@ -36,6 +36,51 @@ final class AssetsManifestTests: XCTestCase {
         XCTAssertEqual(manifest.assets(role: "theme").count, 2)
     }
 
+    func testLabelsDeriveFromManifest() throws {
+        let manifest = try AssetsManifest.decode(Data(sampleJSON.utf8))
+        XCTAssertEqual(manifest.firmwareVersion, "9.9.9")
+        XCTAssertEqual(manifest.firmwareTitle, "mios-tft v9.9.9（米系主题）")
+        XCTAssertEqual(manifest.firmwareShortTitle, "米系 v9.9.9")
+        XCTAssertEqual(manifest.firmwareLoadedLabel, "米系 mios-tft v9.9.9")
+    }
+
+    func testRepositoryManifestVersionConsistency() throws {
+        let repoRoot = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+        let manifest = try AssetsManifest.decode(Data(contentsOf: repoRoot.appendingPathComponent("assets.json")))
+        XCTAssertEqual(manifest.upstream.apkAsset, "miosflasher_\(manifest.upstream.release).apk")
+        XCTAssertEqual(manifest.firmwareVersion, String(manifest.upstream.release.dropFirst()))
+        XCTAssertTrue(manifest.firmwareTitle.contains(manifest.upstream.release))
+    }
+
+    /// 防回归：App 与 Core 源码不得硬编码上游版本号字面量（如 "1.6.1"），
+    /// 版本号只能来自 assets.json / Info.plist 派生。TFT 版本 "2.5.15" 不在拦截范围。
+    func testNoHardcodedUpstreamVersionLiteralsInSources() throws {
+        let repoRoot = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+        let pattern = try NSRegularExpression(pattern: #"1\.\d+\.\d+"#)
+        var offenders: [String] = []
+        for root in ["App", "Packages/MiOSFlasherCore/Sources"] {
+            let dir = repoRoot.appendingPathComponent(root)
+            guard let walker = FileManager.default.enumerator(at: dir, includingPropertiesForKeys: nil) else { continue }
+            for case let url as URL in walker where url.pathExtension == "swift" {
+                let text = try String(contentsOf: url, encoding: .utf8)
+                if pattern.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)) != nil {
+                    offenders.append(url.path.replacingOccurrences(of: repoRoot.path + "/", with: ""))
+                }
+            }
+        }
+        XCTAssertTrue(offenders.isEmpty, "硬编码版本号字面量出现在: \(offenders.joined(separator: ", "))")
+    }
+
     func testDecodeRejectsMalformedJSON() {
         XCTAssertThrowsError(try AssetsManifest.decode(Data("not json".utf8)))
         XCTAssertThrowsError(try AssetsManifest.decode(Data("{\"schema\":1}".utf8)))

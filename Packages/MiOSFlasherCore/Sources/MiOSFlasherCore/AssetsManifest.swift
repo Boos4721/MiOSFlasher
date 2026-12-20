@@ -59,6 +59,16 @@ public struct AssetsManifest: Decodable, Equatable, Sendable {
     public var rollbackAsset: Asset? { assets(role: "rollback").first }
     public var themeAssets: [Asset] { assets(role: "theme") }
 
+    /// Upstream release without the leading "v" (e.g. the current upstream x.y.z).
+    public var firmwareVersion: String {
+        upstream.release.hasPrefix("v") ? String(upstream.release.dropFirst()) : upstream.release
+    }
+
+    /// UI labels derived from the manifest so a version bump only edits assets.json.
+    public var firmwareTitle: String { "mios-tft \(upstream.release)（米系主题）" }
+    public var firmwareShortTitle: String { "米系 \(upstream.release)" }
+    public var firmwareLoadedLabel: String { "米系 mios-tft \(upstream.release)" }
+
     public var apkDownloadURL: URL? {
         URL(string: "https://github.com/\(upstream.repository)/releases/download/\(upstream.release)/\(upstream.apkAsset)")
     }

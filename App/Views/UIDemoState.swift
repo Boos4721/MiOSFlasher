@@ -162,7 +162,7 @@ enum UIDemo {
             let target = FlashPipelineTarget(serial: "2PDE1234567890",
                                              ip: "192.168.1.1",
                                              port: 16868,
-                                             firmwareLabel: "米系 mios-tft v1.6.1",
+                                             firmwareLabel: AppModel.bundledAssetsManifest?.firmwareLoadedLabel ?? "米系 mios-tft",
                                              firmwareVersion: "2.5.15",
                                              tftVersionRaw: NinebotVersion.tft215Raw)
             model.applyDemoPipeline(stage: .confirm,

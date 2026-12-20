@@ -108,9 +108,9 @@ struct LogScreen: View {
         VStack(spacing: 3) {
             (Text("MIOS Flasher · ").foregroundColor(Palette.textSecondary)
              + Text("Boos4721").foregroundColor(Palette.textSecondary)
-             + Text(" · v1.6.1 · \(model.buildLabel)").foregroundColor(Palette.textSecondary))
+             + Text(" · v\(AppModel.appVersion) · \(model.buildLabel)").foregroundColor(Palette.textSecondary))
                 .font(.caption2.weight(.semibold))
-            Text("协议移植自 miosflasher_v1.6.1.apk (com.mios.flasher) · 仅用于自车仪表固件/主题维护")
+            Text("协议移植自 \(AppModel.bundledAssetsManifest?.upstream.apkAsset ?? "miosflasher.apk") (com.mios.flasher) · 仅用于自车仪表固件/主题维护")
                 .font(.caption2)
                 .foregroundColor(Palette.muted)
                 .multilineTextAlignment(.center)

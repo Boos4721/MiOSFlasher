@@ -68,7 +68,7 @@ enum FirmwareChoice: String, CaseIterable, Identifiable, Sendable {
 
     var title: String {
         switch self {
-        case .mios: return "mios-tft v1.6.1（米系主题）"
+        case .mios: return AppModel.bundledAssetsManifest?.firmwareTitle ?? "mios-tft（米系主题）"
         case .stock: return "原厂 2.5.15 回滚包"
         case .custom: return "本地自定义固件"
         }
@@ -76,7 +76,7 @@ enum FirmwareChoice: String, CaseIterable, Identifiable, Sendable {
 
     var shortTitle: String {
         switch self {
-        case .mios: return "米系 v1.6.1"
+        case .mios: return AppModel.bundledAssetsManifest?.firmwareShortTitle ?? "米系固件"
         case .stock: return "原厂回滚"
         case .custom: return "自定义"
         }
@@ -414,7 +414,7 @@ final class AppModel: ObservableObject {
         rememberedVehicleSerial = vehicleMemory.rememberedSerial
         autoConnectRememberedVehicle = vehicleMemory.autoConnectEnabled
         autoJoinHotspotAfterRead = hotspotPreferences.autoJoinEnabled
-        log("miosflasher iOS v1.6.1 初始化完成")
+        log("miosflasher iOS v\(AppModel.appVersion) 初始化完成")
         if AppModel.bundledAssetsManifest == nil {
             log("[WARN] 未找到 assets.json：内置固件/主题视为未内置，请重新生成工程或本地导入")
         }
@@ -486,6 +486,16 @@ final class AppModel: ObservableObject {
     }
 
     // MARK: - Local files
+
+    /// App 营销版本（Info.plist CFBundleShortVersionString），界面版本号一律从这里派生。
+    nonisolated static var appVersion: String {
+        Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "?"
+    }
+
+    /// 上游固件版本标签（如上游 release 名），从 assets.json 派生，禁止硬编码版本号。
+    nonisolated static var firmwareReleaseLabel: String {
+        bundledAssetsManifest?.upstream.release ?? "（版本未知）"
+    }
 
     /// 界面上显示的构建号，用来确认手机上装的是哪一版。
     var buildLabel: String {
@@ -1511,7 +1521,7 @@ final class AppModel: ObservableObject {
                                                  customName: String?) throws -> LoadedFirmware {
         switch choice {
         case .mios:
-            return LoadedFirmware(data: try loadBundled(miosAsset), label: "米系 mios-tft v1.6.1")
+            return LoadedFirmware(data: try loadBundled(miosAsset), label: AppModel.bundledAssetsManifest?.firmwareLoadedLabel ?? "米系 mios-tft")
         case .stock:
             return LoadedFirmware(data: try loadBundled(stockAsset), label: "原厂 2.5.15 回滚包")
         case .custom:

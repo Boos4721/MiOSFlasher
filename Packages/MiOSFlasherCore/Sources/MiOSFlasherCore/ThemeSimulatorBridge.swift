@@ -261,7 +261,7 @@ public enum ThemeSimulatorBridge {
         case .d:
             gearId = 3; ready = 1; hill = 0; reverseState = 0
         case .r:
-            // MiOS 1.6.1: GEAR_ID stays D (3), READY=1, EXT198=1.
+            // Reverse via EXT198: GEAR_ID stays D (3), READY=1, EXT198=1.
             gearId = 3; ready = 1; hill = 0; reverseState = 1
         case .h:
             gearId = 0; ready = 0; hill = 1; reverseState = 0
