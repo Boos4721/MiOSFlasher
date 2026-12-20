@@ -71,11 +71,18 @@ final class ThemeShareLinkTests: XCTestCase {
                        .failure(.insecureScheme("http")))
         XCTAssertEqual(ThemeShareImportPolicy.evaluate(sourceURL: https, fileName: "t.ntm", data: []),
                        .failure(.empty))
-        let oversize = [UInt8](repeating: 0, count: 1_048_577)
-        guard case .failure(.tooLarge(1_048_577)) = ThemeShareImportPolicy.evaluate(sourceURL: https,
-                                                                                    fileName: "big.ntm",
-                                                                                    data: oversize) else {
+        let oversize = [UInt8](repeating: 0, count: ThemeShareDownloadPolicy.maxBytes + 1)
+        guard case .failure(.tooLarge(ThemeShareDownloadPolicy.maxBytes + 1)) = ThemeShareImportPolicy.evaluate(sourceURL: https,
+                                                                                                               fileName: "big.ntm",
+                                                                                                               data: oversize) else {
             return XCTFail("expected tooLarge")
+        }
+        // 上限内但超过 NTM 包 1 MB 限制：由 NTM 校验拒绝（不是下载超限）。
+        let overPackage = [UInt8](repeating: 0, count: ThemeShareDownloadPolicy.maxBytes)
+        guard case .failure(.invalidPackage(_)) = ThemeShareImportPolicy.evaluate(sourceURL: https,
+                                                                                  fileName: "over.ntm",
+                                                                                  data: overPackage) else {
+            return XCTFail("expected invalidPackage for oversize NTM within download cap")
         }
         guard case .failure(.invalidPackage(_)) = ThemeShareImportPolicy.evaluate(sourceURL: https,
                                                                                   fileName: "bad.ntm",
@@ -122,5 +129,89 @@ final class ThemeShareLinkTests: XCTestCase {
             return XCTFail("invalid preview must never import")
         }
         XCTAssertEqual(reason, "坏包")
+    }
+}
+
+
+final class ThemeSharePayloadTests: XCTestCase {
+    private func validData() -> [UInt8] {
+        let repoRoot = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent()
+            .deletingLastPathComponent().deletingLastPathComponent()
+            .deletingLastPathComponent()
+        let url = repoRoot.appendingPathComponent("App/Resources/eva_system01.ntm")
+        if let data = try? Data(contentsOf: url) { return [UInt8](data) }
+        return []
+    }
+
+    func testDeepLinkRoundTripWithSHA256AndName() throws {
+        let target = URL(string: "https://files.catbox.moe/eva-549f2597.ntm")!
+        let sha = String(repeating: "a1", count: 32)
+        let link = try XCTUnwrap(ThemeShareLink.make(url: target, sha256: sha.uppercased(), name: "EVA 战术蜂窝"))
+        XCTAssertTrue(link.hasPrefix("miosflasher://theme?url="))
+        let payload = try ThemeShareLink.parsePayload(link).get()
+        XCTAssertEqual(payload.url, target)
+        XCTAssertEqual(payload.sha256, sha)
+        XCTAssertEqual(payload.name, "EVA 战术蜂窝")
+        XCTAssertEqual(payload.deepLink, link)
+
+        // `parse` remains back-compatible and returns just the URL.
+        XCTAssertEqual(try ThemeShareLink.parse(link).get(), target)
+    }
+
+    func testDeepLinkBackCompatWithoutSHAAndName() throws {
+        let link = "miosflasher://theme?url=https%3A%2F%2Fexample.com%2Fa.ntm"
+        let payload = try ThemeShareLink.parsePayload(link).get()
+        XCTAssertEqual(payload.url.absoluteString, "https://example.com/a.ntm")
+        XCTAssertNil(payload.sha256)
+        XCTAssertNil(payload.name)
+        // Empty params are treated as absent.
+        let empty = try ThemeShareLink.parsePayload("miosflasher://theme?url=https://example.com/a.ntm&sha256=&name=").get()
+        XCTAssertNil(empty.sha256)
+        XCTAssertNil(empty.name)
+    }
+
+    func testDeepLinkRejectsMalformedSHA256() {
+        XCTAssertEqual(ThemeShareLink.parsePayload("miosflasher://theme?url=https://example.com/a.ntm&sha256=xyz"),
+                       .failure(.invalidSHA256))
+        XCTAssertEqual(ThemeShareLink.parsePayload("miosflasher://theme?url=https://example.com/a.ntm&sha256=" + String(repeating: "g", count: 64)),
+                       .failure(.invalidSHA256))
+        XCTAssertNil(ThemeShareLink.make(url: URL(string: "https://example.com/a.ntm")!, sha256: "1234", name: "x"))
+    }
+
+    func testEvaluateSHA256MismatchHardRejectsWithExactMessage() {
+        let https = URL(string: "https://example.com/eva.ntm")!
+        let data = validData()
+        let wrong = String(repeating: "0", count: 64)
+        let result = ThemeShareImportPolicy.evaluate(sourceURL: https,
+                                                     fileName: "eva.ntm",
+                                                     data: data.isEmpty ? [1, 2, 3] : data,
+                                                     expectedSHA256: wrong)
+        guard case .failure(let error) = result else {
+            return XCTFail("expected sha mismatch")
+        }
+        XCTAssertEqual(error, .sha256Mismatch(expected: wrong, actual: ThemeShareDigest.sha256Hex(of: data.isEmpty ? [1, 2, 3] : data)))
+        XCTAssertEqual(error.message, "文件校验失败：SHA-256 不匹配，已拒绝导入")
+    }
+
+    func testEvaluateMatchingSHA256AndBackCompatWithoutExpected() throws {
+        let data = validData()
+        try XCTSkipIf(data.isEmpty, "bundled EVA asset not present in this checkout")
+        let https = URL(string: "https://example.com/eva_system01.ntm")!
+        let sha = ThemeShareDigest.sha256Hex(of: data)
+        let preview = try ThemeShareImportPolicy.evaluate(sourceURL: https,
+                                                          fileName: "eva_system01.ntm",
+                                                          data: data,
+                                                          expectedSHA256: sha.uppercased()).get()
+        XCTAssertEqual(preview.sha256, sha)
+        // Back-compat: nil / empty expected still works.
+        XCTAssertNoThrow(try ThemeShareImportPolicy.evaluate(sourceURL: https,
+                                                             fileName: "eva_system01.ntm",
+                                                             data: data,
+                                                             expectedSHA256: nil).get())
+        XCTAssertNoThrow(try ThemeShareImportPolicy.evaluate(sourceURL: https,
+                                                             fileName: "eva_system01.ntm",
+                                                             data: data,
+                                                             expectedSHA256: "").get())
     }
 }
