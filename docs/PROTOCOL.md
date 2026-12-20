@@ -73,8 +73,8 @@ op：`HELLO(1)` `LIST(2)` `BEGIN(16)` `DATA(17)` `COMMIT(18)` `ABORT(19)` `SELEC
    —— `static final` 常量、方法集合、字符串字面量、类字段四项全一致即协议未变，只需换资源；
    任一项有差异就要把对应逻辑移植进 `MiOSFlasherCore` 并补测试。
    （jadx 偶尔会把某些方法判为"Method not decompiled"，那是反编译失败不是改动，用 `--fallback` 或比对字面量/常量确认。）
-3. **换本地内置资源（可选）**：`unzip -p <apk> assets/xxx > App/Resources/xxx`，并更新 `AppModel.miosAsset` 的 `expectedSize` / `expectedSha256` 与界面版本文案。`App/Resources/*.bin|*.ntm` 已被 `.gitignore` 忽略，只留在本地，不要提交。
-4. **验证 + 云编译**：`swift test`（核心层）→ 推送 → 等 macos-15 Actions → `gh release upload` 更新资产。
+3. **换本地内置资源（可选）**：`unzip -p <apk> assets/xxx > App/Resources/xxx`，并同步更新仓库根目录 **`assets.json`**（唯一来源：`upstream` + 每个资产的 `size` / `sha256` / `role`）。`AppModel` 运行时从打包进来的 `assets.json` 读取固件/主题校验值；CI 通过 `.github/scripts/upstream_assets.py fetch` 按 manifest 下载并校验。`App/Resources/*.bin|*.ntm` 已被 `.gitignore` 忽略，只留在本地，不要提交。
+4. **验证 + 云编译**：`swift test`（核心层）→ 推送 → 等 macos-15 Actions → `gh release upload` 更新资产。`.github/workflows/sync-upstream.yml` 每日自动检查上游 Release：有新版本时下载 APK、更新 `assets.json` 与夹具、跑全套无跳过测试；通过后提交 `assets.json`、打 tag `v<上游版本>-build<N>` 并触发 `build-ipa.yml`；失败则开 issue 并中止，不提交、不打 tag。
 
 ### v1.6.1 同步记录（2026-12-20）
 

@@ -1,0 +1,151 @@
+name: Sync upstream assets
+
+on:
+  schedule:
+    - cron: "17 3 * * *"
+  workflow_dispatch:
+    inputs:
+      force:
+        description: "上游版本未变化时也重新下载校验并跑测试"
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: write
+  issues: write
+  actions: write
+
+concurrency:
+  group: sync-upstream
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Resolve latest upstream release
+        id: upstream
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          python3 .github/scripts/upstream_assets.py latest \
+            --manifest assets.json \
+            --github-output "$GITHUB_OUTPUT"
+
+      - name: Decide whether to sync
+        id: decide
+        run: |
+          set -euo pipefail
+          if [ "${{ steps.upstream.outputs.changed }}" = "true" ] || [ "${{ inputs.force }}" = "true" ]; then
+            echo "should_sync=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "should_sync=false" >> "$GITHUB_OUTPUT"
+            echo "上游已是最新 (${{ steps.upstream.outputs.tag }})，跳过。"
+          fi
+
+      - name: Download upstream APK and update assets.json
+        id: update
+        if: steps.decide.outputs.should_sync == 'true'
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          python3 .github/scripts/upstream_assets.py update \
+            --manifest assets.json \
+            --tag "${{ steps.upstream.outputs.tag }}" \
+            --apk-asset "${{ steps.upstream.outputs.apk_asset }}" \
+            --apk-url "${{ steps.upstream.outputs.apk_url }}" \
+            --assets-dir App/Resources \
+            --fixtures-dir Packages/MiOSFlasherCore/Tests/MiOSFlasherCoreTests/Fixtures \
+            --summary-file /tmp/sync-summary.md
+          cat /tmp/sync-summary.md
+
+      - name: Core protocol tests (no skips allowed)
+        id: tests
+        if: steps.decide.outputs.should_sync == 'true'
+        working-directory: Packages/MiOSFlasherCore
+        run: |
+          set -o pipefail
+          if ! swift test --parallel 2>&1 | tee /tmp/swift-test.log; then
+            echo "test_status=failed" >> "$GITHUB_OUTPUT"
+            echo "::error::Protocol tests failed"
+            exit 1
+          fi
+          if grep -q "Test skipped -" /tmp/swift-test.log; then
+            echo "test_status=skipped" >> "$GITHUB_OUTPUT"
+            echo "::error::存在被跳过的协议测试，中止发布"
+            exit 1
+          fi
+          echo "test_status=passed" >> "$GITHUB_OUTPUT"
+
+      - name: Open issue on failure
+        if: ${{ failure() && steps.decide.outputs.should_sync == 'true' }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          TEST_STATUS="${{ steps.tests.outputs.test_status }}"
+          BODY="$(mktemp)"
+          {
+            echo "同步上游 \`${{ steps.upstream.outputs.tag }}\` 失败，已中止发布（未提交 assets.json、未打 tag）。"
+            echo
+            echo "- 运行记录: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+            echo "- 测试状态: ${TEST_STATUS:-未通过或未执行}"
+            echo
+            if [ -f /tmp/sync-summary.md ]; then cat /tmp/sync-summary.md; fi
+            echo
+            echo "### Protocol test log (tail)"
+            echo '```'
+            if [ -f /tmp/swift-test.log ]; then tail -n 80 /tmp/swift-test.log; fi
+            echo '```'
+          } > "$BODY"
+          gh label create sync-upstream --color B60205 --description "Upstream asset sync failures" 2>/dev/null || true
+          gh issue create \
+            --title "sync-upstream: ${{ steps.upstream.outputs.tag }} 同步失败 (run ${{ github.run_id }})" \
+            --body-file "$BODY" \
+            --label sync-upstream
+
+      - name: Commit assets.json, tag release, trigger IPA build
+        if: steps.tests.outputs.test_status == 'passed'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          UPSTREAM_TAG="${{ steps.upstream.outputs.tag }}"
+          VERSION="${UPSTREAM_TAG#v}"
+          BUILD_NUMBER="$(python3 - <<'PY'
+          import pathlib, re
+          text = pathlib.Path("project.yml").read_text(encoding="utf-8")
+          match = re.search(r'CURRENT_PROJECT_VERSION:\s*"(\d+)"', text)
+          if not match:
+              raise SystemExit("CURRENT_PROJECT_VERSION not found in project.yml")
+          print(match.group(1))
+          PY
+          )"
+          RELEASE_TAG="v${VERSION}-build${BUILD_NUMBER}"
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add assets.json
+          if git diff --cached --quiet; then
+            echo "assets.json 未变化"
+          else
+            git commit -m "chore(assets): sync upstream ${UPSTREAM_TAG}"
+            git push origin HEAD:main
+          fi
+
+          if git rev-parse -q --verify "refs/tags/${RELEASE_TAG}" >/dev/null; then
+            echo "tag ${RELEASE_TAG} 已存在"
+          else
+            git tag -a "${RELEASE_TAG}" -m "Upstream ${UPSTREAM_TAG} assets (build ${BUILD_NUMBER})"
+            git push origin "${RELEASE_TAG}"
+          fi
+          gh workflow run build-ipa.yml --ref "${RELEASE_TAG}"

@@ -21,37 +21,14 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Fetch bundled MIOS assets from upstream v1.6.1
+      - name: Fetch verified MIOS assets and fixtures (assets.json)
         run: |
           set -euo pipefail
-          mkdir -p App/Resources
-          curl -fsSL --retry 3 --max-time 300 -o /tmp/miosflasher_v1.6.1.apk \
-            https://github.com/ampm801031-ux/ninebot-tft-miui-firmware/releases/download/v1.6.1/miosflasher_v1.6.1.apk
-          unzip -j -o /tmp/miosflasher_v1.6.1.apk 'assets/*' -d App/Resources
-          cat > /tmp/asset.sha256 <<'SUMS'
-          8af82440cb71cc59cf2764ccf469d9bd1ccb012b08f8f982fdf74460511be638  App/Resources/mios-tft.bin
-          5e1ad2ce64c94f03183f2679c8ab5abc6c83dca2040d34332291b1be55db0a6a  App/Resources/Stock_TFT_2.5.15_FullAB_Rollback.bin
-          c89a392140ca7c2df33880700cb79c9874de580fbd9fc6a5f2cdd6d9e16000c7  App/Resources/eva_system01.ntm
-          d0bfc31a0dbbd896e9b9138dab099427e02b62e765ee2d4c56b428e2db511f1a  App/Resources/bmw_id8.ntm
-          de5bf4ad90fb6c656d62e5077027c0d66138dc281a2187200bc4c33e960a2e05  App/Resources/ktm_track_big.ntm
-          SUMS
-          sha256sum -c /tmp/asset.sha256 || shasum -a 256 -c /tmp/asset.sha256
+          python3 .github/scripts/upstream_assets.py fetch \
+            --manifest assets.json \
+            --assets-dir App/Resources \
+            --fixtures-dir Packages/MiOSFlasherCore/Tests/MiOSFlasherCoreTests/Fixtures
           ls -lh App/Resources
-
-      - name: Stage protocol test fixtures
-        run: |
-          set -euo pipefail
-          FIXTURES=Packages/MiOSFlasherCore/Tests/MiOSFlasherCoreTests/Fixtures
-          mkdir -p "$FIXTURES"
-          for asset in \
-            mios-tft.bin \
-            Stock_TFT_2.5.15_FullAB_Rollback.bin \
-            eva_system01.ntm \
-            bmw_id8.ntm \
-            ktm_track_big.ntm; do
-            cp "App/Resources/$asset" "$FIXTURES/$asset"
-          done
-          ls -lh "$FIXTURES"
 
       - name: Show toolchain
         run: |
@@ -253,10 +230,18 @@ jobs:
           retention-days: 90
           if-no-files-found: error
 
+      - name: Generate release notes from assets.json
+        if: startsWith(github.ref, 'refs/tags/')
+        run: |
+          set -euo pipefail
+          python3 .github/scripts/upstream_assets.py release-notes --manifest assets.json > /tmp/release-notes.md
+          cat /tmp/release-notes.md
+
       - name: Attach to GitHub Release
         if: startsWith(github.ref, 'refs/tags/')
         uses: softprops/action-gh-release@v2
         with:
+          body_path: /tmp/release-notes.md
           files: |
             out/MiOSFlasher-${{ env.APP_VERSION }}-build${{ env.BUILD_NUMBER }}-unsigned.ipa
             adhoc/MiOSFlasher-${{ env.APP_VERSION }}-build${{ env.BUILD_NUMBER }}-adhoc.ipa
