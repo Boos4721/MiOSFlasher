@@ -5,6 +5,7 @@ import Foundation
 /// In-memory stand-in for the dashboard theme service (MTH1, port 16869).
 final class FakeRpcChannel: RpcChannel {
     let label: String
+    let transport: RpcTransportKind
     var maxThemeBytes = 1_048_576
     var activeSlot = 3
     var installedSlot = -1
@@ -25,8 +26,9 @@ final class FakeRpcChannel: RpcChannel {
     var failSelectForSlot: Int?
     var ignoreSelectSlotChange = false
 
-    init(label: String = "TCP 16869") {
+    init(label: String = "TCP 16869", transport: RpcTransportKind = .tcp) {
         self.label = label
+        self.transport = transport
     }
 
     /// Builds the fixed 24-byte MTH1 response header, then appends `body`.

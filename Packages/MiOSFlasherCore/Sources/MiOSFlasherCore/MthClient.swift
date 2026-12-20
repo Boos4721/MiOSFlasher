@@ -178,7 +178,7 @@ public final class MthClient {
     /// UDP transports only carry 256-byte catalog pages, so mirror the Android
     /// paging/merge behaviour (3 attempts, then a TCP session fallback).
     private func listResponse() throws -> [UInt8] {
-        if channel.label.hasPrefix("TCP") {
+        if !channel.usesDatagram {
             return try rpc(.list, slot: 0)
         }
         var lastError: Error?

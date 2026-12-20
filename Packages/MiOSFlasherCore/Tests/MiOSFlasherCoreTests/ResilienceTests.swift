@@ -164,6 +164,7 @@ final class ResilienceTests: XCTestCase {
 /// 模拟车机在流中插入一个「上一个请求的应答」。
 private final class StalePacketChannel: RpcChannel {
     let label = "UDP 16869"
+    let transport: RpcTransportKind = .udp
     private(set) var exchanges = 0
     private(set) var reads = 0
 

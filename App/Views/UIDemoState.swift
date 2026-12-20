@@ -158,6 +158,7 @@ enum UIDemo {
 /// 让模拟器截图能展示真实 `MthClient.Catalog` 形状的主题列表。
 private final class DemoRpcChannel: RpcChannel {
     let label = "Demo TCP 16869"
+    let transport: RpcTransportKind = .tcp
 
     private struct Seed {
         let slot: Int

@@ -15,6 +15,7 @@ final class TcpRpcChannel: RpcChannel {
     private(set) var discardedFrames = 0
 
     var label: String { "TCP \(channel.port)" }
+    var transport: RpcTransportKind { .tcp }
 
     /// Android's `MAX_TCP_FRAME`: every real response is 24 B header + ≤536 B payload.
     private static let minFrame = 24
@@ -87,6 +88,7 @@ final class UdpRpcChannel: RpcChannel {
     private(set) var discardedFrames = 0
 
     var label: String { "UDP \(channel.port)" }
+    var transport: RpcTransportKind { .udp }
 
     private static let normalTimeout: TimeInterval = 0.75
     private static let flashTimeout: TimeInterval = 2.8

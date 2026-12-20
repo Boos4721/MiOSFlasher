@@ -12,11 +12,19 @@ public protocol OtaLink: AnyObject {
     func close()
 }
 
+/// Transport kind of an MTH1 channel. Branching must use this value, never
+/// the human-readable `label` (which is for logging only).
+public enum RpcTransportKind: String, Equatable, Sendable {
+    case tcp
+    case udp
+}
+
 /// Request/response channel used by the theme service (MTH1 over TCP or UDP
 /// port 16869). Each `exchange` sends one complete MTH1 packet and returns one
 /// validated response packet of at least 24 bytes.
 public protocol RpcChannel: AnyObject {
     var label: String { get }
+    var transport: RpcTransportKind { get }
     func exchange(_ packet: [UInt8], timeout: TimeInterval) throws -> [UInt8]
     /// Sends `packet` and returns the first response whose MTH1 header matches
     /// `expectingOp | 0x80` **and** `reqId`. Packets that do not match are
@@ -28,6 +36,8 @@ public protocol RpcChannel: AnyObject {
 }
 
 public extension RpcChannel {
+    var usesDatagram: Bool { transport == .udp }
+
     /// Transports that cannot filter (in-memory fakes) fall back to a plain exchange.
     func exchange(_ packet: [UInt8], timeout: TimeInterval, expectingOp: UInt8, reqId: UInt32) throws -> [UInt8] {
         try exchange(packet, timeout: timeout)
