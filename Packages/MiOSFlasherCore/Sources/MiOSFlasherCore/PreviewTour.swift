@@ -52,6 +52,46 @@ public enum PreviewTourScene: Int, CaseIterable, Equatable, Sendable {
     }
 }
 
+/// One preview-tour step: either a fixed narrative scene or a probed dock page.
+public struct PreviewTourStep: Equatable, Sendable {
+    public enum Kind: Equatable, Sendable {
+        case fixed(PreviewTourScene)
+        case dock(ThemeSimulatorDockEntry)
+    }
+
+    public let kind: Kind
+    public let title: String
+    public let duration: Double
+
+    public init(kind: Kind, title: String, duration: Double) {
+        self.kind = kind
+        self.title = title
+        self.duration = duration
+    }
+
+    /// Legacy scene equivalent (nil for message/trip/custom dock pages).
+    public var scene: PreviewTourScene? {
+        switch kind {
+        case .fixed(let scene):
+            return scene
+        case .dock(let entry):
+            switch entry.kind {
+            case .navigation: return .navigation
+            case .settings: return .settingsPage
+            case .music: return .musicPage
+            case .battery: return .batteryPage
+            case .phone: return .phonePage
+            default: return nil
+            }
+        }
+    }
+
+    public var dockEntry: ThemeSimulatorDockEntry? {
+        if case .dock(let entry) = kind { return entry }
+        return nil
+    }
+}
+
 /// Lifecycle of the preview tour. `inactive` means pure manual controls.
 public enum PreviewTourStatus: Equatable, Sendable {
     case inactive
@@ -81,6 +121,9 @@ public struct PreviewTour: Equatable, Sendable {
     ]
 
     public let baseState: ThemeSimulatorState
+    /// Tour steps: legacy fixed 17 scenes without a probed dock, or fixed
+    /// scenes + the loaded theme's probed dock page sequence.
+    public let steps: [PreviewTourStep]
     public private(set) var status: PreviewTourStatus
     public private(set) var sceneIndex: Int
     public private(set) var sceneElapsed: Double
@@ -90,6 +133,7 @@ public struct PreviewTour: Equatable, Sendable {
 
     public init(baseState: ThemeSimulatorState = .cockpitDefault) {
         self.baseState = baseState
+        self.steps = PreviewTour.buildSteps(baseState: baseState)
         self.status = .inactive
         self.sceneIndex = 0
         self.sceneElapsed = 0
@@ -98,14 +142,25 @@ public struct PreviewTour: Equatable, Sendable {
         self.bootCounter = 0
     }
 
+    public var sceneCount: Int { steps.count }
+
+    public var currentStep: PreviewTourStep? {
+        guard status.isActive, sceneIndex < steps.count else { return nil }
+        return steps[sceneIndex]
+    }
+
     public var currentScene: PreviewTourScene? {
-        guard status.isActive else { return nil }
-        return PreviewTourScene.allCases[sceneIndex]
+        currentStep?.scene
+    }
+
+    public var currentStepTitle: String {
+        guard status.isActive, sceneIndex < steps.count else { return "" }
+        return steps[sceneIndex].title
     }
 
     public var sceneProgress: Double {
-        guard status.isActive else { return 0 }
-        let duration = PreviewTourScene.allCases[sceneIndex].duration
+        guard status.isActive, sceneIndex < steps.count else { return 0 }
+        let duration = steps[sceneIndex].duration
         return Swift.min(1, Swift.max(0, sceneElapsed / duration))
     }
 
@@ -116,17 +171,36 @@ public struct PreviewTour: Equatable, Sendable {
     }
 
     public mutating func start(at scene: PreviewTourScene = .boot, elapsed: Double = 0) {
-        sceneIndex = Swift.min(Swift.max(0, scene.rawValue), PreviewTourScene.allCases.count - 1)
+        let found = steps.firstIndex { $0.scene == scene }
+        let fallback = Swift.min(Swift.max(0, scene.rawValue), Swift.max(0, steps.count - 1))
+        sceneIndex = found ?? fallback
         completedLoops = 0
         volumeTriggerCounter = baseState.volumeTrigger
         bootCounter = 0
         status = .playing
-        let duration = PreviewTourScene.allCases[sceneIndex].duration
+        let duration = steps[sceneIndex].duration
         sceneElapsed = Swift.min(Swift.max(0, elapsed), Swift.max(0, duration - 0.000_001))
-        if scene == .volumeHUD {
+        if steps[sceneIndex].scene == .volumeHUD {
             volumeTriggerCounter += 1 + PreviewTour.volumeStepTimes.filter { $0 <= sceneElapsed + 1e-9 }.count
         }
-        if scene == .boot {
+        if steps[sceneIndex].scene == .boot {
+            bootCounter += 1
+        }
+    }
+
+    public mutating func start(atStepIndex index: Int, elapsed: Double = 0) {
+        guard !steps.isEmpty else { return }
+        sceneIndex = Swift.min(Swift.max(0, index), steps.count - 1)
+        completedLoops = 0
+        volumeTriggerCounter = baseState.volumeTrigger
+        bootCounter = 0
+        status = .playing
+        let duration = steps[sceneIndex].duration
+        sceneElapsed = Swift.min(Swift.max(0, elapsed), Swift.max(0, duration - 0.000_001))
+        if steps[sceneIndex].scene == .volumeHUD {
+            volumeTriggerCounter += 1 + PreviewTour.volumeStepTimes.filter { $0 <= sceneElapsed + 1e-9 }.count
+        }
+        if steps[sceneIndex].scene == .boot {
             bootCounter += 1
         }
     }
@@ -163,17 +237,17 @@ public struct PreviewTour: Equatable, Sendable {
         var iterations = 0
         while remaining > 1e-12, iterations < 4096 {
             iterations += 1
-            let scene = PreviewTourScene.allCases[sceneIndex]
-            let duration = scene.duration
+            let step = steps[sceneIndex]
+            let duration = step.duration
             let oldElapsed = sceneElapsed
-            let step = Swift.min(remaining, Swift.max(0, duration - oldElapsed))
-            let newElapsed = oldElapsed + step
-            if scene == .volumeHUD {
+            let stepDelta = Swift.min(remaining, Swift.max(0, duration - oldElapsed))
+            let newElapsed = oldElapsed + stepDelta
+            if step.scene == .volumeHUD {
                 let crossed = PreviewTour.volumeStepTimes.filter { $0 > oldElapsed + 1e-9 && $0 <= newElapsed + 1e-9 }.count
                 volumeTriggerCounter += crossed
             }
             sceneElapsed = newElapsed
-            remaining -= step
+            remaining -= stepDelta
             if sceneElapsed >= duration - 1e-9 {
                 sceneElapsed = 0
                 advanceScene()
@@ -183,18 +257,64 @@ public struct PreviewTour: Equatable, Sendable {
     }
 
     private mutating func advanceScene() {
-        if sceneIndex + 1 >= PreviewTourScene.allCases.count {
+        if sceneIndex + 1 >= steps.count {
             sceneIndex = 0
             completedLoops += 1
         } else {
             sceneIndex += 1
         }
-        let scene = PreviewTourScene.allCases[sceneIndex]
-        if scene == .volumeHUD {
+        let step = steps[sceneIndex]
+        if step.scene == .volumeHUD {
             volumeTriggerCounter += 1
         }
-        if scene == .boot {
+        if step.scene == .boot {
             bootCounter += 1
+        }
+    }
+
+    public static func buildSteps(baseState: ThemeSimulatorState) -> [PreviewTourStep] {
+        guard !baseState.dockEntries.isEmpty else {
+            return PreviewTourScene.allCases.map {
+                PreviewTourStep(kind: .fixed($0), title: $0.title, duration: $0.duration)
+            }
+        }
+        func fixed(_ scene: PreviewTourScene) -> PreviewTourStep {
+            PreviewTourStep(kind: .fixed(scene), title: scene.title, duration: scene.duration)
+        }
+        var steps: [PreviewTourStep] = [
+            fixed(.boot), fixed(.cruise), fixed(.boost), fixed(.shift),
+            fixed(.reverse), fixed(.charging)
+        ]
+        if baseState.hasCallPopupPage {
+            steps.append(fixed(.incomingCall))
+            steps.append(fixed(.inCall))
+        }
+        steps.append(fixed(.volumeHUD))
+        steps.append(fixed(.signals))
+        for entry in baseState.dockEntries where !entry.isHome && entry.kind != .phone {
+            steps.append(PreviewTourStep(kind: .dock(entry),
+                                         title: dockStepTitle(entry),
+                                         duration: PreviewTourScene.settingsPage.duration))
+        }
+        if baseState.hasCallPopupPage {
+            steps.append(fixed(.phonePage))
+        }
+        steps.append(fixed(.nightMode))
+        steps.append(fixed(.returnCruise))
+        return steps
+    }
+
+    public static func dockStepTitle(_ entry: ThemeSimulatorDockEntry) -> String {
+        switch entry.kind {
+        case .navigation: return "导航投屏"
+        case .settings: return "设置页"
+        case .music: return "音乐页"
+        case .battery: return "\(entry.title)页"
+        case .messages: return "消息页"
+        case .trip: return "行程页"
+        case .phone: return "电话页"
+        case .home: return entry.title
+        case .custom: return entry.title
         }
     }
 
@@ -212,6 +332,10 @@ public struct PreviewTour: Equatable, Sendable {
         state.volumeDirection = 0
         state.volumeTrigger = volumeTriggerCounter
         state.dockPage = .home
+        state.dockCursor = 0
+        state.activeDockEntryID = nil
+        state.dockEntries = baseState.dockEntries
+        state.hasCallPopupPage = baseState.hasCallPopupPage
         state.menuPopT = 0
         state.musicProgressSeconds = baseState.musicProgressSeconds
         state.powerState = .on
@@ -223,8 +347,12 @@ public struct PreviewTour: Equatable, Sendable {
                                                      editing: false,
                                                      values: baseState.settings.values)
 
-        let scene = PreviewTourScene.allCases[sceneIndex]
-        let t = Swift.min(Swift.max(0, sceneElapsed), scene.duration)
+        let step = steps[sceneIndex]
+        let t = Swift.min(Swift.max(0, sceneElapsed), step.duration)
+        if case .dock(let entry) = step.kind {
+            return snapshotDockEntry(state: state, entry: entry, t: t, duration: step.duration)
+        }
+        guard let scene = step.scene else { return state }
         switch scene {
         case .boot:
             // 开机动画由 VM 的 PROG_BOOT 按真实 2.80s 时序播放，随后自动交接驾驶舱。
@@ -353,6 +481,49 @@ public struct PreviewTour: Equatable, Sendable {
             } else {
                 state.speedKmh = 42 * Swift.max(0, 1 - (t - 2.0))
             }
+        }
+        return state
+    }
+
+    private func snapshotDockEntry(state input: ThemeSimulatorState,
+                                   entry: ThemeSimulatorDockEntry,
+                                   t: Double,
+                                   duration: Double) -> ThemeSimulatorState {
+        var state = input
+        state.gear = .d
+        state.speedKmh = 42
+        if let index = baseState.dockEntries.firstIndex(where: { $0.id == entry.id }) {
+            state.dockCursor = index
+        }
+        state.activeDockEntryID = entry.id
+        state.dockPage = entry.kind
+        state.naviMode = (entry.kind == .navigation)
+        state.menuPopT = dockPop(t)
+        switch entry.kind {
+        case .settings:
+            var settings = state.settings
+            settings.selectCategory(0)
+            if t >= 1.0 {
+                settings.selectRow(1) // 能量回收
+            }
+            if t >= 1.8 {
+                let row = 1
+                let next = (settings.value(forRow: row) + 1) % ThemeSimulatorSettingsCatalog.optionCount(row: row)
+                settings.setValue(next, forRow: row)
+            }
+            settings.setEditing(t >= 1.8 && t < 2.4)
+            state.settings = settings
+        case .music:
+            state.musicPlaying = true
+            let durationMusic = ThemeSimulatorBridge.musicDurationSeconds
+            let fraction = duration > 0 ? t / duration : 0
+            state.musicProgressSeconds = Swift.min(durationMusic,
+                                                   baseState.musicProgressSeconds + 24 * fraction)
+        case .battery:
+            let fraction = duration > 0 ? t / duration : 0
+            state.batteryPercent = Swift.min(100, baseState.batteryPercent + 0.8 * fraction)
+        default:
+            break
         }
         return state
     }

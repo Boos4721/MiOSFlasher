@@ -2,10 +2,11 @@ import Foundation
 
 /// Bottom-dock pages of the dashboard simulator.
 ///
-/// Dock cursor indices follow the Pure theme dock order
-/// 导航(0) / 音乐(1) / 设置(2) / 电量(3) / 电话(4); `home` returns to the
-/// cockpit and keeps the legacy default cursor index (2) so cockpit
-/// thumbnails and frames stay identical to earlier builds.
+/// `navigation`/`music`/`settings`/`battery`/`phone` keep the legacy Pure
+/// mapping (`dockIndex` / `modalProgram`) for health-matrix vectors and
+/// legacy states. Live simulator dock pages are probed from the loaded
+/// theme package (`ThemeSimulatorDockProbe`) and carried in
+/// `ThemeSimulatorState.dockEntries`.
 public enum ThemeSimulatorDockPage: String, CaseIterable, Equatable, Sendable, Codable {
     case home
     case navigation
@@ -13,6 +14,9 @@ public enum ThemeSimulatorDockPage: String, CaseIterable, Equatable, Sendable, C
     case settings
     case battery
     case phone
+    case messages
+    case trip
+    case custom
 
     public var title: String {
         switch self {
@@ -22,6 +26,9 @@ public enum ThemeSimulatorDockPage: String, CaseIterable, Equatable, Sendable, C
         case .settings: return "设置"
         case .battery: return "电量"
         case .phone: return "电话"
+        case .messages: return "消息"
+        case .trip: return "行程"
+        case .custom: return "页面"
         }
     }
 
@@ -34,18 +41,24 @@ public enum ThemeSimulatorDockPage: String, CaseIterable, Equatable, Sendable, C
         case .settings: return 2
         case .battery: return 3
         case .phone: return 4
+        case .messages: return 0
+        case .trip: return 4
+        case .custom: return 0
         }
     }
 
     /// Modal program launched by `opts.modal`; nil for cockpit and the
-    /// call-popup based phone page.
+    /// call-popup based phone page. Unknown/custom programs resolve their
+    /// modal ID through the probed dock entry instead.
     public var modalProgram: Int? {
         switch self {
-        case .home, .phone: return nil
+        case .home, .phone, .custom: return nil
         case .navigation: return ThemeSimulatorBridge.naviModalProgram
         case .music: return ThemeSimulatorBridge.musicModalProgram
         case .settings: return ThemeSimulatorBridge.settingsModalProgram
         case .battery: return ThemeSimulatorBridge.batteryModalProgram
+        case .messages: return ThemeSimulatorBridge.msgModalProgram
+        case .trip: return ThemeDockProgram.modalTrip
         }
     }
 

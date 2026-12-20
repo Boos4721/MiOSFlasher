@@ -12,6 +12,8 @@ public struct TourVideoPlan: Equatable, Sendable {
 
     /// 每一幕的时长（与 `PreviewTourScene.duration` 一致，倒车幕 4s）。
     public let sceneDurations: [Double]
+    /// 每一幕的标题（动态巡览按主题探测底栏顺序生成）。
+    public let sceneTitles: [String]
     public let sceneCount: Int
     /// 平均幕时长（兼容旧调用；统一时长计划下即每幕时长）。
     public let sceneDuration: Double
@@ -23,6 +25,15 @@ public struct TourVideoPlan: Equatable, Sendable {
     /// 默认计划：使用巡览各幕真实时长（含开机动画 3s 与倒车 4s）。
     public init(fps: Int = TourVideoPlan.fps, includeCaptions: Bool = true) {
         self.init(sceneDurations: PreviewTourScene.allCases.map(\.duration),
+                  sceneTitles: PreviewTourScene.allCases.map(\.title),
+                  fps: fps,
+                  includeCaptions: includeCaptions)
+    }
+
+    /// 动态巡览计划：按当前主题的 `PreviewTour.steps` 生成。
+    public init(steps: [PreviewTourStep], fps: Int = TourVideoPlan.fps, includeCaptions: Bool = true) {
+        self.init(sceneDurations: steps.map(\.duration),
+                  sceneTitles: steps.map(\.title),
                   fps: fps,
                   includeCaptions: includeCaptions)
     }
@@ -39,11 +50,18 @@ public struct TourVideoPlan: Equatable, Sendable {
                   includeCaptions: includeCaptions)
     }
 
-    public init(sceneDurations: [Double], fps: Int = TourVideoPlan.fps, includeCaptions: Bool = true) {
+    public init(sceneDurations: [Double],
+                sceneTitles: [String]? = nil,
+                fps: Int = TourVideoPlan.fps,
+                includeCaptions: Bool = true) {
         let durations = (sceneDurations.isEmpty ? [3.0] : sceneDurations).map { max(0.001, $0) }
+        let titles = sceneTitles ?? PreviewTourScene.allCases.map(\.title)
         let safeFPS = max(1, fps)
         let total = durations.reduce(0, +)
         self.sceneDurations = durations
+        self.sceneTitles = (0..<durations.count).map { index in
+            index < titles.count ? titles[index] : ""
+        }
         self.sceneCount = durations.count
         self.sceneDuration = total / Double(durations.count)
         self.fps = safeFPS
@@ -71,9 +89,8 @@ public struct TourVideoPlan: Equatable, Sendable {
     public func caption(forFrame frame: Int) -> String? {
         guard includeCaptions else { return nil }
         let index = sceneIndex(forFrame: frame)
-        let scenes = PreviewTourScene.allCases
-        guard index < scenes.count else { return nil }
-        return scenes[index].title
+        guard index < sceneTitles.count else { return nil }
+        return sceneTitles[index]
     }
 
     public func progress(forFrame frame: Int) -> Double {
@@ -112,8 +129,7 @@ public struct TourExportProgress: Equatable, Sendable {
     public var currentSceneTitle: String {
         let frame = min(max(0, completedFrames), max(0, plan.frameCount - 1))
         let index = plan.sceneIndex(forFrame: frame)
-        let scenes = PreviewTourScene.allCases
-        return index < scenes.count ? scenes[index].title : ""
+        return index < plan.sceneTitles.count ? plan.sceneTitles[index] : ""
     }
 
     public mutating func advanceFrame() {

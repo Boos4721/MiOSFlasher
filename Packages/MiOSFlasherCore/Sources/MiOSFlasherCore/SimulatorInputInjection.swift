@@ -10,7 +10,10 @@ import Foundation
 ///   - 来电响铃（EXT285=1）：滚轮下接听 → 通话中；滚轮上拒接 → 空闲；
 ///   - 通话中（EXT285=2）：确认挂断 → 空闲；滚轮上/下调音量（EXT137 HUD）；
 ///   - 音乐页：滚轮上/下切歌（进度回退/前进 15 秒），确认播放/暂停；
-///   - 其他页面：确认打开当前底栏项，返回回仪表；
+///   - 主题探测底栏（`dockEntries`）：滚轮上/下移动底栏光标（循环），
+///     确认打开光标所在页面，返回回到仪表；画布左右滑动复用同一路径
+///     （滑动 = 滚轮事件移动光标，松手 = 确认事件打开页面）；
+///   - 无探测底栏（旧状态）：确认打开设置页，返回回仪表；
 ///   - 声音/电量页滚轮上/下同样发音量脉冲（与主题音量 HUD 一致）。
 public enum SimulatorInputEvent: String, CaseIterable, Codable, Sendable, Identifiable {
     case wheelUp = "wheel_up"
@@ -66,6 +69,12 @@ public struct SimulatorInputOutcome: Equatable, Sendable {
 
 /// Pure input -> state translation (host-side key semantics).
 public enum SimulatorInputInjector {
+    /// Canvas horizontal swipe → wheel event used for dock cursor movement.
+    /// Swipe left (direction < 0) = next entry (wheel down); swipe right = previous.
+    public static func dockSwipeEvent(direction: Int) -> SimulatorInputEvent {
+        direction > 0 ? .wheelUp : .wheelDown
+    }
+
     /// Volume pulse helper: increments the EXT137 trigger counter and direction.
     public static func pulseVolume(_ state: inout ThemeSimulatorState, direction: Int) {
         state.volumeDirection = direction == 0 ? 0 : 1
@@ -155,9 +164,7 @@ public enum SimulatorInputInjector {
                     state.settings.toggleEditing()
                     return SimulatorInputOutcome(state: state, handled: true, actionSummary: "退出编辑")
                 }
-                state.dockPage = .home
-                state.naviMode = false
-                state.menuPopT = 0
+                state.returnToCockpit()
                 return SimulatorInputOutcome(state: state, handled: true, actionSummary: "返回仪表")
             }
         }
@@ -176,14 +183,41 @@ public enum SimulatorInputInjector {
                 pulseVolume(&state, direction: 0)
                 return SimulatorInputOutcome(state: state, handled: true, actionSummary: "音量 -（HUD）")
             case .back:
-                state.dockPage = .home
-                state.naviMode = false
-                state.menuPopT = 0
+                state.returnToCockpit()
                 return SimulatorInputOutcome(state: state, handled: true, actionSummary: "返回仪表")
             }
         }
 
-        // 4) Generic page semantics.
+        // 4) Probed theme dock semantics (single input path for dock + key panel).
+        if !state.dockEntries.isEmpty {
+            switch event {
+            case .wheelUp:
+                state.moveDockCursor(by: -1)
+                let title = state.dockCursorEntry?.title ?? ""
+                return SimulatorInputOutcome(state: state, handled: true, actionSummary: "底栏光标 ← \(title)")
+            case .wheelDown:
+                state.moveDockCursor(by: 1)
+                let title = state.dockCursorEntry?.title ?? ""
+                return SimulatorInputOutcome(state: state, handled: true, actionSummary: "底栏光标 → \(title)")
+            case .confirm:
+                if let entry = state.dockCursorEntry, !entry.isHome {
+                    state.openDockEntry(id: entry.id)
+                    return SimulatorInputOutcome(state: state, handled: true, actionSummary: "打开\(entry.title)")
+                }
+                if page != .home || state.naviMode {
+                    return SimulatorInputOutcome(state: state, handled: true, actionSummary: "确认")
+                }
+                return SimulatorInputOutcome(state: state, handled: false, actionSummary: "已在仪表页")
+            case .back:
+                if page != .home || state.naviMode || state.activeDockEntryID != nil {
+                    state.returnToCockpit()
+                    return SimulatorInputOutcome(state: state, handled: true, actionSummary: "返回仪表")
+                }
+                return SimulatorInputOutcome(state: state, handled: false, actionSummary: "已在仪表页")
+            }
+        }
+
+        // 5) Legacy generic page semantics (no probed dock entries yet).
         switch event {
         case .confirm:
             if page == .home {
@@ -194,9 +228,7 @@ public enum SimulatorInputInjector {
             return SimulatorInputOutcome(state: state, handled: true, actionSummary: "确认")
         case .back:
             if page != .home || state.naviMode {
-                state.dockPage = .home
-                state.naviMode = false
-                state.menuPopT = 0
+                state.returnToCockpit()
                 return SimulatorInputOutcome(state: state, handled: true, actionSummary: "返回仪表")
             }
             return SimulatorInputOutcome(state: state, handled: false, actionSummary: "已在仪表页")

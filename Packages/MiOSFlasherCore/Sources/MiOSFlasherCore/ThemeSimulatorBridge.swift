@@ -71,6 +71,16 @@ public struct ThemeSimulatorState: Equatable, Sendable {
     public var timeSeconds: Double
     /// Active dashboard bottom-dock page.
     public var dockPage: ThemeSimulatorDockPage
+    /// Probed dock entries from the loaded theme (home first). Empty means
+    /// no theme probe yet: legacy `dockPage` mapping is used.
+    public var dockEntries: [ThemeSimulatorDockEntry]
+    /// Dock cursor index into `dockEntries` (wraps; 0 = home/cockpit).
+    public var dockCursor: Int
+    /// Currently open probed dock entry ID; nil = cockpit/home.
+    public var activeDockEntryID: String?
+    /// Whether the loaded theme provides the call popup page
+    /// (`PROG_POPUP` + `FLAG_HAS_POPUP`).
+    public var hasCallPopupPage: Bool
     /// Dock pop animation value (0...1); fed to `NR_MENU_POP_T` via `opts.pop`.
     public var menuPopT: Double
     /// Settings page state (`PROG_MODAL_SET`).
@@ -115,6 +125,10 @@ public struct ThemeSimulatorState: Equatable, Sendable {
                 animationPlaying: Bool = true,
                 timeSeconds: Double = 0,
                 dockPage: ThemeSimulatorDockPage = .home,
+                dockEntries: [ThemeSimulatorDockEntry] = [],
+                dockCursor: Int = 0,
+                activeDockEntryID: String? = nil,
+                hasCallPopupPage: Bool = false,
                 menuPopT: Double = 0,
                 settings: ThemeSimulatorSettingsState = ThemeSimulatorSettingsState(),
                 musicProgressSeconds: Double = ThemeSimulatorBridge.defaultMusicProgressSeconds,
@@ -148,6 +162,10 @@ public struct ThemeSimulatorState: Equatable, Sendable {
         self.animationPlaying = animationPlaying
         self.timeSeconds = timeSeconds
         self.dockPage = dockPage
+        self.dockEntries = dockEntries
+        self.dockCursor = dockCursor
+        self.activeDockEntryID = activeDockEntryID
+        self.hasCallPopupPage = hasCallPopupPage
         self.menuPopT = menuPopT
         self.settings = settings
         self.musicProgressSeconds = musicProgressSeconds
@@ -169,9 +187,11 @@ public struct ThemeSimulatorState: Equatable, Sendable {
         }
     }
 
-    /// Effective page considering the legacy `naviMode` flag.
+    /// Effective page considering the legacy `naviMode` flag and the probed
+    /// dock entry when one is open.
     public var effectiveDockPage: ThemeSimulatorDockPage {
         if naviMode { return .navigation }
+        if let entry = activeDockEntry { return entry.kind }
         return dockPage
     }
 
@@ -509,7 +529,8 @@ public enum ThemeSimulatorBridge {
         let weather = Swift.min(17, Swift.max(0, state.weatherType))
         let weatherFlag = state.weatherFlag == 0 ? 0 : 1
         let page = state.effectiveDockPage
-        let callPopupActive = state.incomingCall || page.usesCallPopup
+        let callPopupPage = page.usesCallPopup || (state.activeDockEntry?.kind == .phone)
+        let callPopupActive = state.incomingCall || callPopupPage
         let popupActive = callPopupActive
         let contact = state.callContact.isEmpty && callPopupActive
             ? ThemeSimulatorBridge.defaultCallContact
@@ -596,9 +617,32 @@ public enum ThemeSimulatorBridge {
         let page = state.effectiveDockPage
         let settings = state.settings
         let powerOff = state.powerState == .off
-        return ThemeSimulatorRenderOptions(dock: page.dockIndex,
+        let dock: Int
+        let modal: Int?
+        if !state.dockEntries.isEmpty {
+            if let active = state.activeDockEntry {
+                dock = active.slot
+                modal = active.program
+            } else if state.dockPage == .home && !state.naviMode {
+                // Cockpit: highlight the dock cursor entry without opening a modal.
+                dock = state.dockCursorEntry?.slot ?? 0
+                modal = nil
+            } else if let modalPage = page.modalProgram,
+                      let entry = state.dockEntries.first(where: { $0.program == modalPage }) {
+                dock = entry.slot
+                modal = modalPage
+            } else {
+                // Legacy / call-popup page without a probed dock slot.
+                dock = state.dockCursorEntry?.slot ?? page.dockIndex
+                modal = page.modalProgram
+            }
+        } else {
+            dock = page.dockIndex
+            modal = page.modalProgram
+        }
+        return ThemeSimulatorRenderOptions(dock: dock,
                                            pop: Swift.min(1.0, Swift.max(0, state.menuPopT)),
-                                           modal: page.modalProgram,
+                                           modal: modal,
                                            cardAnim: 1,
                                            standby: state.powerState == .standbyCharge,
                                            setCat: settings.category,
