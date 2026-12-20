@@ -397,6 +397,15 @@ enum UIDemo {
             model.watchState = WatchedFolderState(folderName: "MiOSBuild", entries: [eva, ktm, broken])
             model.watchLastScanAt = now
             model.demoPinsWatchedThemes = true
+        case "input_inject":
+            if let theme = AppModel.availableBuiltinThemes.first,
+               let url = AppModel.bundledURL(theme.rawValue, "ntm"),
+               let data = try? Data(contentsOf: url) {
+                model.openSimulatorPath = nil
+                model.simulatorRequest = ThemeSimulatorRequest(themeName: theme.title,
+                                                               data: data,
+                                                               failureMessage: nil)
+            }
         case "gesture_hint":
             if let theme = AppModel.availableBuiltinThemes.first,
                let url = AppModel.bundledURL(theme.rawValue, "ntm"),

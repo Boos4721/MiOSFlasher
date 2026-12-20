@@ -52,7 +52,7 @@ const EXT = { MSG_COUNT:100, MSG_SEL:101, MSG_VISIBLE_MASK:102, MSG_SEL_KIND:103
   IND_AUTO_LIGHT:194, IND_BLE_CONN:195, IND_GPS_BARS:196, IND_WEATHER_VALID:197, REVERSE_STATE:198, SET_ROW_KIND_BASE:200,
   SET_ROW_VAL_BASE:220, SET_ROW_NOPT_BASE:240, SET_ROW_ANIM_BASE:260,
   WEATHER_TYPE:280, WEATHER_FLAG:281, WEATHER_T282:282, WEATHER_T283:283, WEATHER_WARN:284,
-  CALL_STATE:285, CALL_ELAPSED_S:286 };
+  CALL_STATE:285, CALL_ELAPSED_S:286, INPUT_EVENT:287, INPUT_COUNT:288, INPUT_LAST:289 };
 const DYN = { MUSIC_TITLE:0, MUSIC_ARTIST:1, NAVI_ROAD:2, MUSIC_LYRIC_CUR:3, MUSIC_LYRIC_PREV:4,
   NAVI_ACTION:5, NAVI_STEP_DIST:6, NAVI_REM_DIST:7, NAVI_REM_TIME:8, MSG_TITLE:10, MSG_BODY:11,
   SMSG_RAW:12, POPUP_TITLE:13, POPUP_BODY:14, POPUP_LINE1:15, POPUP_LINE2:16, SET_CAT_TITLE:20, SET_ROW_TITLE:21, SET_ROW_DESC:22, SET_ROW_VAL:23,
@@ -263,6 +263,7 @@ class NtmVM {
     this.reverseState = 0; this.volumePct = 0; this.volumeTrig = 0; this.volumeDir = 0;
     this.weatherType = 0; this.weatherFlag = 0; this.weatherWarn = 0;
     this.callState = 0; this.callElapsedS = 0; this.callContact = '';
+    this.inputEvent = 0; this.inputCount = 0; this.inputLast = 0;
     this.batVoltVOv = null; this.batVoltMvOv = null; this.auxVoltVOv = null; this.auxVoltMvOv = null;
     this.wasPopup = 0; this.popupActive = 0; this.popupMix = 0; this.popupLevel = 1;
     this.popupSrc = 4; this.popupId = 103;
@@ -843,6 +844,9 @@ class NtmVM {
     if (id === EXT.REVERSE_STATE) return this.reverseState ? 1 : 0;
     if (id === EXT.CALL_STATE) return this.callState;
     if (id === EXT.CALL_ELAPSED_S) return this.callElapsedS;
+    if (id === EXT.INPUT_EVENT) return this.inputEvent;
+    if (id === EXT.INPUT_COUNT) return this.inputCount;
+    if (id === EXT.INPUT_LAST) return this.inputLast;
     if (id >= EXT.BAT_VOLT_V && id <= EXT.AUX_VOLT_MV) {
       const batPct = this.reg[NTM.NR_BAT_PCT], pwrW = this.reg[NTM.NR_POWER_W];
       let mv;
@@ -1317,6 +1321,13 @@ class NtmVM {
 
   renderFrame(telem, dt, opts) {
     opts = opts || {};
+    if (opts.input_event !== undefined) {
+      this.inputEvent = Math.floor(Number(opts.input_event) || 0);
+      this.inputCount = Math.floor(Number(opts.input_count) || 0);
+      this.inputLast = Math.floor(Number(opts.input_last) || 0);
+    } else if (this.inputEvent !== 0) {
+      this.inputEvent = 0;
+    }
     const dock = opts.dock !== undefined ? opts.dock : 2;
     const pop = opts.pop || 0;
     const modalProg = (opts.modal === undefined ? null : opts.modal);

@@ -27,6 +27,8 @@ struct ThemeSimulatorScreen: View {
     @State private var gestureController = SimulatorGestureController()
     @State private var gestureLastWrittenSpeed: Double = UIDemo.simulatorInitialState.speedKmh
     @AppStorage("simulatorGestureHintDismissed") private var gestureHintDismissed = false
+    @State private var inputFeedback: String?
+    @State private var inputFeedbackTask: Task<Void, Never>?
 
     private static let weatherNames = [
         "关闭", "晴", "多云", "阴", "阵雪", "雾", "扬沙", "霾", "雷阵雨",
@@ -113,6 +115,13 @@ struct ThemeSimulatorScreen: View {
                 gestureLastWrittenSpeed = newState.speedKmh
             }
             engine.apply(newState)
+            if newState.inputEvent != 0 {
+                // One-shot pulse: clear the event after it has been pushed so the
+                // VM receives it once; count/last persist for theme authors.
+                DispatchQueue.main.async {
+                    if state.inputEvent != 0 { state.inputEvent = 0 }
+                }
+            }
         }
         .onReceive(tourTicker) { _ in
             if tour.status == .playing {
@@ -849,6 +858,7 @@ struct ThemeSimulatorScreen: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 10) {
                 activePageCard
+                inputInjectionCard
                 drivingCard
                 lightsCard
                 musicCard
@@ -1441,6 +1451,97 @@ struct ThemeSimulatorScreen: View {
             .multilineTextAlignment(.center)
             .frame(maxWidth: .infinity)
             .fixedSize(horizontal: false, vertical: true)
+    }
+
+    // MARK: Input injection (W4)
+
+    private var inputInjectionCard: some View {
+        SimulatorControlCard(title: "输入注入（车把按键）", icon: "button.programmable", tint: Palette.toneB) {
+            VStack(alignment: .leading, spacing: 8) {
+                Text("向主题 VM 注入真实按键事件：滚轮上/下、确认、返回。设置页滚轮移行、确认进入编辑；响铃时滚轮下接听/上拒接，通话中确认挂断。")
+                    .font(.caption2)
+                    .foregroundColor(Palette.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                AdaptiveActionRow {
+                    inputButton(.wheelUp)
+                    inputButton(.wheelDown)
+                }
+                AdaptiveActionRow {
+                    inputButton(.confirm)
+                    inputButton(.back)
+                }
+                if let feedback = inputFeedback {
+                    HStack(spacing: 6) {
+                        Image(systemName: "checkmark.circle.fill")
+                            .font(.caption2)
+                            .foregroundColor(Palette.green)
+                        Text(feedback)
+                            .font(.caption2.weight(.semibold))
+                            .foregroundColor(Palette.text)
+                            .lineLimit(2)
+                        Spacer(minLength: 0)
+                    }
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 5)
+                    .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Palette.green.opacity(0.10)))
+                    .accessibilityIdentifier("simulator-input-feedback")
+                }
+                HStack(spacing: 8) {
+                    Text("已注入 \(state.inputEventCount) 次 · 最近 \(lastInputEventTitle)")
+                        .font(.system(.caption2, design: .monospaced))
+                        .foregroundColor(Palette.textSecondary)
+                    Spacer(minLength: 0)
+                    if state.inputEventCount > 0 {
+                        Button("清零") {
+                            state.inputEventCount = 0
+                            state.inputEventLast = 0
+                            inputFeedback = nil
+                        }
+                        .font(.caption2.weight(.semibold))
+                        .foregroundColor(Palette.textSecondary)
+                        .buttonStyle(PressableButtonStyle())
+                        .accessibilityLabel("清零输入计数")
+                    }
+                }
+            }
+        }
+    }
+
+    private var lastInputEventTitle: String {
+        if let event = SimulatorInputEvent.allCases.first(where: { $0.code == state.inputEventLast }) {
+            return event.title
+        }
+        return "无"
+    }
+
+    private func inputButton(_ event: SimulatorInputEvent) -> some View {
+        AppButton(title: event.title,
+                  icon: event.systemImage,
+                  tone: .secondary,
+                  compact: true,
+                  expand: true,
+                  accessibilityLabel: "注入按键：\(event.title)") {
+            injectInput(event)
+        }
+    }
+
+    private func injectInput(_ event: SimulatorInputEvent) {
+        if tour.status == .playing { tour.pauseForInteraction() }
+        let base = state
+        let outcome = SimulatorInputInjector.inject(event, into: base)
+        var next = outcome.state
+        next.inputEvent = event.code
+        next.inputEventCount = base.inputEventCount + 1
+        next.inputEventLast = event.code
+        gestureLastWrittenSpeed = next.speedKmh
+        state = next
+        inputFeedback = "\(event.title)：\(outcome.actionSummary)"
+        inputFeedbackTask?.cancel()
+        inputFeedbackTask = Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 2_600_000_000)
+            guard !Task.isCancelled else { return }
+            inputFeedback = nil
+        }
     }
 
     // MARK: State helpers

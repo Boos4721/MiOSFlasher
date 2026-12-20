@@ -49,6 +49,12 @@ public struct ThemeSimulatorState: Equatable, Sendable {
     public var settings: ThemeSimulatorSettingsState
     /// Current music playback position in seconds (0...musicDurationSeconds).
     public var musicProgressSeconds: Double
+    /// W4 input injection: last injected key event code (0 = none, 1 up, 2 down, 3 confirm, 4 back).
+    public var inputEvent: Int
+    /// Monotonic count of injected key events.
+    public var inputEventCount: Int
+    /// Last-injected key event code (persists between events).
+    public var inputEventLast: Int
 
     public init(speedKmh: Double = 0,
                 gear: ThemeSimulatorGear = .p,
@@ -75,7 +81,10 @@ public struct ThemeSimulatorState: Equatable, Sendable {
                 dockPage: ThemeSimulatorDockPage = .home,
                 menuPopT: Double = 0,
                 settings: ThemeSimulatorSettingsState = ThemeSimulatorSettingsState(),
-                musicProgressSeconds: Double = ThemeSimulatorBridge.defaultMusicProgressSeconds) {
+                musicProgressSeconds: Double = ThemeSimulatorBridge.defaultMusicProgressSeconds,
+                inputEvent: Int = 0,
+                inputEventCount: Int = 0,
+                inputEventLast: Int = 0) {
         self.speedKmh = speedKmh
         self.gear = gear
         self.batteryPercent = batteryPercent
@@ -102,6 +111,9 @@ public struct ThemeSimulatorState: Equatable, Sendable {
         self.menuPopT = menuPopT
         self.settings = settings
         self.musicProgressSeconds = musicProgressSeconds
+        self.inputEvent = inputEvent
+        self.inputEventCount = inputEventCount
+        self.inputEventLast = inputEventLast
     }
 
     /// Effective page considering the legacy `naviMode` flag.
@@ -279,6 +291,10 @@ public struct ThemeSimulatorRenderOptions: Equatable, Sendable, Encodable {
     public var setEdit: Int?
     /// Sparse global-row value overrides; encoded as a JSON object keyed by row index.
     public var setVals: [Int: Int]?
+    /// W4 injected key event: {event, count, last}.
+    public var inputEvent: Int?
+    public var inputCount: Int?
+    public var inputLast: Int?
 
     public init(dock: Int = 2,
                 pop: Double = 0,
@@ -289,7 +305,10 @@ public struct ThemeSimulatorRenderOptions: Equatable, Sendable, Encodable {
                 setRow: Int? = nil,
                 setFocus: Int? = nil,
                 setEdit: Int? = nil,
-                setVals: [Int: Int]? = nil) {
+                setVals: [Int: Int]? = nil,
+                inputEvent: Int? = nil,
+                inputCount: Int? = nil,
+                inputLast: Int? = nil) {
         self.dock = dock
         self.pop = pop
         self.modal = modal
@@ -300,10 +319,14 @@ public struct ThemeSimulatorRenderOptions: Equatable, Sendable, Encodable {
         self.setFocus = setFocus
         self.setEdit = setEdit
         self.setVals = setVals
+        self.inputEvent = inputEvent
+        self.inputCount = inputCount
+        self.inputLast = inputLast
     }
 
     enum CodingKeys: String, CodingKey {
         case dock, pop, modal, cardAnim, standby, setCat, setRow, setFocus, setEdit, setVals
+        case inputEvent = "input_event", inputCount = "input_count", inputLast = "input_last"
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -323,6 +346,11 @@ public struct ThemeSimulatorRenderOptions: Equatable, Sendable, Encodable {
                 encoded[String(row)] = value
             }
             try container.encode(encoded, forKey: .setVals)
+        }
+        if let inputEvent = inputEvent, inputEvent > 0 {
+            try container.encode(inputEvent, forKey: .inputEvent)
+            try container.encode(inputCount ?? 0, forKey: .inputCount)
+            try container.encode(inputLast ?? inputEvent, forKey: .inputLast)
         }
     }
 }
@@ -481,7 +509,10 @@ public enum ThemeSimulatorBridge {
                                            setCat: settings.category,
                                            setRow: settings.globalRow,
                                            setEdit: settings.editing ? 1 : 0,
-                                           setVals: settings.values)
+                                           setVals: settings.values,
+                                           inputEvent: state.inputEvent > 0 ? state.inputEvent : nil,
+                                           inputCount: state.inputEventCount,
+                                           inputLast: state.inputEventLast)
     }
 
     public static func encodeTelemetry(_ telemetry: ThemeSimulatorTelemetry) -> String {
