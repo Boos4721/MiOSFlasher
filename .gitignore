@@ -14,3 +14,14 @@ App/Resources/*.bin
 App/Resources/*.ntm
 Packages/MiOSFlasherCore/Tests/MiOSFlasherCoreTests/Fixtures/*.bin
 Packages/MiOSFlasherCore/Tests/MiOSFlasherCoreTests/Fixtures/*.ntm
+
+# build35 cleanup: local build artifacts and agent scratch
+adhoc-hotspot/
+.omc/
+*_claude*.log
+build*_steps.log
+build*_retry.log
+BUILD*_PROMPT.md
+BUILD*_FOLLOWUP.md
+BUILD*_DOCK.md
+BUILD*_PRESETS.md

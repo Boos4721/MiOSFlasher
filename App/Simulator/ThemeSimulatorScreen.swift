@@ -1422,15 +1422,27 @@ struct ThemeSimulatorScreen: View {
                         .font(.caption2)
                         .foregroundColor(Palette.muted)
                 } else if state.gear == .a {
-                    Text("A 档（NR_GEAR_ID=1）为空挡：无驱动功率。")
+                    Text("A 档（NR_GEAR_ID=1）：助力推行，低速辅助功率。")
                         .font(.caption2)
                         .foregroundColor(Palette.muted)
                 } else if state.gear == .e {
-                    Text("E 档（NR_GEAR_ID=2）：低功率输出。")
+                    Text("E 档（NR_GEAR_ID=2）：Eco 经济，低功率输出。")
+                        .font(.caption2)
+                        .foregroundColor(Palette.muted)
+                } else if state.gear == .c {
+                    Text("C 档（滑行，固件 NR_GEAR_ID=3）：松电门无明显动能回收。主题按自身档位字母设置显示 C 或 D。")
+                        .font(.caption2)
+                        .foregroundColor(Palette.muted)
+                } else if state.gear == .d {
+                    Text("D 档（NR_GEAR_ID=3）：通勤，标准功率输出。")
+                        .font(.caption2)
+                        .foregroundColor(Palette.muted)
+                } else if state.gear == .f {
+                    Text("F 档（激烈，固件 NR_GEAR_ID=4）：高功率输出，带动能回收。主题按自身档位字母设置显示 F 或 S。")
                         .font(.caption2)
                         .foregroundColor(Palette.muted)
                 } else if state.gear == .s {
-                    Text("S 档（NR_GEAR_ID=4）：高功率输出。")
+                    Text("S 档（NR_GEAR_ID=4）：运动，高功率输出。")
                         .font(.caption2)
                         .foregroundColor(Palette.muted)
                 } else if state.gear == .x1 || state.gear == .x2 {
@@ -1457,6 +1469,19 @@ struct ThemeSimulatorScreen: View {
                     .font(.caption2)
                     .foregroundColor(Palette.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)
+
+                HStack(spacing: 8) {
+                    SimulatorChip(title: state.effectiveReady ? "READY：开" : "READY：关",
+                                  icon: "checkmark.circle.fill",
+                                  isOn: state.effectiveReady,
+                                  color: Palette.green) {
+                        state.readyOverride = !state.effectiveReady
+                    }
+                    Text("READY（NR_READY）默认随档位：P/H 关、骑行档开；手动切换后保持到下次换档。未 READY 时车速与功率归零。")
+                        .font(.caption2)
+                        .foregroundColor(Palette.textSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
 
                 HStack {
                     Text("电量")
@@ -2071,6 +2096,7 @@ struct ThemeSimulatorScreen: View {
 
     private func selectGear(_ gear: ThemeSimulatorGear) {
         state.gear = gear
+        state.readyOverride = nil // 换档回到 READY 随档位默认
         if gear == .p || gear == .h {
             state.speedKmh = 0
         } else if gear == .r && state.speedKmh > 8 {

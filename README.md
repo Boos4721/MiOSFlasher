@@ -32,7 +32,7 @@
 - **A/B 对比（N2）**：主题卡片 `⋯` 菜单「与…对比」（选择 B），或模拟器内「对比 · 选择主题 B」按钮；双 WKWebView 引擎锁定同一遥测（演示、底栏、输入注入、手势同步驱动两侧），画布左右分屏，中间可拖动分隔线（手柄区域优先于手势驾驶，其余区域手势照常）；若双引擎掉帧（持续低于 20fps）自动降级为 B 侧 15fps 固定步长帧捕获。
 - **演示视频与 MP4 导出（F7）**：演示视频幕序为开机动画→驾驶舱巡航→全屏加速→换挡（A→E→C→F→D→S→X1→X2 再减速回 D）→倒车（4 秒）→充电→来电响铃→通话中→音量 HUD→转向/双闪→主题底栏页（按探测顺序，含导航/消息/音乐/设置/电量/行程）→夜间模式→回到驾驶舱，每幕内容不重复（已去掉与来电/通话重复的独立电话页）。可导出 854×480 @30fps H.264 MP4（固定步长确定性渲染、可选烧录场景字幕、进度/取消/分享/保存到相册）。
 - **主题体检矩阵（F5）**：一键体检任意主题（内置/本地），跑共享向量矩阵（`App/Resources/Simulator/health_matrix.json`）并用帧统计检测空白帧、缺失底栏页面、渲染耗时离群与 JS 错误；仅启发式警告，永不阻止导入/刷写。
-- **分享主题（build32）**：主题卡片 `⋯` 菜单「分享主题」或模拟器分享按钮；支持匿名直链上传（catbox / litterbox / 0x0.st，自动回退、逐线路状态、进度与取消）与粘贴 HTTPS 直链两种模式生成二维码卡片（EVA 橙 + NERV 青，日夜主题），可保存到相册 / 系统分享 / 复制链接 / 复制直链，并保留最近 50 条「最近分享」历史。
+- **分享主题（build32）**：主题卡片 `⋯` 菜单「分享主题」或模拟器分享按钮；支持匿名直链上传（catbox / filebin / uguu，自动模式默认 catbox+filebin 冗余双链、逐线路状态、进度与取消）与粘贴 HTTPS 直链两种模式生成二维码卡片（EVA 橙 + NERV 青，日夜主题），可保存到相册 / 系统分享 / 复制链接 / 复制直链，并保留最近 50 条「最近分享」历史。
 - **主题分享接收（W3 + build32 加固）**：`miosflasher://theme?url=<https-url>&sha256=<hex>&name=<enc>` 相机扫码/**从相册选择二维码图片**（build33：保存到相册的分享图可直接读回导入）/粘贴/打开深链；仅允许 HTTPS，下载上限 1088 KB，带 `sha256` 时强制比对（不匹配硬拒绝），校验 NTM1 并展示 SHA-256 / 大小 / 名称，显式确认后才导入，绝不自动启用或刷写。
 - **画布手势驱动（F10）**：画布上下拖动加速/刹车（平滑惯性）、长按切换双闪；左右滑动移动底栏光标、松手确认打开所选页面（与输入注入共用同一按键事件路径）；滑块保持权威；手势视为交互可暂停演示。
 - **输入注入（W4）**：模拟器内注入真实车把按键事件（滚轮上/下、确认、返回），驱动主题探测底栏（移动光标/打开页面/返回仪表）、设置页、来电/通话与音乐页；同时写入 VM `EXT287..289` 输入寄存器供主题作者使用。
@@ -223,16 +223,18 @@ Release 说明里会标注该版本对应的上游固件版本与资产 SHA-256�
 
 ### 上传线路（匿名、无需账号）
 
-| 线路 | 端点（multipart POST） | 返回直链域名 | 有效期（UI 如实标注） |
+| 线路 | 端点 | 返回直链域名 | 有效期（UI 如实标注） |
 | --- | --- | --- | --- |
-| `catbox` | `https://catbox.moe/user/api.php`（`reqtype=fileupload`, `fileToUpload=<file>`） | `files.catbox.moe` | 标注永久保存（匿名主机仍可能随时清理） |
-| `litterbox` | `https://litterbox.catbox.moe/resources/internals/api.php`（`reqtype=fileupload`, `time=72h`, `fileToUpload=<file>`） | `litter.catbox.moe` | 临时保存，**72 小时后自动过期** |
-| `0x0.st` | `https://0x0.st`（字段 `file=<file>`，浏览器风格 User-Agent） | `0x0.st` | 匿名托管，可能被清理（通常保留数周） |
+| `catbox` | `https://catbox.moe/user/api.php`（multipart：`reqtype=fileupload`, `fileToUpload=<file>`） | `files.catbox.moe` | 标注永久保存（匿名主机仍可能随时清理） |
+| `filebin` | `https://filebin.net/{bin}/{filename}`（原始字节 POST，`application/octet-stream`；bin 为 `miosflasher-{slug}-{hash8}`） | `filebin.net`（下载 302 跳 `storage.filebin.net`） | 临时保存，**6 天后自动过期** |
+| `uguu` | `https://uguu.se/upload`（multipart，文件字段 `files[]`） | `h.uguu.se` 等 `*.uguu.se` | 临时保存，**约 3 小时后自动过期**（短时效 · 未验证国内可达） |
 
-- 线路选择：**自动**（catbox → litterbox → 0x0.st 依次回退）或指定单条线路；界面逐线路显示等待中 / 上传中百分比 / 成功直链 / 失败原因，支持取消上传。
-- 响应校验：必须 HTTP 200 且正文是单行 HTTPS 直链，域名必须匹配线路预期（`files.catbox.moe` / `litter.catbox.moe` / `0x0.st`）；HTML、错误文案、非 HTTPS、错误域名均判失败并自动尝试下一线路（自动模式）。
+- 线路选择：**自动**或指定单条线路。自动模式默认**冗余上传**（可关）：catbox 与 filebin 同时上传，二维码深链带主链 `url` + 备用链 `alt`（可多条）；双链均失败才回退 uguu。关闭冗余时按 catbox → filebin → uguu 顺序回退。界面逐线路显示等待中 / 上传中百分比 / 成功直链 / 失败原因（服务端状态文案，如「catbox 服务异常（HTTP 500），已自动切换下一线路」），支持取消上传。build35 起移除 litterbox（服务端持续 500/412）与 0x0.st（已停服）；pixeldrain 需 API key、tmpfiles 无直链、x0.at 停服、bashupload/fars.ee 不可用，均未采用。
+- 响应校验：catbox 必须 HTTP 200 且正文是单行 HTTPS 直链、域名为 `files.catbox.moe`；filebin 必须 HTTP 200/201 且响应 JSON 的 `file.bytes` 与上传字节数一致；uguu 必须 HTTP 200/201 且响应 JSON `files[0].url` 为 `*.uguu.se` 的 HTTPS 直链、大小一致。HTML、错误文案、非 HTTPS、错误域名、大小不符均判失败并尝试下一线路。
+- 接收端多链回退：按主链 → 备用链顺序逐条下载（每条链若为 GitHub 直链，先试 jsDelivr 镜像 `cdn.jsdelivr.net/gh/{user}/{repo}@{branch}/{path}`，原链作备用），任一链成功且 SHA-256/NTM1 校验通过即进入确认导入；全部失败才报错并逐条列明主机与原因。旧二维码（单 `url`）完全兼容。filebin 下载跟随 302 重定向到 `storage.filebin.net`，SHA-256 硬校验不变。
+- 粘贴直链模式：GitHub `blob`/`raw` 与 `raw.githubusercontent.com` 链接自动附 jsDelivr 镜像备用链（接收端优先镜像下载）。
 - 上传文件名固定为 `<slug>-<sha256 前 8 位>.ntm`（slug 清洗为小写字母/数字/下划线/连字符，最长 32 字符，空则 `theme`）。
-- **诚实说明**：上传到匿名公共直链主机后，任何拿到链接的人都能下载；匿名主机可能随时删除文件。catbox 标注永久、litterbox 72 小时过期、0x0.st 可能被清理；长期分享请自行托管 HTTPS 直链并使用粘贴模式。
+- **诚实说明**：上传到匿名公共直链主机后，任何拿到链接的人都能下载；匿名主机可能随时删除文件。catbox 标注永久、filebin 6 天过期、uguu 约 3 小时过期（短时效 · 未验证国内可达）；长期分享请自行托管 HTTPS 直链并使用粘贴模式。
 
 ### 二维码卡片
 

@@ -345,6 +345,7 @@ public struct PreviewTour: Equatable, Sendable {
         state.menuPopT = 0
         state.musicProgressSeconds = baseState.musicProgressSeconds
         state.powerState = .on
+        state.readyOverride = nil
         state.bootRequest = baseState.bootRequest + bootCounter
         state.bootSkip = baseState.bootSkip
         state.settingsEditPulse = baseState.settingsEditPulse
@@ -362,11 +363,22 @@ public struct PreviewTour: Equatable, Sendable {
         switch scene {
         case .boot:
             // 开机动画由 VM 的 PROG_BOOT 按真实 2.80s 时序播放，随后自动交接驾驶舱。
+            // 开机期间 READY 未点亮（P 档），巡航幕开头再点亮 READY 后起步。
             state.gear = .p
+            state.readyOverride = false
             state.speedKmh = 0
         case .cruise:
-            state.gear = .d
-            state.speedKmh = cruiseSpeed(t)
+            // 开机 → READY 点亮 → 巡航：前 0.9s 停在 P 档 READY 熄灭，
+            // 随后 READY 点亮、挂 D 起步，车速曲线压缩到剩余时长（终点仍 88）。
+            if t < 0.9 {
+                state.gear = .p
+                state.readyOverride = false
+                state.speedKmh = 0
+            } else {
+                state.gear = .d
+                state.readyOverride = true
+                state.speedKmh = cruiseSpeed((t - 0.9) / 2.1 * 3.0)
+            }
         case .boost:
             state.gear = .d
             state.speedKmh = boostSpeed(t)

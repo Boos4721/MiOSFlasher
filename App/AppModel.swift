@@ -333,9 +333,11 @@ final class AppModel: ObservableObject {
     @Published var shareUploadResult: ShareUploadOutcome?
     @Published var shareUploadError: String?
     @Published var shareUploadAssetID: String?
+    /// 自动模式冗余上传：catbox+filebin 同时上传互为备用链（可关）。
+    @Published var shareRedundantUpload = true
     @Published var shareHistory: [ShareHistoryEntry] = []
     let shareHistoryStore = ShareHistoryStore()
-    var shareUploader: ThemeShareUploader?
+    var shareUploaders: [ThemeShareUploader] = []
     var shareUploadGeneration = 0
     /// 仅 DEBUG 截图演示用：分享面板初始标签 / 粘贴预填等。
     @Published var shareDemoConfig: ShareSheetDemoConfig?

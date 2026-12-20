@@ -35,21 +35,25 @@ final class PreviewTourTests: XCTestCase {
         var speeds: [Double] = [tour.currentState?.speedKmh ?? -1]
         for step in 1...29 {
             let state = tour.tick(dt: 0.1)!
-            XCTAssertEqual(state.gear, .d)
+            // build35：巡航前 0.9s 为 READY 点亮等待（P 档），之后挂 D
+            XCTAssertEqual(state.gear, step <= 9 ? .p : .d)
             XCTAssertGreaterThanOrEqual(state.speedKmh, previous, "speed must not drop at step \(step)")
             previous = state.speedKmh
             speeds.append(state.speedKmh)
             XCTAssertEqual(tour.currentScene, .cruise)
         }
         XCTAssertEqual(speeds.first ?? -1, 0, accuracy: 0.0001)
-        XCTAssertGreaterThan(speeds.last ?? 0, 84)
+        // build35：READY 点亮占前 0.9s，t=2.9 时车速 83.6（终点仍 88）
+        XCTAssertGreaterThan(speeds.last ?? 0, 80)
 
         var midTour = PreviewTour(baseState: base)
         midTour.start(at: .cruise)
         let at42 = midTour.tick(dt: 1.5)!
-        XCTAssertEqual(at42.speedKmh, 42, accuracy: 0.001)
+        // build35：READY 点亮占前 0.9s，t=1.5 时车速曲线在 24（原 42 点后移）
+        XCTAssertEqual(at42.speedKmh, 24, accuracy: 0.001)
+        XCTAssertTrue(at42.effectiveReady)
         let near88 = midTour.tick(dt: 1.4)!
-        XCTAssertGreaterThan(near88.speedKmh, 84)
+        XCTAssertGreaterThan(near88.speedKmh, 80)
         let ended = sample(.cruise, elapsed: PreviewTourScene.cruise.duration)
         XCTAssertEqual(ended.speedKmh, 88, accuracy: 0.01)
     }
@@ -96,7 +100,8 @@ final class PreviewTourTests: XCTestCase {
         XCTAssertEqual(a.gear, .a)
         XCTAssertEqual(ThemeSimulatorBridge.telemetry(for: a).gearId, 1)
         XCTAssertEqual(ThemeSimulatorBridge.telemetry(for: a).ready, 1)
-        XCTAssertEqual(ThemeSimulatorBridge.telemetry(for: a).powerW, 0, "A neutral has no drive power")
+        // build35：A 为助力推行，有低速辅助功率（低于 E 档同速功率）
+        XCTAssertGreaterThan(ThemeSimulatorBridge.telemetry(for: a).powerW, 0, "A assist has crawl power")
 
         let e = sample(.shift, elapsed: 0.3)
         XCTAssertEqual(e.gear, .e)
@@ -372,9 +377,14 @@ final class PreviewTourTests: XCTestCase {
 
         let handoff = tour.tick(dt: 3.0)!
         XCTAssertEqual(tour.currentScene, .cruise)
-        XCTAssertEqual(handoff.gear, .d)
+        // build35：开机交接后先停在 P 档等 READY 点亮（巡航前 0.9s）
+        XCTAssertEqual(handoff.gear, .p)
+        XCTAssertFalse(handoff.effectiveReady)
         XCTAssertEqual(handoff.speedKmh, 0, accuracy: 0.001)
         XCTAssertEqual(handoff.bootRequest, base.bootRequest + 1, "boot token stays stable through the loop")
+        let readyLit = tour.tick(dt: 1.0)!
+        XCTAssertEqual(readyLit.gear, .d)
+        XCTAssertTrue(readyLit.effectiveReady)
     }
 
     func testLoopWrapWalksAllScenesInOrderAndWraps() {
@@ -416,9 +426,10 @@ final class PreviewTourTests: XCTestCase {
     func testPauseOnInteractionFreezesAndResumeContinuesCurrentScene() {
         var tour = PreviewTour(baseState: base)
         tour.start(at: .cruise)
-        let before = tour.tick(dt: 0.5)!
-        XCTAssertEqual(tour.sceneElapsed, 0.5, accuracy: 0.0001)
-        XCTAssertEqual(before.speedKmh, 14, accuracy: 0.001)
+        // build35：READY 点亮在 0.9s，t=1.4 时车速曲线在 20
+        let before = tour.tick(dt: 1.4)!
+        XCTAssertEqual(tour.sceneElapsed, 1.4, accuracy: 0.0001)
+        XCTAssertEqual(before.speedKmh, 20, accuracy: 0.001)
 
         tour.pauseForInteraction()
         XCTAssertEqual(tour.status, .pausedByInteraction)
@@ -426,7 +437,7 @@ final class PreviewTourTests: XCTestCase {
         XCTAssertFalse(tour.status.isPlaying)
         XCTAssertNil(tour.tick(dt: 1.0), "paused-by-interaction tour must not advance")
         XCTAssertEqual(tour.sceneIndex, PreviewTourScene.cruise.rawValue)
-        XCTAssertEqual(tour.sceneElapsed, 0.5, accuracy: 0.0001)
+        XCTAssertEqual(tour.sceneElapsed, 1.4, accuracy: 0.0001)
         XCTAssertEqual(tour.currentState, before)
         tour.pauseForInteraction()
         XCTAssertEqual(tour.status, .pausedByInteraction)
@@ -435,8 +446,8 @@ final class PreviewTourTests: XCTestCase {
         XCTAssertEqual(tour.status, .playing)
         let resumed = tour.tick(dt: 0.1)!
         XCTAssertEqual(tour.currentScene, .cruise)
-        XCTAssertEqual(tour.sceneElapsed, 0.6, accuracy: 0.0001)
-        XCTAssertEqual(resumed.speedKmh, 16.8, accuracy: 0.001)
+        XCTAssertEqual(tour.sceneElapsed, 1.5, accuracy: 0.0001)
+        XCTAssertEqual(resumed.speedKmh, 24, accuracy: 0.001)
     }
 
     func testExplicitPausePlayAndStopResetsToManual() {
@@ -769,4 +780,34 @@ final class PreviewTourTests: XCTestCase {
         XCTAssertTrue(offenders.isEmpty, "legacy tour wording remains in: \(offenders)")
     }
 
+
+    /// build35：演示视频开机后 READY 点亮——开机幕 READY 熄灭，
+    /// 巡航幕前段 P 档 READY 熄灭，随后 READY 点亮挂 D 起步，终点车速 88。
+    func testBootThenReadyLightsBeforeCruise() {
+        var tour = PreviewTour(baseState: base)
+        tour.start()
+        // 开机幕中段：READY 熄灭、P 档
+        var state = tour.tick(dt: 1.5)!
+        XCTAssertEqual(tour.currentScene, .boot)
+        XCTAssertFalse(state.effectiveReady)
+        XCTAssertEqual(state.gear, .p)
+        // 巡航幕前段：仍 P 档 READY 熄灭、车速 0
+        state = tour.tick(dt: 1.6)!
+        XCTAssertEqual(tour.currentScene, .cruise)
+        XCTAssertFalse(state.effectiveReady)
+        XCTAssertEqual(state.gear, .p)
+        XCTAssertEqual(state.speedKmh, 0, accuracy: 0.001)
+        // READY 点亮后挂 D 起步
+        state = tour.tick(dt: 1.0)!
+        XCTAssertTrue(state.effectiveReady)
+        XCTAssertEqual(state.gear, .d)
+        XCTAssertGreaterThan(state.speedKmh, 0)
+        // 巡航末段车速接近 88，与全屏幕连续
+        state = tour.tick(dt: 1.8)!
+        XCTAssertEqual(tour.currentScene, .cruise)
+        XCTAssertGreaterThan(state.speedKmh, 80)
+        state = tour.tick(dt: 0.2)!
+        XCTAssertEqual(tour.currentScene, .boost)
+        XCTAssertGreaterThanOrEqual(state.speedKmh, 88)
+    }
 }

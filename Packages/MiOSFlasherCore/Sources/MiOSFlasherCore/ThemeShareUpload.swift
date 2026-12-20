@@ -3,41 +3,47 @@ import Foundation
 /// 匿名公共直链上传线路（无需账号）。
 ///
 /// 诚实说明：这些主机均由第三方运营，可能随时删除或清理文件；
-/// catbox 官方标注永久保存，litterbox 为临时保存（72 小时过期），0x0.st 可能被清理。
+/// catbox 官方标注永久保存，filebin 为临时保存（6 天过期），uguu.se 约 3 小时过期。
+/// build35：litterbox 服务端持续 500/412、0x0.st 已停服，均已移除（Pure 实测确认）；
+/// uguu.se 从数据中心 IP 连不上、手机可达性未验证，仅作短时效末位兜底。
 public enum ShareRoute: String, CaseIterable, Identifiable, Codable, Sendable {
     case catbox
-    case litterbox
-    case zeroXZero = "0x0.st"
+    case filebin
+    case uguu
 
-    public static let autoOrder: [ShareRoute] = [.catbox, .litterbox, .zeroXZero]
+    public static let autoOrder: [ShareRoute] = [.catbox, .filebin, .uguu]
+
+    /// 冗余上传的双线路（自动模式默认同时上传，互为备用链）。
+    public static let redundantPair: [ShareRoute] = [.catbox, .filebin]
 
     public var id: String { rawValue }
 
     public var title: String {
         switch self {
         case .catbox: return "catbox.moe"
-        case .litterbox: return "litterbox.catbox.moe"
-        case .zeroXZero: return "0x0.st"
+        case .filebin: return "filebin.net"
+        case .uguu: return "uguu.se"
         }
     }
 
     public var shortTitle: String {
         switch self {
         case .catbox: return "catbox"
-        case .litterbox: return "litterbox"
-        case .zeroXZero: return "0x0.st"
+        case .filebin: return "filebin"
+        case .uguu: return "uguu"
         }
     }
 
-    /// Multipart POST 端点。
+    /// 上传端点。filebin 的真实端点按文件构造（`/{bin}/{filename}`），
+    /// 这里仅给出站点根，实际 URL 见 `FilebinUpload.uploadURL(fileName:)`。
     public var endpointURL: URL {
         switch self {
         case .catbox:
             return URL(string: "https://catbox.moe/user/api.php")!
-        case .litterbox:
-            return URL(string: "https://litterbox.catbox.moe/resources/internals/api.php")!
-        case .zeroXZero:
-            return URL(string: "https://0x0.st")!
+        case .filebin:
+            return URL(string: "https://filebin.net")!
+        case .uguu:
+            return URL(string: "https://uguu.se/upload")!
         }
     }
 
@@ -45,8 +51,8 @@ public enum ShareRoute: String, CaseIterable, Identifiable, Codable, Sendable {
     public var expectedHost: String {
         switch self {
         case .catbox: return "files.catbox.moe"
-        case .litterbox: return "litter.catbox.moe"
-        case .zeroXZero: return "0x0.st"
+        case .filebin: return "filebin.net"
+        case .uguu: return "uguu.se"
         }
     }
 
@@ -57,53 +63,198 @@ public enum ShareRoute: String, CaseIterable, Identifiable, Codable, Sendable {
         switch self {
         case .catbox:
             return "catbox 标注永久保存（匿名主机仍可能随时清理）"
-        case .litterbox:
-            return "litterbox 临时保存 · 72 小时后自动过期"
-        case .zeroXZero:
-            return "0x0.st 匿名托管 · 可能被清理（通常保留数周）"
+        case .filebin:
+            return "filebin 临时保存 · 6 天后自动过期"
+        case .uguu:
+            return "uguu.se 临时保存 · 约 3 小时后自动过期（短时效 · 未验证国内可达）"
         }
     }
 
     public var shortExpiryLabel: String {
         switch self {
         case .catbox: return "永久 · 可能清理"
-        case .litterbox: return "72 小时过期"
-        case .zeroXZero: return "匿名托管 · 可能清理"
+        case .filebin: return "6 天过期"
+        case .uguu: return "约 3 小时过期"
         }
     }
 
-    /// 除文件字段外的表单字段。
+    /// 除文件字段外的表单字段（filebin 为原始字节 POST，无表单）。
     public var formFields: [ShareFormField] {
         switch self {
         case .catbox:
             return [ShareFormField(name: "reqtype", value: "fileupload")]
-        case .litterbox:
-            return [ShareFormField(name: "reqtype", value: "fileupload"),
-                    ShareFormField(name: "time", value: "72h")]
-        case .zeroXZero:
+        case .filebin, .uguu:
             return []
         }
     }
 
     public var fileFieldName: String {
         switch self {
-        case .zeroXZero: return "file"
-        case .catbox, .litterbox: return "fileToUpload"
+        case .uguu: return "files[]"
+        case .catbox, .filebin: return "fileToUpload"
         }
     }
 
-    /// 0x0.st 要求浏览器风格 User-Agent，否则会返回错误页。
-    public var userAgent: String? {
-        switch self {
-        case .zeroXZero:
-            return "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1"
-        case .catbox, .litterbox:
-            return nil
-        }
-    }
+    public var userAgent: String? { nil }
 
     public var multipartBoundary: String {
         "MiOSFlasherBoundary-\(rawValue.replacingOccurrences(of: ".", with: "_"))"
+    }
+}
+
+/// filebin.net 上传：POST https://filebin.net/{bin}/{filename}，body 为文件原始字节。
+/// bin 由上传文件名确定性派生（`miosflasher-{slug}-{hash8}`），同主题重复分享落同一 bin。
+/// 直链即上传 URL（下载时 302 跳 storage.filebin.net，接收端跟随重定向并校验 SHA-256）。
+public enum FilebinUpload {
+    public static let host = "filebin.net"
+    public static let redirectHost = "storage.filebin.net"
+
+    public static func binName(fileName: String) -> String {
+        let stem = (fileName as NSString).deletingPathExtension
+        let slug = ThemeShareNaming.slug(from: stem)
+        return "miosflasher-\(slug)"
+    }
+
+    public static func uploadURL(fileName: String) -> URL {
+        let safeName = ShareMultipartBuilder.sanitizeHeaderFileName(fileName)
+        var components = URLComponents()
+        components.scheme = "https"
+        components.host = host
+        components.path = "/\(binName(fileName: safeName))/\(safeName)"
+        return components.url!
+    }
+
+    /// 直链与上传 URL 相同。
+    public static func directURL(fileName: String) -> URL {
+        uploadURL(fileName: fileName)
+    }
+
+    /// 解析 filebin 响应 JSON：要求 `file.bytes` 与上传字节数一致。
+    public static func parseResponse(statusCode: Int,
+                                     body: String,
+                                     fileName: String,
+                                     expectedBytes: Int) -> Result<URL, ShareUploadError> {
+        guard statusCode == 200 || statusCode == 201 else {
+            return .failure(.httpStatus(statusCode))
+        }
+        let trimmed = body.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return .failure(.emptyBody) }
+        guard let data = trimmed.data(using: .utf8),
+              let object = try? JSONSerialization.jsonObject(with: data),
+              let dict = object as? [String: Any],
+              let file = dict["file"] as? [String: Any],
+              let bytes = (file["bytes"] as? NSNumber)?.intValue else {
+            return .failure(.invalidResponse("filebin 响应不是预期的 JSON"))
+        }
+        guard bytes == expectedBytes else {
+            return .failure(.invalidResponse("filebin 回报大小 \(bytes) 与上传 \(expectedBytes) 不一致"))
+        }
+        let url = directURL(fileName: fileName)
+        guard url.host?.lowercased() == host else {
+            return .failure(.wrongHost(expected: host, actual: url.host ?? ""))
+        }
+        return .success(url)
+    }
+}
+
+/// uguu.se 上传：multipart POST 到 https://uguu.se/upload，文件字段 `files[]`。
+/// 响应 JSON：`{"success":true,"files":[{"url":"https://h.uguu.se/…","size":N}]}`。
+/// 文件约 3 小时后自动删除；国内可达性未验证，仅作短时效兜底。
+public enum UguuUpload {
+    public static func isUguuHost(_ host: String?) -> Bool {
+        guard let host = host?.lowercased() else { return false }
+        return host == "uguu.se" || host.hasSuffix(".uguu.se")
+    }
+
+    public static func parseResponse(statusCode: Int,
+                                     body: String,
+                                     expectedBytes: Int) -> Result<URL, ShareUploadError> {
+        guard statusCode == 200 || statusCode == 201 else {
+            return .failure(.httpStatus(statusCode))
+        }
+        let trimmed = body.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return .failure(.emptyBody) }
+        guard let data = trimmed.data(using: .utf8),
+              let object = try? JSONSerialization.jsonObject(with: data),
+              let dict = object as? [String: Any] else {
+            return .failure(.invalidResponse("uguu 响应不是预期的 JSON"))
+        }
+        if let success = dict["success"] as? Bool, !success {
+            return .failure(.invalidResponse("uguu 返回 success=false"))
+        }
+        guard let files = dict["files"] as? [[String: Any]],
+              let first = files.first,
+              let rawURL = first["url"] as? String,
+              let url = URL(string: rawURL) else {
+            return .failure(.invalidResponse("uguu 响应缺少 files[0].url"))
+        }
+        guard url.scheme?.lowercased() == "https" else {
+            return .failure(.insecureURL(rawURL))
+        }
+        guard isUguuHost(url.host) else {
+            return .failure(.wrongHost(expected: "uguu.se", actual: url.host ?? ""))
+        }
+        if let size = (first["size"] as? NSNumber)?.intValue, size != expectedBytes {
+            return .failure(.invalidResponse("uguu 回报大小 \(size) 与上传 \(expectedBytes) 不一致"))
+        }
+        return .success(url)
+    }
+}
+
+/// 上传请求构造（纯函数，便于单测）：catbox/uguu 走 multipart，filebin 走原始字节。
+public struct ShareUploadRequestSpec: Equatable, Sendable {
+    public let url: URL
+    public let contentType: String
+    public let body: Data
+}
+
+public enum ShareUploadRequestBuilder {
+    public static func spec(route: ShareRoute, fileName: String, data: Data) -> ShareUploadRequestSpec {
+        switch route {
+        case .catbox:
+            let boundary = route.multipartBoundary
+            return ShareUploadRequestSpec(
+                url: route.endpointURL,
+                contentType: ShareMultipartBuilder.contentType(boundary: boundary),
+                body: ShareMultipartBuilder.body(route: route, fileName: fileName, fileData: data, boundary: boundary))
+        case .filebin:
+            return ShareUploadRequestSpec(
+                url: FilebinUpload.uploadURL(fileName: fileName),
+                contentType: "application/octet-stream",
+                body: data)
+        case .uguu:
+            let boundary = route.multipartBoundary
+            return ShareUploadRequestSpec(
+                url: route.endpointURL,
+                contentType: ShareMultipartBuilder.contentType(boundary: boundary),
+                body: ShareMultipartBuilder.body(route: route, fileName: fileName, fileData: data, boundary: boundary))
+        }
+    }
+}
+
+/// 接收端下载主机策略：已知分享主机（含 filebin 重定向主机）显式放行；
+/// 粘贴直链仍允许任意 HTTPS 主机（GitHub/jsDelivr 等），完整性由 SHA-256 硬校验兜底。
+public enum ShareDownloadHostPolicy {
+    public static let knownShareHosts: Set<String> = [
+        "files.catbox.moe",
+        FilebinUpload.host,
+        FilebinUpload.redirectHost,
+        "uguu.se",
+        "h.uguu.se"
+    ]
+
+    public static func isKnownShareHost(_ host: String?) -> Bool {
+        guard let host = host?.lowercased() else { return false }
+        return knownShareHosts.contains(host) || UguuUpload.isUguuHost(host)
+    }
+
+    /// filebin 直链形态校验：https://filebin.net/{bin}/{file}。
+    public static func isValidFilebinDirectURL(_ url: URL) -> Bool {
+        guard url.scheme?.lowercased() == "https",
+              url.host?.lowercased() == FilebinUpload.host,
+              url.user == nil, url.password == nil else { return false }
+        let parts = url.path.split(separator: "/")
+        return parts.count == 2 && !parts[0].isEmpty && !parts[1].isEmpty
     }
 }
 
@@ -166,7 +317,7 @@ public enum ShareUploadError: Error, Equatable, Sendable {
 
     public var message: String {
         switch self {
-        case .httpStatus(let status): return "HTTP \(status)"
+        case .httpStatus(let status): return "服务异常（HTTP \(status)）"
         case .emptyBody: return "服务器返回空响应"
         case .invalidResponse(let preview):
             return preview.isEmpty ? "响应不是有效的 HTTPS 直链" : "响应不是有效的 HTTPS 直链（\(preview)）"
@@ -176,11 +327,44 @@ public enum ShareUploadError: Error, Equatable, Sendable {
         case .transport(let reason): return "网络错误: \(reason)"
         }
     }
+
+    /// 带线路上下文的失败文案（build35）：如「catbox 服务异常（HTTP 500），已自动切换下一线路」。
+    public func message(route: ShareRoute, willFallback: Bool) -> String {
+        let base: String
+        switch self {
+        case .httpStatus(let status):
+            base = "\(route.shortTitle) 服务异常（HTTP \(status)）"
+        case .transport(let reason):
+            base = "\(route.shortTitle) 网络错误: \(reason)"
+        default:
+            base = "\(route.shortTitle) 上传失败：\(message)"
+        }
+        return willFallback ? "\(base)，已自动切换下一线路" : base
+    }
 }
 
 /// 上传响应校验：必须 HTTP 200，且正文是匹配线路域名的 HTTPS 直链。
 /// HTML / 错误提示 / 多行文本一律视为失败。
 public enum ShareUploadResponse {
+    /// 线路感知校验：filebin 解析 JSON 并核对字节数；catbox 校验单行 HTTPS 直链。
+    public static func validate(route: ShareRoute,
+                                statusCode: Int,
+                                body: String,
+                                fileName: String,
+                                expectedBytes: Int) -> Result<URL, ShareUploadError> {
+        switch route {
+        case .uguu:
+            return UguuUpload.parseResponse(statusCode: statusCode, body: body, expectedBytes: expectedBytes)
+        case .filebin:
+            return FilebinUpload.parseResponse(statusCode: statusCode,
+                                               body: body,
+                                               fileName: fileName,
+                                               expectedBytes: expectedBytes)
+        case .catbox:
+            return validate(route: route, statusCode: statusCode, body: body)
+        }
+    }
+
     public static func validate(route: ShareRoute,
                                 statusCode: Int,
                                 body: String) -> Result<URL, ShareUploadError> {

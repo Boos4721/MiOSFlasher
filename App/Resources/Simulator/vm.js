@@ -461,7 +461,7 @@ class NtmVM {
     r[NTM.NR_BAT_PCT] = g('bat_pct', 76); r[NTM.NR_RANGE_KM] = g('range_km', 41);
     r[NTM.NR_NOS_PCT] = g('nos_pct', 80);
     r[NTM.NR_GEAR_ID] = hill ? 0 : g('gear_id', 0);
-    r[NTM.NR_READY] = hill ? 0 : g('ready', 0);
+    r[NTM.NR_READY] = g('ready', 0); // READY 独立下发：坡道驻车可与 READY 共存
     r[NTM.NR_NITRO_ACT] = g('nitro_act', 0);
     r[NTM.NR_F_TP_BAR] = g('f_tp_bar', 2.4); r[NTM.NR_R_TP_BAR] = g('r_tp_bar', 2.5);
     r[NTM.NR_F_TP_TEMP] = g('f_tp_temp', 28); r[NTM.NR_R_TP_TEMP] = g('r_tp_temp', 30);

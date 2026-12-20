@@ -214,4 +214,75 @@ final class ThemeSharePayloadTests: XCTestCase {
                                                              data: data,
                                                              expectedSHA256: "").get())
     }
+
+
+    func testPayloadAltLinksRoundTripAndLegacyCompat() throws {
+        let sha = String(repeating: "a", count: 64)
+        let primary = URL(string: "https://files.catbox.moe/eva-1.ntm")!
+        let alt1 = URL(string: "https://filebin.net/miosflasher-eva-1/eva-1.ntm")!
+        let alt2 = URL(string: "https://h.uguu.se/xyz.ntm")!
+        let link = ThemeShareLink.make(url: primary, sha256: sha, name: "EVA", altURLs: [alt1, alt2])!
+        XCTAssertTrue(link.contains("alt="))
+        guard case .success(let payload) = ThemeShareLink.parsePayload(link) else {
+            return XCTFail("alt payload must parse")
+        }
+        XCTAssertEqual(payload.url, primary)
+        XCTAssertEqual(payload.altURLs, [alt1, alt2])
+        XCTAssertEqual(payload.sha256, sha)
+        XCTAssertEqual(payload.deepLink, link)
+
+        // 旧格式（仅 url）兼容：altURLs 为空
+        let legacy = ThemeShareLink.make(url: primary)!
+        guard case .success(let legacyPayload) = ThemeShareLink.parsePayload(legacy) else {
+            return XCTFail("legacy payload must parse")
+        }
+        XCTAssertTrue(legacyPayload.altURLs.isEmpty)
+        XCTAssertEqual(legacyPayload.downloadCandidates, [primary])
+
+        // 无效 alt（http / 与主链重复）被丢弃，不影响主链
+        let dirty = "miosflasher://theme?url=https%3A%2F%2Ffiles.catbox.moe%2Feva-1.ntm&alt=http%3A%2F%2Fevil.example%2Fa.ntm&alt=https%3A%2F%2Ffiles.catbox.moe%2Feva-1.ntm&alt=https%3A%2F%2Ffilebin.net%2Fb%2Feva-1.ntm"
+        guard case .success(let dirtyPayload) = ThemeShareLink.parsePayload(dirty) else {
+            return XCTFail("dirty alt payload must parse")
+        }
+        XCTAssertEqual(dirtyPayload.altURLs, [URL(string: "https://filebin.net/b/eva-1.ntm")!])
+    }
+
+    func testJsDelivrMirrorConversion() {
+        XCTAssertEqual(JsDelivrMirror.convert(URL(string: "https://raw.githubusercontent.com/Boos4721/themes/main/eva.ntm")!)?.absoluteString,
+                       "https://cdn.jsdelivr.net/gh/Boos4721/themes@main/eva.ntm")
+        XCTAssertEqual(JsDelivrMirror.convert(URL(string: "https://github.com/Boos4721/themes/blob/main/dir/eva.ntm")!)?.absoluteString,
+                       "https://cdn.jsdelivr.net/gh/Boos4721/themes@main/dir/eva.ntm")
+        XCTAssertEqual(JsDelivrMirror.convert(URL(string: "https://github.com/Boos4721/themes/raw/v1.6.2/eva.ntm")!)?.absoluteString,
+                       "https://cdn.jsdelivr.net/gh/Boos4721/themes@v1.6.2/eva.ntm")
+        // release 资产 / 非 GitHub / 路径不足 -> nil
+        XCTAssertNil(JsDelivrMirror.convert(URL(string: "https://github.com/Boos4721/themes/releases/download/v1/eva.ntm")!))
+        XCTAssertNil(JsDelivrMirror.convert(URL(string: "https://files.catbox.moe/eva.ntm")!))
+        XCTAssertNil(JsDelivrMirror.convert(URL(string: "https://raw.githubusercontent.com/Boos4721/themes/main")!))
+        XCTAssertNil(JsDelivrMirror.convert(URL(string: "http://raw.githubusercontent.com/a/b/main/eva.ntm")!))
+    }
+
+    func testDownloadChainPlanOrderAndFailureSummary() {
+        let gh = URL(string: "https://raw.githubusercontent.com/Boos4721/themes/main/eva.ntm")!
+        let mirror = URL(string: "https://cdn.jsdelivr.net/gh/Boos4721/themes@main/eva.ntm")!
+        let cat = URL(string: "https://files.catbox.moe/eva.ntm")!
+        // GitHub 主链：镜像优先、原链备用
+        XCTAssertEqual(ShareDownloadChain.plan(primary: gh, altURLs: []), [mirror, gh])
+        // 主链 + 备用链：主链镜像优先，随后主链，再备用链
+        XCTAssertEqual(ShareDownloadChain.plan(primary: gh, altURLs: [cat]), [mirror, gh, cat])
+        // 备用链已含镜像时去重
+        XCTAssertEqual(ShareDownloadChain.plan(primary: gh, altURLs: [mirror]), [mirror, gh])
+        // 普通主链无镜像
+        XCTAssertEqual(ShareDownloadChain.plan(primary: cat, altURLs: []), [cat])
+
+        let summary = ShareDownloadChain.failureSummary(attempts: [
+            (url: mirror, reason: "服务异常（HTTP 503）"),
+            (url: gh, reason: "文件校验失败：SHA-256 不匹配，已拒绝导入")
+        ])
+        XCTAssertTrue(summary.contains("全部 2 条下载链均失败"))
+        XCTAssertTrue(summary.contains("cdn.jsdelivr.net"))
+        XCTAssertTrue(summary.contains("raw.githubusercontent.com"))
+        XCTAssertTrue(summary.contains("HTTP 503"))
+        let single = ShareDownloadChain.failureSummary(attempts: [(url: cat, reason: "服务异常（HTTP 500）")])
+        XCTAssertEqual(single, "下载失败：服务异常（HTTP 500）")
+    }
 }

@@ -4,7 +4,7 @@ import PhotosUI
 import MiOSFlasherCore
 
 /// W3 / build32 主题分享面板：
-/// - 分享模式：匿名直链上传生成二维码（catbox / litterbox / 0x0.st）、粘贴直链生成二维码、最近分享历史；
+/// - 分享模式：匿名直链上传生成二维码（catbox / filebin / uguu，自动模式冗余双链）、粘贴直链生成二维码、最近分享历史；
 /// - 接收模式：扫码 / 粘贴深链 → HTTPS 下载（1088 KB 上限）→ NTM1 校验 + SHA-256 比对 → 显式确认导入。
 /// 永不自动启用或刷写。
 struct ThemeShareSheet: View {
@@ -225,7 +225,7 @@ struct ThemeShareSheet: View {
 
             routePicker
             MessageBanner(tone: .warning,
-                          message: "上传到匿名公共直链主机，无需账号；任何拿到链接的人都能下载。匿名主机可能随时删除文件：catbox 标注永久保存、litterbox 72 小时过期、0x0.st 可能被清理。",
+                          message: "上传到匿名公共直链主机，无需账号；任何拿到链接的人都能下载。匿名主机可能随时删除文件：catbox 标注永久保存、filebin 6 天过期、uguu 约 3 小时过期（短时效 · 未验证国内可达）。",
                           title: "诚实说明")
 
             if model.shareUploading || !model.shareUploadStates.isEmpty {
@@ -265,8 +265,27 @@ struct ThemeShareSheet: View {
                 .foregroundColor(Palette.text)
             routeOptionRow(route: nil,
                            title: "自动",
-                           subtitle: "按 catbox → litterbox → 0x0.st 顺序自动回退",
+                           subtitle: "catbox + filebin 冗余上传互为备用，失败回退 uguu",
                            selected: routeSelection == nil)
+            if routeSelection == nil {
+                Toggle(isOn: $model.shareRedundantUpload) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("冗余上传（双链备用）")
+                            .font(.caption.weight(.semibold))
+                            .foregroundColor(Palette.text)
+                        Text("同时上传 catbox 与 filebin，二维码带主链 + 备用链；接收端任一链可用即可导入。关闭则按 catbox → filebin → uguu 顺序回退。")
+                            .font(.caption2)
+                            .foregroundColor(Palette.textSecondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                .tint(Palette.toneA)
+                .padding(10)
+                .background(RoundedRectangle(cornerRadius: Layout.innerRadius, style: .continuous).fill(Palette.surfaceInset))
+                .overlay(RoundedRectangle(cornerRadius: Layout.innerRadius, style: .continuous).stroke(Palette.border, lineWidth: 1))
+                .disabled(model.shareUploading)
+                .accessibilityLabel("冗余上传开关")
+            }
             ForEach(ShareRoute.autoOrder) { route in
                 routeOptionRow(route: route,
                                title: route.title,
@@ -389,7 +408,7 @@ struct ThemeShareSheet: View {
 
     private func successBanner(_ outcome: ShareUploadOutcome) -> some View {
         MessageBanner(tone: .success,
-                      message: "已上传到 \(outcome.route.title) · \(outcome.route.expiryNote)",
+                      message: "已上传到 \(outcome.route.title) · \(outcome.routeNote)",
                       title: "二维码已生成")
     }
 
@@ -399,8 +418,8 @@ struct ThemeShareSheet: View {
                             sha256: outcome.sha256,
                             directURL: outcome.url.absoluteString,
                             deepLink: outcome.deepLink ?? outcome.url.absoluteString,
-                            routeNote: outcome.route.expiryNote,
-                            routeLabel: outcome.route.shortTitle)
+                            routeNote: outcome.routeNote,
+                            routeLabel: outcome.altLinks.isEmpty ? outcome.route.shortTitle : "\(outcome.route.shortTitle) + 备用")
     }
 
     private func cardModel(for entry: ShareHistoryEntry) -> ThemeShareCardModel {
@@ -409,7 +428,7 @@ struct ThemeShareSheet: View {
                             sha256: entry.sha256,
                             directURL: entry.url,
                             deepLink: entry.deepLink ?? entry.url,
-                            routeNote: entry.expiryNote,
+                            routeNote: entry.altCount > 0 ? "\(entry.expiryNote) · 含 \(entry.altCount) 条备用链" : entry.expiryNote,
                             routeLabel: entry.routeLabel)
     }
 
@@ -477,7 +496,9 @@ struct ThemeShareSheet: View {
         let trimmedName = pasteNameText.trimmingCharacters(in: .whitespacesAndNewlines)
         let fallbackName = (url.lastPathComponent as NSString).deletingPathExtension
         let name = trimmedName.isEmpty ? (fallbackName.isEmpty ? "共享主题" : fallbackName) : trimmedName
-        guard let link = ThemeShareLink.make(url: url, sha256: normalizedSHA, name: name) else {
+        let mirror = JsDelivrMirror.convert(url)
+        guard let link = ThemeShareLink.make(url: url, sha256: normalizedSHA, name: name,
+                                             altURLs: mirror.map { [$0] } ?? []) else {
             pasteError = "无法生成分享深链，请检查直链与 SHA-256"
             return
         }
@@ -486,7 +507,8 @@ struct ThemeShareSheet: View {
                                         sha256: normalizedSHA,
                                         directURL: url.absoluteString,
                                         deepLink: link,
-                                        routeNote: ShareHistoryEntry.directExpiryNote,
+                                        routeNote: mirror == nil ? ShareHistoryEntry.directExpiryNote
+                                            : "粘贴直链（已附 jsDelivr 镜像备用链，接收端优先镜像下载）",
                                         routeLabel: "粘贴直链")
         model.recordPastedShare(themeName: name, url: url, sha256: normalizedSHA)
         model.log("已生成粘贴直链分享二维码: \(name) · \(url.absoluteString)")
@@ -564,8 +586,8 @@ struct ThemeShareSheet: View {
                 }
                 Spacer(minLength: 0)
                 StatusBadge(text: entry.route?.shortExpiryLabel ?? "直链",
-                            icon: entry.route == .litterbox ? "timer" : "link",
-                            color: entry.route == .litterbox ? Palette.amber : Palette.toneB)
+                            icon: entry.route == .filebin ? "timer" : "link",
+                            color: entry.route == .filebin ? Palette.amber : Palette.toneB)
             }
             Text(entry.expiryNote)
                 .font(.caption2)

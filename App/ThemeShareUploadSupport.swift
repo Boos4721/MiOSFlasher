@@ -66,21 +66,42 @@ struct ShareUploadOutcome: Equatable {
     let sha256: String
     let route: ShareRoute
     let url: URL
+    /// 冗余上传成功的备用链（线路 + 直链），随二维码 alt 参数下发。
+    let altLinks: [(route: ShareRoute, url: URL)]
     let historyEntry: ShareHistoryEntry
 
+    static func == (lhs: ShareUploadOutcome, rhs: ShareUploadOutcome) -> Bool {
+        lhs.assetID == rhs.assetID && lhs.url == rhs.url && lhs.sha256 == rhs.sha256
+            && lhs.altLinks.map(\.url) == rhs.altLinks.map(\.url)
+    }
+
+    var altURLs: [URL] { altLinks.map(\.url) }
+
     var deepLink: String? {
-        ThemeShareLink.make(url: url, sha256: sha256, name: themeName)
+        ThemeShareLink.make(url: url, sha256: sha256, name: themeName, altURLs: altURLs)
+    }
+
+    /// 二维码卡片线路说明：主链有效期 + 备用链提示。
+    var routeNote: String {
+        var note = route.expiryNote
+        if !altLinks.isEmpty {
+            let alts = altLinks.map { "\($0.route.shortTitle)（\($0.route.shortExpiryLabel)）" }.joined(separator: "、")
+            note += " · 备用链 \(alts)，任一链可用即可导入"
+        }
+        return note
     }
 }
 
 // MARK: - Uploader
 
-/// 匿名直链上传：multipart POST，支持进度与取消。
+/// 匿名直链上传：catbox multipart / filebin 原始字节 POST，支持进度与取消。
 final class ThemeShareUploader: NSObject, URLSessionTaskDelegate, URLSessionDataDelegate, @unchecked Sendable {
     private var session: URLSession?
     private var task: URLSessionUploadTask?
     private var responseData = Data()
     private var route: ShareRoute = .catbox
+    private var fileName = ""
+    private var expectedBytes = 0
     private var progressHandler: ((Double) -> Void)?
     private var continuation: CheckedContinuation<Result<URL, ShareUploadError>, Never>?
     private var finished = false
@@ -90,18 +111,16 @@ final class ThemeShareUploader: NSObject, URLSessionTaskDelegate, URLSessionData
                 data: Data,
                 onProgress: @escaping (Double) -> Void) async -> Result<URL, ShareUploadError> {
         self.route = route
+        self.fileName = fileName
+        self.expectedBytes = data.count
         self.progressHandler = onProgress
-        let boundary = route.multipartBoundary
-        let body = ShareMultipartBuilder.body(route: route,
-                                              fileName: fileName,
-                                              fileData: data,
-                                              boundary: boundary)
-        var request = URLRequest(url: route.endpointURL)
+        let spec = ShareUploadRequestBuilder.spec(route: route, fileName: fileName, data: data)
+        var request = URLRequest(url: spec.url)
         request.httpMethod = "POST"
         request.timeoutInterval = 120
-        request.setValue(ShareMultipartBuilder.contentType(boundary: boundary), forHTTPHeaderField: "Content-Type")
+        request.setValue(spec.contentType, forHTTPHeaderField: "Content-Type")
         request.setValue(route.userAgent ?? "MiOSFlasher-iOS/ThemeShare", forHTTPHeaderField: "User-Agent")
-        request.setValue("\(body.count)", forHTTPHeaderField: "Content-Length")
+        request.setValue("\(spec.body.count)", forHTTPHeaderField: "Content-Length")
 
         return await withCheckedContinuation { continuation in
             self.continuation = continuation
@@ -111,7 +130,7 @@ final class ThemeShareUploader: NSObject, URLSessionTaskDelegate, URLSessionData
             configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
             let session = URLSession(configuration: configuration, delegate: self, delegateQueue: .main)
             self.session = session
-            let task = session.uploadTask(with: request, from: body)
+            let task = session.uploadTask(with: request, from: spec.body)
             self.task = task
             task.resume()
         }
@@ -147,7 +166,8 @@ final class ThemeShareUploader: NSObject, URLSessionTaskDelegate, URLSessionData
                 finish(.failure(.transport(error.localizedDescription)))
             }
         } else {
-            finish(ShareUploadResponse.validate(route: route, statusCode: status, body: body))
+            finish(ShareUploadResponse.validate(route: route, statusCode: status, body: body,
+                                                fileName: fileName, expectedBytes: expectedBytes))
         }
         session.invalidateAndCancel()
         self.session = nil

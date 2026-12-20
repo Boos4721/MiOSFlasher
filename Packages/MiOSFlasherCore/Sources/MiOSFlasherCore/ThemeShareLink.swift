@@ -12,6 +12,8 @@ public enum ThemeShareLink {
     public static let queryName = "url"
     public static let querySHA256 = "sha256"
     public static let queryThemeName = "name"
+    /// 备用下载链（可重复出现多次）：接收端按顺序回退尝试，SHA-256 仍硬校验。
+    public static let queryAltURL = "alt"
 
     public enum ParseError: Error, Equatable, Sendable {
         case wrongScheme
@@ -33,22 +35,40 @@ public enum ThemeShareLink {
         }
     }
 
-    /// 解析后的深链载荷：`miosflasher://theme?url=<enc>&sha256=<hex>&name=<enc>`。
-    /// `sha256` 与 `name` 均为可选（向后兼容旧版仅含 url 的深链）。
+    /// 解析后的深链载荷：`miosflasher://theme?url=<enc>&alt=<enc>&sha256=<hex>&name=<enc>`。
+    /// `alt`（备用链，可多条）、`sha256` 与 `name` 均为可选（向后兼容旧版仅含 url 的深链）。
     public struct Payload: Equatable, Sendable {
         public let url: URL
+        public let altURLs: [URL]
         public let sha256: String?
         public let name: String?
 
-        public init(url: URL, sha256: String? = nil, name: String? = nil) {
+        public init(url: URL, altURLs: [URL] = [], sha256: String? = nil, name: String? = nil) {
             self.url = url
+            self.altURLs = altURLs
             self.sha256 = sha256
             self.name = name
         }
 
         public var deepLink: String? {
-            ThemeShareLink.make(url: url, sha256: sha256, name: name)
+            ThemeShareLink.make(url: url, sha256: sha256, name: name, altURLs: altURLs)
         }
+
+        /// 接收端下载顺序：主链（含其 jsDelivr 镜像优先）→ 各备用链（同样镜像优先），去重。
+        public var downloadCandidates: [URL] {
+            ShareDownloadChain.plan(primary: url, altURLs: altURLs)
+        }
+    }
+
+    /// 校验单个 HTTPS 目标 URL（主链与备用链共用规则）。
+    static func validatedHTTPSURL(_ raw: String) -> URL? {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let firstColon = trimmed.firstIndex(of: ":"),
+              trimmed[trimmed.startIndex..<firstColon].range(of: "^[A-Za-z][A-Za-z0-9+.-]*$", options: .regularExpression) != nil,
+              String(trimmed[trimmed.startIndex..<firstColon]).lowercased() == "https",
+              let url = URL(string: trimmed),
+              let host = url.host, !host.isEmpty else { return nil }
+        return url
     }
 
     /// Parse and validate a deep link. Only HTTPS target URLs pass.
@@ -99,17 +119,29 @@ public enum ThemeShareLink {
             let trimmedName = rawName.trimmingCharacters(in: .whitespacesAndNewlines)
             if !trimmedName.isEmpty { name = trimmedName }
         }
-        return .success(Payload(url: target, sha256: sha256, name: name))
+        // 备用链：逐条 HTTPS 校验，无效条目丢弃（主链已校验，完整性由 SHA-256 兜底）。
+        var altURLs: [URL] = []
+        for item in items where item.name == queryAltURL {
+            guard let raw = item.value, let alt = validatedHTTPSURL(raw),
+                  alt.absoluteString != target.absoluteString,
+                  !altURLs.contains(where: { $0.absoluteString == alt.absoluteString }) else { continue }
+            altURLs.append(alt)
+        }
+        return .success(Payload(url: target, altURLs: altURLs, sha256: sha256, name: name))
     }
 
     /// Build a share link for an HTTPS theme URL (nil when the URL is not HTTPS
     /// or a provided sha256 is malformed).
-    public static func make(url: URL, sha256: String? = nil, name: String? = nil) -> String? {
+    public static func make(url: URL, sha256: String? = nil, name: String? = nil, altURLs: [URL] = []) -> String? {
         guard url.scheme?.lowercased() == "https", let host = url.host, !host.isEmpty else { return nil }
         var components = URLComponents()
         components.scheme = scheme
         components.host = Self.host
         var items = [URLQueryItem(name: queryName, value: url.absoluteString)]
+        for alt in altURLs where alt.scheme?.lowercased() == "https" && !(alt.host ?? "").isEmpty
+            && alt.absoluteString != url.absoluteString {
+            items.append(URLQueryItem(name: queryAltURL, value: alt.absoluteString))
+        }
         if let rawSHA = sha256?.trimmingCharacters(in: .whitespacesAndNewlines), !rawSHA.isEmpty {
             guard let normalized = ThemeShareDigest.normalize(rawSHA) else { return nil }
             items.append(URLQueryItem(name: querySHA256, value: normalized))
@@ -121,9 +153,9 @@ public enum ThemeShareLink {
         return components.string
     }
 
-    public static func make(urlString: String, sha256: String? = nil, name: String? = nil) -> String? {
+    public static func make(urlString: String, sha256: String? = nil, name: String? = nil, altURLs: [URL] = []) -> String? {
         guard let url = URL(string: urlString) else { return nil }
-        return make(url: url, sha256: sha256, name: name)
+        return make(url: url, sha256: sha256, name: name, altURLs: altURLs)
     }
 }
 
@@ -263,3 +295,65 @@ public enum ThemeShareImportPolicy {
         return .import(preview)
     }
 }
+
+/// GitHub 直链 → jsDelivr 镜像转换（国内经代理更易达；原链保留作备用）。
+/// 支持 `raw.githubusercontent.com/{user}/{repo}/{branch}/{path}` 与
+/// `github.com/{user}/{repo}/blob|raw/{branch}/{path}`；release 资产等不可转换返回 nil。
+/// 分支名取路径首段（含斜杠的分支名不在支持范围，镜像失败时自动回退原链）。
+public enum JsDelivrMirror {
+    public static func convert(_ url: URL) -> URL? {
+        guard url.scheme?.lowercased() == "https", let host = url.host?.lowercased() else { return nil }
+        let parts = url.pathComponents.filter { $0 != "/" }
+        let user: String, repo: String, branch: String, pathParts: ArraySlice<String>
+        switch host {
+        case "raw.githubusercontent.com":
+            guard parts.count >= 4 else { return nil }
+            user = parts[0]; repo = parts[1]; branch = parts[2]; pathParts = parts[3...]
+        case "github.com":
+            guard parts.count >= 5, parts[2] == "blob" || parts[2] == "raw" else { return nil }
+            user = parts[0]; repo = parts[1]; branch = parts[3]; pathParts = parts[4...]
+        default:
+            return nil
+        }
+        guard !user.isEmpty, !repo.isEmpty, !branch.isEmpty, !pathParts.isEmpty else { return nil }
+        var components = URLComponents()
+        components.scheme = "https"
+        components.host = "cdn.jsdelivr.net"
+        components.path = "/gh/\(user)/\(repo)@\(branch)/" + pathParts.joined(separator: "/")
+        return components.url
+    }
+}
+
+/// 接收端多链下载计划：主链 → 备用链，每条链的 jsDelivr 镜像排在原链之前；去重保序。
+/// 任一链下载成功且 SHA-256/NTM1 校验通过即导入；全部失败才报错并逐条列明原因。
+public enum ShareDownloadChain {
+    public static func plan(primary: URL, altURLs: [URL]) -> [URL] {
+        var ordered: [URL] = []
+        var seen = Set<String>()
+        func append(_ url: URL) {
+            if seen.insert(url.absoluteString).inserted { ordered.append(url) }
+        }
+        for url in [primary] + altURLs {
+            if let mirror = JsDelivrMirror.convert(url) { append(mirror) }
+            append(url)
+        }
+        return ordered
+    }
+
+    public static func plan(payload: ThemeShareLink.Payload) -> [URL] {
+        plan(primary: payload.url, altURLs: payload.altURLs)
+    }
+
+    /// 全部链失败时的汇总文案（逐条列明主机与失败原因）。
+    public static func failureSummary(attempts: [(url: URL, reason: String)]) -> String {
+        guard !attempts.isEmpty else { return "下载失败：无可用下载链" }
+        if attempts.count == 1 {
+            return "下载失败：\(attempts[0].reason)"
+        }
+        let lines = attempts.enumerated().map { index, attempt in
+            "链 \(index + 1)（\(attempt.url.host ?? "未知主机")）：\(attempt.reason)"
+        }
+        return "全部 \(attempts.count) 条下载链均失败：\n" + lines.joined(separator: "\n")
+    }
+}
+

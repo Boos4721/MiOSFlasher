@@ -4,7 +4,7 @@ import CoreImage
 import MiOSFlasherCore
 
 /// W3 主题分享：二维码生成、HTTPS 下载校验、显式确认后导入。永不自动启用/刷写。
-/// build32 扩展：匿名直链上传（catbox / litterbox / 0x0.st）、深链 sha256/name 校验、
+/// build32 扩展：匿名直链上传（catbox / filebin）、深链 sha256/name 校验、
 /// 下载 1088 KB 上限与「最近分享」历史。
 private struct ShareImportFailure: Error, Sendable {
     let message: String
@@ -30,73 +30,92 @@ extension AppModel {
             shareIncomingName = payload.name
             shareError = nil
             shareNotice = nil
-            downloadSharedTheme(from: payload.url, expectedSHA256: payload.sha256)
+            downloadSharedTheme(payload: payload)
         }
     }
 
     /// Download a shared .ntm over HTTPS, validate it and surface a preview.
-    /// Nothing is imported, enabled or flashed until the user explicitly confirms.
+    /// 多链回退：主链 → 备用链（jsDelivr 镜像优先），任一链成功且校验通过即出预览；
+    /// 全部失败才报错并逐条列明原因。Nothing is imported until the user confirms.
     func downloadSharedTheme(from url: URL, expectedSHA256: String? = nil) {
-        guard url.scheme?.lowercased() == "https" else {
-            let message = ThemeShareDownloadError.insecureScheme(url.scheme ?? "unknown").message
-            log("[ERR] \(message)")
-            shareError = message
+        downloadSharedTheme(payload: ThemeShareLink.Payload(url: url, sha256: expectedSHA256))
+    }
+
+    func downloadSharedTheme(payload: ThemeShareLink.Payload) {
+        let candidates = ShareDownloadChain.plan(payload: payload)
+        guard !candidates.isEmpty else {
+            shareError = "分享链接无可用下载链"
             return
         }
         shareDownloading = true
         sharePreview = nil
         shareError = nil
-        log("正在通过 HTTPS 下载分享主题: \(url.host ?? "")\(url.path)" + (expectedSHA256 != nil ? " · 将校验 SHA-256" : ""))
+        if candidates.count > 1 {
+            log("分享主题共 \(candidates.count) 条下载链（主链 + 备用/镜像），将依次尝试")
+        }
+        Task { @MainActor in
+            var attempts: [(url: URL, reason: String)] = []
+            for (index, url) in candidates.enumerated() {
+                self.log("正在通过 HTTPS 下载分享主题（链 \(index + 1)/\(candidates.count)）: \(url.host ?? "")\(url.path)" + (payload.sha256 != nil ? " · 将校验 SHA-256" : ""))
+                switch await self.attemptSharedDownload(url: url, expectedSHA256: payload.sha256) {
+                case .success(let outcome):
+                    self.shareDownloading = false
+                    self.sharePreview = outcome.preview
+                    self.sharePreviewData = outcome.data
+                    self.log("分享主题校验通过（链 \(index + 1) · \(url.host ?? "")）: \(outcome.preview.themeName) · \(outcome.preview.sizeLabel) · SHA-256 \(outcome.preview.sha256.prefix(16))…（等待用户确认导入）")
+                    return
+                case .failure(let failure):
+                    attempts.append((url: url, reason: failure.message))
+                    self.log("[WARN] 下载链 \(index + 1)（\(url.host ?? "")）失败: \(failure.message)")
+                }
+            }
+            self.shareDownloading = false
+            let summary = ShareDownloadChain.failureSummary(attempts: attempts)
+            self.shareError = summary
+            self.log("[ERR] \(summary)")
+        }
+    }
+
+    /// 单链下载尝试：状态码/大小/SHA-256/NTM1 任一不过即返回失败原因（供多链回退）。
+    private func attemptSharedDownload(url: URL,
+                                       expectedSHA256: String?) async -> Result<(preview: ThemeSharePreview, data: Data), ShareImportFailure> {
+        guard url.scheme?.lowercased() == "https" else {
+            return .failure(ShareImportFailure(message: ThemeShareDownloadError.insecureScheme(url.scheme ?? "unknown").message))
+        }
         var request = URLRequest(url: url)
         request.timeoutInterval = 20
         request.setValue("application/octet-stream", forHTTPHeaderField: "Accept")
-        URLSession.shared.dataTask(with: request) { [weak self] data, response, error in
-            let fileName = url.lastPathComponent.isEmpty ? "shared.ntm" : url.lastPathComponent
-            let status = (response as? HTTPURLResponse)?.statusCode ?? 0
-            let contentLength = response?.expectedContentLength ?? -1
-            Task { @MainActor in
-                guard let self else { return }
-                self.shareDownloading = false
-                if let error = error {
-                    let message = ThemeShareDownloadError.transport(error.localizedDescription).message
-                    self.shareError = message
-                    self.log("[ERR] \(message)")
-                    return
-                }
-                guard status == 200 || status == 0 else {
-                    let message = ThemeShareDownloadError.transport("HTTP \(status)").message
-                    self.shareError = message
-                    self.log("[ERR] \(message)")
-                    return
-                }
-                if contentLength > Int64(ThemeShareDownloadPolicy.maxBytes) {
-                    let failure = ThemeShareDownloadError.tooLarge(Int(contentLength))
-                    self.shareError = failure.message
-                    self.log("[ERR] 分享主题校验失败: \(failure.message)")
-                    return
-                }
-                let payload = data ?? Data()
-                if payload.count > ThemeShareDownloadPolicy.maxBytes {
-                    let failure = ThemeShareDownloadError.tooLarge(payload.count)
-                    self.shareError = failure.message
-                    self.log("[ERR] 分享主题校验失败: \(failure.message)")
-                    return
-                }
-                let bytes = [UInt8](payload)
-                switch ThemeShareImportPolicy.evaluate(sourceURL: url,
-                                                       fileName: fileName,
-                                                       data: bytes,
-                                                       expectedSHA256: expectedSHA256) {
-                case .failure(let failure):
-                    self.shareError = failure.message
-                    self.log("[ERR] 分享主题校验失败: \(failure.message)")
-                case .success(let preview):
-                    self.sharePreview = preview
-                    self.sharePreviewData = payload
-                    self.log("分享主题校验通过: \(preview.themeName) · \(preview.sizeLabel) · SHA-256 \(preview.sha256.prefix(16))…（等待用户确认导入）")
-                }
-            }
-        }.resume()
+        let result: (data: Data?, status: Int, contentLength: Int64, error: Error?) = await withCheckedContinuation { continuation in
+            URLSession.shared.dataTask(with: request) { data, response, error in
+                continuation.resume(returning: (data,
+                                                (response as? HTTPURLResponse)?.statusCode ?? 0,
+                                                response?.expectedContentLength ?? -1,
+                                                error))
+            }.resume()
+        }
+        if let error = result.error {
+            return .failure(ShareImportFailure(message: ThemeShareDownloadError.transport(error.localizedDescription).message))
+        }
+        guard result.status == 200 || result.status == 0 else {
+            return .failure(ShareImportFailure(message: "服务异常（HTTP \(result.status)）"))
+        }
+        if result.contentLength > Int64(ThemeShareDownloadPolicy.maxBytes) {
+            return .failure(ShareImportFailure(message: ThemeShareDownloadError.tooLarge(Int(result.contentLength)).message))
+        }
+        let payload = result.data ?? Data()
+        if payload.count > ThemeShareDownloadPolicy.maxBytes {
+            return .failure(ShareImportFailure(message: ThemeShareDownloadError.tooLarge(payload.count).message))
+        }
+        let fileName = url.lastPathComponent.isEmpty ? "shared.ntm" : url.lastPathComponent
+        switch ThemeShareImportPolicy.evaluate(sourceURL: url,
+                                               fileName: fileName,
+                                               data: [UInt8](payload),
+                                               expectedSHA256: expectedSHA256) {
+        case .failure(let failure):
+            return .failure(ShareImportFailure(message: failure.message))
+        case .success(let preview):
+            return .success((preview: preview, data: payload))
+        }
     }
 
     /// Explicit user confirmation to import a verified preview into Documents.
@@ -237,25 +256,31 @@ extension AppModel {
         shareUploadResult = nil
         shareUploadError = nil
         shareUploadAssetID = nil
-        shareUploader = nil
+        shareUploaders = []
     }
 
-    /// 开始上传：`route == nil` 表示自动（catbox → litterbox → 0x0.st 回退）。
+    /// 开始上传：`route == nil` 表示自动。自动模式默认冗余上传
+    /// （catbox+filebin 同时上传互为备用链，双失败再回退 uguu）；关闭冗余则顺序回退。
     func startShareUpload(asset: ThemeShareAsset, route: ShareRoute?) {
         resetShareUploadState()
         let generation = shareUploadGeneration
+        let redundant = route == nil && shareRedundantUpload
         let candidates = route.map { [$0] } ?? ShareRoute.autoOrder
         shareUploadAssetID = asset.id
         shareUploading = true
         shareUploadStates = Dictionary(uniqueKeysWithValues: candidates.map { ($0, .pending) })
-        log("开始上传主题到匿名直链主机: \(asset.uploadFileName)（\(asset.sizeLabel)）· 线路: \(route?.title ?? "自动（catbox → litterbox → 0x0.st）")")
+        log("开始上传主题到匿名直链主机: \(asset.uploadFileName)（\(asset.sizeLabel)）· 线路: \(route?.title ?? (redundant ? "自动冗余（catbox+filebin 同时上传，失败回退 uguu）" : "自动（catbox → filebin → uguu）"))")
         Task { @MainActor in
-            var lastError: String?
-            for candidate in candidates {
-                guard self.shareUploadGeneration == generation else { return }
+            var successes: [(route: ShareRoute, url: URL)] = []
+            var failures: [String] = []
+            var cancelled = false
+
+            @MainActor
+            func runRoute(_ candidate: ShareRoute, willFallback: Bool) async -> Result<URL, ShareUploadError> {
+                guard self.shareUploadGeneration == generation else { return .failure(.cancelled) }
                 self.shareUploadStates[candidate] = .uploading(0)
                 let uploader = ThemeShareUploader()
-                self.shareUploader = uploader
+                self.shareUploaders.append(uploader)
                 let result = await uploader.upload(route: candidate,
                                                    fileName: asset.uploadFileName,
                                                    data: asset.data) { fraction in
@@ -266,49 +291,105 @@ extension AppModel {
                         }
                     }
                 }
-                guard self.shareUploadGeneration == generation else { return }
-                self.shareUploader = nil
+                guard self.shareUploadGeneration == generation else { return .failure(.cancelled) }
                 switch result {
                 case .success(let url):
                     self.shareUploadStates[candidate] = .success(url)
-                    let entry = ShareHistoryEntry.make(themeName: asset.themeName,
-                                                       route: candidate,
-                                                       url: url,
-                                                       sha256: asset.sha256)
-                    self.shareHistory = self.shareHistoryStore.add(entry)
-                    self.shareUploadResult = ShareUploadOutcome(assetID: asset.id,
-                                                                themeName: asset.themeName,
-                                                                fileName: asset.fileName,
-                                                                size: asset.size,
-                                                                sha256: asset.sha256,
-                                                                route: candidate,
-                                                                url: url,
-                                                                historyEntry: entry)
-                    self.shareUploading = false
                     self.log("主题已上传到 \(candidate.title): \(url.absoluteString)（\(candidate.shortExpiryLabel)）")
-                    return
                 case .failure(let error):
-                    self.shareUploadStates[candidate] = error == .cancelled ? .cancelled : .failure(error.message)
-                    lastError = error.message
-                    self.log("[WARN] 上传到 \(candidate.title) 失败: \(error.message)")
                     if error == .cancelled {
-                        self.shareUploading = false
-                        self.shareUploadError = "已取消上传"
-                        return
+                        self.shareUploadStates[candidate] = .cancelled
+                    } else {
+                        let failureText = error.message(route: candidate, willFallback: willFallback)
+                        self.shareUploadStates[candidate] = .failure(failureText)
+                        self.log("[WARN] 上传到 \(candidate.title) 失败: \(failureText)")
+                    }
+                }
+                return result
+            }
+
+            func record(_ candidate: ShareRoute, _ result: Result<URL, ShareUploadError>, willFallback: Bool) {
+                switch result {
+                case .success(let url):
+                    successes.append((route: candidate, url: url))
+                case .failure(let error):
+                    if error == .cancelled {
+                        cancelled = true
+                    } else {
+                        failures.append(error.message(route: candidate, willFallback: willFallback))
                     }
                 }
             }
+
+            if redundant {
+                // catbox + filebin 并发；双失败再顺序回退 uguu
+                let pairResults = await withTaskGroup(of: (ShareRoute, Result<URL, ShareUploadError>).self) { group in
+                    for candidate in ShareRoute.redundantPair {
+                        group.addTask { @MainActor in
+                            (candidate, await runRoute(candidate, willFallback: true))
+                        }
+                    }
+                    var collected: [(ShareRoute, Result<URL, ShareUploadError>)] = []
+                    for await item in group { collected.append(item) }
+                    return collected
+                }
+                for (candidate, result) in pairResults {
+                    record(candidate, result, willFallback: true)
+                }
+                if successes.isEmpty && !cancelled {
+                    record(.uguu, await runRoute(.uguu, willFallback: false), willFallback: false)
+                }
+            } else {
+                for (index, candidate) in candidates.enumerated() {
+                    if !successes.isEmpty || cancelled { break }
+                    let willFallback = index < candidates.count - 1
+                    record(candidate, await runRoute(candidate, willFallback: willFallback), willFallback: willFallback)
+                }
+            }
+
+            guard self.shareUploadGeneration == generation else { return }
+            self.shareUploaders = []
             self.shareUploading = false
-            self.shareUploadError = lastError.map { "上传失败：\($0)" } ?? "上传失败"
-            self.log("[ERR] \(self.shareUploadError ?? "上传失败")")
+            if cancelled {
+                self.shareUploadError = "已取消上传"
+                return
+            }
+            guard let primary = ShareRoute.autoOrder.compactMap({ route in
+                successes.first(where: { $0.route == route })
+            }).first else {
+                self.shareUploadError = failures.isEmpty ? "上传失败" : "上传失败：\n" + failures.joined(separator: "\n")
+                self.log("[ERR] \(self.shareUploadError ?? "上传失败")")
+                return
+            }
+            let altLinks = ShareRoute.autoOrder.compactMap { route in
+                successes.first(where: { $0.route == route && $0.url != primary.url })
+            }
+            let entry = ShareHistoryEntry.make(themeName: asset.themeName,
+                                               route: primary.route,
+                                               url: primary.url,
+                                               altURLs: altLinks.map(\.url),
+                                               sha256: asset.sha256)
+            self.shareHistory = self.shareHistoryStore.add(entry)
+            self.shareUploadResult = ShareUploadOutcome(assetID: asset.id,
+                                                        themeName: asset.themeName,
+                                                        fileName: asset.fileName,
+                                                        size: asset.size,
+                                                        sha256: asset.sha256,
+                                                        route: primary.route,
+                                                        url: primary.url,
+                                                        altLinks: altLinks,
+                                                        historyEntry: entry)
+            if !altLinks.isEmpty {
+                self.log("冗余上传完成：主链 \(primary.route.title) + 备用链 \(altLinks.map(\.route.title).joined(separator: "、"))，二维码已带备用链")
+            }
         }
     }
 
     func cancelShareUpload(silent: Bool = false) {
         guard shareUploading || !silent else { return }
         shareUploadGeneration += 1
-        shareUploader?.cancel()
-        shareUploader = nil
+        shareUploaders.forEach { $0.cancel() }
+        shareUploaders = []
         if shareUploading {
             shareUploading = false
             for (route, state) in shareUploadStates {
@@ -326,9 +407,11 @@ extension AppModel {
 
     /// 粘贴直链模式生成二维码后记入最近分享（route 为空表示自行托管直链）。
     func recordPastedShare(themeName: String, url: URL, sha256: String?) {
+        let mirror = JsDelivrMirror.convert(url)
         let entry = ShareHistoryEntry.make(themeName: themeName,
                                            route: nil,
                                            url: url,
+                                           altURLs: mirror.map { [$0] } ?? [],
                                            sha256: sha256)
         shareHistory = shareHistoryStore.add(entry)
     }

@@ -268,6 +268,20 @@ enum UIDemo {
         case "gears":
             state.gear = .s
             state.speedKmh = 64
+        case "gear_c":
+            state.gear = .c
+            state.speedKmh = 42
+        case "gear_f":
+            state.gear = .f
+            state.speedKmh = 64
+        case "ready_off":
+            state.gear = .d
+            state.readyOverride = false
+            state.speedKmh = 42
+        case "ready_on":
+            state.gear = .d
+            state.readyOverride = true
+            state.speedKmh = 42
         case "music":
             state.dockPage = .music
         case "battery":
@@ -518,9 +532,9 @@ enum UIDemo {
                 model.shareUploadAssetID = asset.id
                 model.shareUploading = true
                 model.shareUploadStates = [
-                    .catbox: .failure("HTTP 503"),
-                    .litterbox: .uploading(0.58),
-                    .zeroXZero: .pending
+                    .catbox: .failure("catbox 服务异常（HTTP 503），已自动切换下一线路"),
+                    .filebin: .uploading(0.58),
+                    .uguu: .pending
                 ]
                 model.log("[UI Demo] 分享上传进度演示: \(demoURL.absoluteString)")
             case "theme_share_qr":
@@ -537,6 +551,7 @@ enum UIDemo {
                                                              sha256: asset.sha256,
                                                              route: .catbox,
                                                              url: url,
+                                                             altLinks: [(.filebin, URL(string: "https://filebin.net/miosflasher-demo/eva-549f2597.ntm")!)],
                                                              historyEntry: entry)
             case "theme_share_paste":
                 model.shareDemoConfig = ShareSheetDemoConfig(tab: "粘贴直链",
@@ -560,7 +575,7 @@ enum UIDemo {
                     ShareHistoryEntry.make(themeName: asset.themeName, route: .catbox,
                                            url: URL(string: "https://files.catbox.moe/eva-\(String(asset.sha256.prefix(8))).ntm")!,
                                            sha256: asset.sha256, at: now),
-                    ShareHistoryEntry.make(themeName: "KTM 赛道·大数字", route: .litterbox,
+                    ShareHistoryEntry.make(themeName: "KTM 赛道·大数字", route: .filebin,
                                            url: URL(string: "https://litter.catbox.moe/ktm123.ntm")!,
                                            sha256: String(repeating: "b", count: 64), at: now.addingTimeInterval(-3600)),
                     ShareHistoryEntry.make(themeName: "BMW iDrive 8", route: nil,
