@@ -120,21 +120,6 @@ jobs:
           zip -X -qry "$IPA_NAME" Payload
           ls -lh "$IPA_NAME"
 
-      - name: Ad-hoc sign (adds LC_CODE_SIGNATURE + _CodeSignature/CodeResources)
-        run: |
-          set -euo pipefail
-          IPA_NAME="MiOSFlasher-${APP_VERSION}-build${BUILD_NUMBER}-adhoc.ipa"
-          rm -rf adhoc && mkdir -p adhoc/Payload
-          cp -R "out/Payload/MiOSFlasher.app" adhoc/Payload/
-          APP="adhoc/Payload/MiOSFlasher.app"
-          codesign --force --sign - --timestamp=none "$APP"
-          echo "==> 签名信息"
-          codesign -dv --verbose=4 "$APP" 2>&1 | sed -n '1,20p'
-          echo "==> CodeResources"
-          ls -l "$APP/_CodeSignature"
-          cd adhoc
-          zip -X -qry "$IPA_NAME" Payload
-          ls -lh "$IPA_NAME"
 
       - name: Ad-hoc sign with HotspotConfiguration entitlement (可选变体)
         run: |
@@ -171,9 +156,8 @@ jobs:
         run: |
           set -euo pipefail
           UNSIGNED="out/MiOSFlasher-${APP_VERSION}-build${BUILD_NUMBER}-unsigned.ipa"
-          ADHOC="adhoc/MiOSFlasher-${APP_VERSION}-build${BUILD_NUMBER}-adhoc.ipa"
           HOTSPOT="adhoc-hotspot/MiOSFlasher-${APP_VERSION}-build${BUILD_NUMBER}-adhoc-hotspot.ipa"
-          for IPA in "$UNSIGNED" "$ADHOC" "$HOTSPOT"; do
+          for IPA in "$UNSIGNED" "$HOTSPOT"; do
             echo "===== $IPA"
             unzip -l "$IPA"
             if unzip -l "$IPA" | grep -q '__MACOSX'; then
@@ -204,7 +188,7 @@ jobs:
             rm -rf "$TMP"
           done
           echo "==> ad-hoc 包必须含 _CodeSignature"
-          for IPA in "$ADHOC" "$HOTSPOT"; do
+          for IPA in "$HOTSPOT"; do
             unzip -l "$IPA" | grep -q '_CodeSignature/CodeResources' || {
               echo "::error::$IPA 缺少 CodeResources"
               exit 1
@@ -218,7 +202,6 @@ jobs:
           name: MiOSFlasher-ipa
           path: |
             out/MiOSFlasher-${{ env.APP_VERSION }}-build${{ env.BUILD_NUMBER }}-unsigned.ipa
-            adhoc/MiOSFlasher-${{ env.APP_VERSION }}-build${{ env.BUILD_NUMBER }}-adhoc.ipa
           retention-days: 90
           if-no-files-found: error
 
@@ -244,5 +227,4 @@ jobs:
           body_path: /tmp/release-notes.md
           files: |
             out/MiOSFlasher-${{ env.APP_VERSION }}-build${{ env.BUILD_NUMBER }}-unsigned.ipa
-            adhoc/MiOSFlasher-${{ env.APP_VERSION }}-build${{ env.BUILD_NUMBER }}-adhoc.ipa
             adhoc-hotspot/MiOSFlasher-${{ env.APP_VERSION }}-build${{ env.BUILD_NUMBER }}-adhoc-hotspot.ipa
