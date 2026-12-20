@@ -298,8 +298,25 @@ final class AppModel: ObservableObject {
     @Published var localThemeFilesLoading = false
     /// 离线主题模拟器请求：非 nil 时弹出全屏模拟器（不触碰车辆/网络）。
     @Published var simulatorRequest: ThemeSimulatorRequest?
+    /// 热重载：模拟器正在显示的文件更新后，就地重载主题数据（遥测状态保留）。
+    @Published var simulatorReload: SimulatorHotReload?
+    /// 当前模拟器正在显示的文件路径（仅本地/监听文件），用于热重载匹配。
+    @Published var openSimulatorPath: String?
     /// 导入结果提示：非 nil 时界面上弹窗，避免「点了没反应」看不出失败原因。
     @Published var notice: String?
+
+    // MARK: Build-folder hot reload (F2)
+    @Published var watchFolderName: String?
+    @Published var watchedThemes: [WatchedThemeEntry] = []
+    @Published var watchFolderAvailable = true
+    @Published var watchLastScanAt: Date?
+    var watchFolderURL: URL?
+    var watchState = WatchedFolderState()
+    var watchPreferences = WatchedFolderPreferences()
+    var watchTimer: Timer?
+    var watchScanInFlight = false
+    var demoPinsWatchedThemes = false
+    @Published var demoOpenWatchSettings = false
 
     // MARK: internals
     private let session = VehicleSession()
@@ -2180,7 +2197,9 @@ final class AppModel: ObservableObject {
         let url = entry.url
         let name = entry.displayName
         let fileName = entry.fileName
-        log("打开主题模拟器: \(fileName)（\(autoPlayTour ? "一键预览" : "离线预览")）")
+        openSimulatorPath = url.standardizedFileURL.path
+        simulatorReload = nil
+        log("打开主题模拟器: \(fileName)（\(autoPlayTour ? "一键预览" : "离线预览")）\(watchedThemes.contains { $0.path == url.standardizedFileURL.path } ? " · 已关联构建文件夹热重载" : "")")
         Task {
             let outcome = await Task.detached(priority: .userInitiated) { () -> (Data?, String?) in
                 do {
@@ -2200,6 +2219,8 @@ final class AppModel: ObservableObject {
 
     /// 离线模拟预览内置主题：从 App 包读取 .ntm 资源。
     func openSimulator(builtinTheme theme: BuiltinTheme, autoPlayTour: Bool = false) {
+        openSimulatorPath = nil
+        simulatorReload = nil
         log("打开主题模拟器: \(theme.fileLabel)（\(autoPlayTour ? "一键预览" : "离线预览")）")
         guard let url = AppModel.bundledURL(theme.rawValue, "ntm") else {
             simulatorRequest = ThemeSimulatorRequest(
@@ -2229,6 +2250,8 @@ final class AppModel: ObservableObject {
 
     func closeSimulator() {
         simulatorRequest = nil
+        openSimulatorPath = nil
+        simulatorReload = nil
     }
 
     private func startThemeOneTap(source: ThemeUploadSource) {
