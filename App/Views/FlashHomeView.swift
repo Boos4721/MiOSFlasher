@@ -111,7 +111,7 @@ struct ConnectionCard: View {
             if !filtered.isEmpty {
                 VStack(spacing: 8) {
                     ForEach(filtered.prefix(14)) { device in
-                        DeviceRow(device: device, disabled: model.busy) {
+                        DeviceRow(device: device, disabled: model.busy || model.operation != .idle) {
                             model.connect(device)
                         }
                     }
@@ -154,13 +154,17 @@ struct ConnectionCard: View {
                 AppButton(title: model.busy && model.identity != nil ? "配对中..." : "临时配对",
                           icon: "hand.tap",
                           tone: .warning, filled: true,
-                          disabled: model.identity == nil || model.busy) {
+                          disabled: model.identity == nil || model.busy || model.operation != .idle) {
                     model.pair()
                 }
                 AppButton(title: "断开", icon: "xmark.circle", tone: .neutral,
-                          disabled: model.identity == nil && !model.busy) {
+                          disabled: (model.identity == nil && !model.busy) || model.disconnectBlockReason != nil) {
                     model.disconnect()
                 }
+            }
+
+            if let reason = model.disconnectBlockReason {
+                MessageBanner(tone: .warning, message: reason)
             }
 
             AppButton(title: "清除本机配对密钥", icon: "trash", tone: .danger,
@@ -266,8 +270,12 @@ struct WifiCard: View {
                     tint: Palette.green) {
             AppButton(title: model.wifiBusy ? "读取中..." : "通过蓝牙读取车机 Wi-Fi 参数",
                       icon: "wifi", tone: .accent, filled: true,
-                      disabled: !model.authenticated || model.wifiBusy) {
+                      disabled: !model.authenticated || model.wifiBusy || model.wifiConflictReason != nil) {
                 model.readWifiInfo()
+            }
+
+            if let reason = model.wifiConflictReason {
+                MessageBanner(tone: .warning, message: reason)
             }
 
             if let info = model.wifiInfo {
@@ -283,7 +291,7 @@ struct WifiCard: View {
                 }
                 AppButton(title: "加入热点", icon: "wifi.router.fill",
                           tone: .success, filled: true,
-                          disabled: model.wifiBusy) {
+                          disabled: model.wifiBusy || model.wifiConflictReason != nil) {
                     model.joinHotspot()
                 }
             }
@@ -304,6 +312,7 @@ struct WifiCard: View {
                         .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Palette.surfaceInset))
                         .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(Palette.border, lineWidth: 1))
                         .accessibilityLabel("目标 IP")
+                        .disabled(model.wifiBusy || model.wifiConflictReason != nil)
                 }
                 VStack(alignment: .leading, spacing: 4) {
                     Text("端口")
@@ -319,12 +328,13 @@ struct WifiCard: View {
                         .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(Palette.border, lineWidth: 1))
                         .frame(width: 88)
                         .accessibilityLabel("端口")
+                        .disabled(model.wifiBusy || model.wifiConflictReason != nil)
                 }
             }
 
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 104), spacing: 8)], spacing: 8) {
                 QuickActionTile(title: "测试连通", icon: "antenna.radiowaves.left.and.right",
-                                disabled: model.wifiBusy) {
+                                disabled: model.wifiBusy || model.wifiConflictReason != nil) {
                     model.testWifiChannel()
                 }
                 QuickActionTile(title: "打开 Wi-Fi 设置", icon: "wifi", disabled: false) {
@@ -419,7 +429,7 @@ struct OtaCard: View {
                                       title: choice.title,
                                       hint: sizeHint(choice),
                                       selected: model.firmwareChoice == choice,
-                                      disabled: model.flashing) {
+                                      disabled: model.flashing || model.operation != .idle) {
                         model.firmwareChoice = choice
                     }
                 }
@@ -427,12 +437,12 @@ struct OtaCard: View {
 
             AdaptiveActionRow {
                 AppButton(title: "导入本地固件", icon: "folder", tone: .neutral,
-                          disabled: model.flashing) {
+                          disabled: model.flashing || model.themeBusy || model.wifiBusy) {
                     model.log("正在打开系统文件选择器…")
                     showFirmwarePicker = true
                 }
                 AppButton(title: "校验固件包", icon: "checkmark.shield", tone: .accent,
-                          disabled: model.flashing) {
+                          disabled: model.operation != .idle) {
                     model.inspectFirmware()
                 }
             }
@@ -449,11 +459,42 @@ struct OtaCard: View {
                              failed: model.flashFailed,
                              stats: model.flashStats)
 
+            if let reason = model.flashConflictReason {
+                MessageBanner(tone: .warning, message: reason)
+            }
+
+            if model.cooldownRemaining > 0 {
+                InsetPanel {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Label("仪表重启校验中", systemImage: "hourglass")
+                            .font(.footnote.weight(.semibold))
+                            .foregroundColor(Palette.amber)
+                        Text("仪表正在写入 4 个分区并重启校验，请保持车辆通电。冷却倒计时 \(model.cooldownRemaining) 秒，期间禁止再次刷机与主题操作。")
+                            .font(.caption)
+                            .foregroundColor(Palette.textSecondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+            }
+
+            if model.pendingPostFlashVerify || model.postFlashVerifyResult != nil {
+                InsetPanel {
+                    VStack(alignment: .leading, spacing: 8) {
+                        let result = model.postFlashVerifyResult ?? "刷后核对：仪表重启后请重新连接蓝牙，核对 TFT 版本仍为 2.5.15 (0x025F)。重新认证后会自动核对。"
+                        MessageBanner(tone: postFlashTone(result), message: result)
+                        AppButton(title: "核对 TFT 版本", icon: "checkmark.shield", tone: .accent,
+                                  disabled: model.flashing || model.operation != .idle) {
+                            model.verifyPostFlashVersion()
+                        }
+                    }
+                }
+            }
+
             AdaptiveActionRow {
                 AppButton(title: model.flashing ? "刷机中..." : "开始刷机",
                           icon: "arrow.down.circle",
                           tone: .success, filled: true,
-                          disabled: model.flashing || model.tftIP.isEmpty || model.busy) {
+                          disabled: model.flashing || model.tftIP.isEmpty || model.busy || model.flashConflictReason != nil) {
                     confirmFlash = true
                 }
                 AppButton(title: "取消", icon: "stop.circle",
@@ -476,6 +517,12 @@ struct OtaCard: View {
                 }
             }
         }
+    }
+
+    private func postFlashTone(_ result: String) -> BannerTone {
+        if result.contains("通过") { return .success }
+        if result.contains("警告") || result.contains("失败") { return .error }
+        return .warning
     }
 
     private func warningRow(_ text: String) -> some View {

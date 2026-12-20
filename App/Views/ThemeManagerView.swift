@@ -135,6 +135,11 @@ struct ThemeManagerView: View {
                 ThemeOverviewCard(showThemePicker: $showThemePicker)
                     .cardRow(top: 10, bottom: 5)
 
+                if let reason = model.themeConflictReason {
+                    MessageBanner(tone: .warning, message: reason)
+                        .cardRow()
+                }
+
                 if model.catalog != nil || model.themeFailed {
                     ThemeTransferCard()
                         .cardRow()
@@ -166,7 +171,7 @@ struct ThemeManagerView: View {
                         ForEach(filteredSlots) { slot in
                             ThemeSlotCard(slot: slot,
                                           isActive: catalog.activeSlot == slot.slot,
-                                          busy: model.themeBusy || !hasHost,
+                                          busy: model.themeBusy || !hasHost || model.themeConflictReason != nil,
                                           onActivate: { model.selectSlot(slot.slot) },
                                           onDelete: { pendingDelete = slot })
                                 .cardRow()
@@ -176,7 +181,7 @@ struct ThemeManagerView: View {
                                     } label: {
                                         Label("删除", systemImage: "trash")
                                     }
-                                    .disabled(model.themeBusy || !hasHost)
+                                    .disabled(model.themeBusy || !hasHost || model.themeConflictReason != nil)
                                     if catalog.activeSlot != slot.slot {
                                         Button {
                                             model.selectSlot(slot.slot)
@@ -184,7 +189,7 @@ struct ThemeManagerView: View {
                                             Label("启用", systemImage: "checkmark")
                                         }
                                         .tint(Palette.blue)
-                                        .disabled(model.themeBusy || !hasHost)
+                                        .disabled(model.themeBusy || !hasHost || model.themeConflictReason != nil)
                                     }
                                 }
                         }
@@ -200,7 +205,7 @@ struct ThemeManagerView: View {
                                    tint: Palette.amber,
                                    actionTitle: hasHost ? "读取目录" : "前往连接车机",
                                    actionIcon: hasHost ? "arrow.clockwise" : "bolt.horizontal.circle",
-                                   actionDisabled: model.themeBusy,
+                                   actionDisabled: model.themeBusy || model.themeConflictReason != nil,
                                    action: hasHost ? { model.refreshCatalog() } : onGoConnect)
                         .cardRow(top: 10, bottom: 5)
                 }
@@ -322,7 +327,7 @@ struct ThemeOverviewCard: View {
                 AdaptiveActionRow {
                     AppButton(title: model.themeBusy ? "通信中..." : "刷新目录",
                               icon: "arrow.clockwise", tone: .accent, filled: true,
-                              disabled: model.themeBusy) {
+                              disabled: model.themeBusy || model.themeConflictReason != nil) {
                         model.refreshCatalog()
                     }
                     AppButton(title: "导入 .ntm", icon: "square.and.arrow.down", tone: .neutral) {
@@ -335,14 +340,14 @@ struct ThemeOverviewCard: View {
                           icon: "arrow.uturn.backward",
                           tone: .warning,
                           filled: catalog.activeSlot != MthClient.builtinSlot,
-                          disabled: model.themeBusy || catalog.activeSlot == MthClient.builtinSlot) {
+                          disabled: model.themeBusy || catalog.activeSlot == MthClient.builtinSlot || model.themeConflictReason != nil) {
                     model.selectBuiltinTheme()
                 }
             } else {
                 AdaptiveActionRow {
                     AppButton(title: model.themeBusy ? "通信中..." : "刷新目录",
                               icon: "arrow.clockwise", tone: .accent, filled: true,
-                              disabled: model.themeBusy || !hasHost) {
+                              disabled: model.themeBusy || !hasHost || model.themeConflictReason != nil) {
                         model.refreshCatalog()
                     }
                     AppButton(title: "导入 .ntm", icon: "square.and.arrow.down", tone: .neutral) {

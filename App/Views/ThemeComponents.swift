@@ -291,7 +291,7 @@ struct BuiltinThemeCard: View {
                       icon: "arrow.up.circle.fill",
                       tint: style.color,
                       filled: true,
-                      disabled: model.themeBusy || !hostReady,
+                      disabled: model.themeBusy || !hostReady || model.themeConflictReason != nil,
                       accessibilityLabel: "一键上传并启用 \(theme.title) 内置主题") {
                 model.uploadTheme(builtinTheme: theme)
             }
@@ -370,7 +370,7 @@ struct LocalThemeCard: View {
             AppButton(title: "上传并启用本地主题",
                       icon: "square.and.arrow.up",
                       tone: .success, filled: true,
-                      disabled: model.themeBusy || model.importedThemeData == nil || !hostReady,
+                      disabled: model.themeBusy || model.importedThemeData == nil || !hostReady || model.themeConflictReason != nil,
                       accessibilityLabel: localUploadLabel) {
                 model.uploadTheme()
             }
