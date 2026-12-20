@@ -115,10 +115,18 @@ struct AppUpdatePromptView: View {
                 } else {
                     KeyValueRow(key: "安装包", value: info.assetName)
                 }
-                KeyValueRow(key: "校验", value: info.digest != nil ? "发布提供 SHA-256 digest" : "发布未提供 digest，下载后记录哈希")
+                KeyValueRow(key: "校验", value: validationSummary)
             }
         }
         .accessibilityIdentifier("update-version-card")
+    }
+
+    private var validationSummary: String {
+        switch info.digestSource {
+        case .manifest: return "update.json 清单提供 SHA-256（强制校验）"
+        case .api: return "GitHub API 提供 SHA-256 digest"
+        case .none: return "清单与 API 均未提供摘要，下载后需二次确认「无法校验完整性」"
+        }
     }
 
     private var notesCard: some View {
@@ -181,6 +189,8 @@ struct AppUpdateDownloadView: View {
                 AppButton(title: "取消下载", icon: "stop.circle", tone: .danger) {
                     model.cancelAppUpdateDownload()
                 }
+            case .unverified(let fileURL, let sha256, let route):
+                unverifiedSection(fileURL: fileURL, sha256: sha256, route: route)
             case .finished(let fileURL, let sha256, let verified, let route):
                 finishedSection(fileURL: fileURL, sha256: sha256, verified: verified, route: route)
             case .failed(let message):
@@ -332,13 +342,41 @@ struct AppUpdateDownloadView: View {
         .accessibilityIdentifier("update-download-verifying")
     }
 
+    private func unverifiedSection(fileURL: URL, sha256: String, route: AppDownloadRoute) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            MessageBanner(tone: .warning,
+                          message: "发布 update.json 清单与 GitHub API 均未提供 SHA-256 摘要，无法校验完整性。请二次确认是否保留该文件；建议切换线路重试或自行核对哈希。",
+                          title: "无法校验完整性",
+                          guidance: "未确认前不会提供分享入口；选择「删除文件」会立即移除未校验安装包。")
+            InsetPanel {
+                VStack(alignment: .leading, spacing: 8) {
+                    KeyValueRow(key: "文件", value: fileURL.lastPathComponent)
+                    KeyValueRow(key: "线路", value: route.title)
+                    KeyValueRow(key: "实际 SHA-256", value: sha256, copyable: true)
+                }
+            }
+            .accessibilityIdentifier("update-download-unverified")
+            AppButton(title: "仍然保留（自行承担风险）", icon: "checkmark.shield", tone: .accent, filled: true) {
+                model.confirmUnverifiedAppUpdate()
+            }
+            AppButton(title: "删除未校验文件", icon: "trash", tone: .danger) {
+                model.discardUnverifiedAppUpdate()
+            }
+            routeSection
+            AppButton(title: "切换线路重试下载", icon: "arrow.clockwise", tone: .secondary) {
+                model.startAppUpdateDownload(info: info)
+            }
+        }
+        .accessibilityIdentifier("update-unverified-confirmation")
+    }
+
     private func finishedSection(fileURL: URL, sha256: String, verified: Bool, route: AppDownloadRoute) -> some View {
         VStack(alignment: .leading, spacing: 10) {
             MessageBanner(tone: verified ? .success : .warning,
                           message: verified
-                              ? "已与发布 asset digest 比对一致，文件已保存到 Documents/Updates。"
-                              : "发布说明未提供 digest，已计算并记录实际 SHA-256，请自行核对。",
-                          title: verified ? "SHA-256 校验通过" : "下载完成（未比对摘要）",
+                              ? "已与发布 SHA-256 比对一致，文件已保存到 Documents/Updates。"
+                              : "用户已确认保留未校验完整性的文件，已计算并记录实际 SHA-256，请自行核对。",
+                          title: verified ? "SHA-256 校验通过" : "已确认保留（无法校验完整性）",
                           guidance: "iOS 不能自动安装 IPA；请点「分享」或用「文件」App 自签安装。")
             InsetPanel {
                 VStack(alignment: .leading, spacing: 8) {
@@ -534,7 +572,7 @@ struct AppUpdateCard: View {
                     }
                 }
             }
-            Text("下载失败时自动按顺序切换其余线路兜底。检查来源：GitHub Releases API 直连 → 代理 API（gh-proxy.com / cdn.gh-proxy.org）→ releases/latest 重定向；结果缓存 7 天。IPA 未签名，需自行签名安装，App 不会自动安装。")
+            Text("下载失败时自动按顺序切换其余线路兜底。检查来源：优先通过下载线路获取 release 的 update.json 清单（强制 SHA-256 校验）→ GitHub Releases API 直连/代理 → releases/latest 重定向；无摘要时需二次确认「无法校验完整性」。结果缓存 7 天。IPA 未签名，需自行签名安装，App 不会自动安装。")
                 .font(.caption2)
                 .foregroundColor(Palette.muted)
                 .fixedSize(horizontal: false, vertical: true)

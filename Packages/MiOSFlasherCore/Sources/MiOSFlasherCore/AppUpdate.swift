@@ -133,6 +133,13 @@ public enum AppUpdateNotes {
     }
 }
 
+/// SHA-256 摘要来源：update.json 清单 / GitHub API asset digest / 无摘要。
+public enum AppUpdateDigestSource: String, Equatable, Sendable {
+    case manifest
+    case api
+    case none
+}
+
 public struct AppUpdateInfo: Equatable, Sendable {
     public let versionName: String
     public let versionCode: Int
@@ -142,9 +149,12 @@ public struct AppUpdateInfo: Equatable, Sendable {
     public let downloadURL: URL
     public let assetSize: Int?
     public let digest: String?
+    public let digestSource: AppUpdateDigestSource
     public let releasePageURL: URL?
-    /// 生效的最低版本号（已合并 `[force]` 语义）。
+    /// 生效的最低版本号（已合并 `[force]` 与清单 `minBuild` / `forceUpdate` 语义）。
     public let minimumBuild: Int
+    /// 清单显式声明强制更新时为 true。
+    public let forceUpdateFlag: Bool
 
     public init(versionName: String,
                 versionCode: Int,
@@ -154,7 +164,10 @@ public struct AppUpdateInfo: Equatable, Sendable {
                 downloadURL: URL,
                 assetSize: Int? = nil,
                 digest: String? = nil,
-                releasePageURL: URL? = nil) {
+                releasePageURL: URL? = nil,
+                digestSource: AppUpdateDigestSource? = nil,
+                manifestMinBuild: Int? = nil,
+                manifestForceUpdate: Bool = false) {
         self.versionName = versionName
         self.versionCode = versionCode
         self.tag = tag
@@ -162,11 +175,27 @@ public struct AppUpdateInfo: Equatable, Sendable {
         self.assetName = assetName
         self.downloadURL = downloadURL
         self.assetSize = assetSize
-        self.digest = AppUpdateDigest.normalize(digest)
+        let normalizedDigest = AppUpdateDigest.normalize(digest)
+        self.digest = normalizedDigest
+        if let digestSource = digestSource {
+            self.digestSource = digestSource
+        } else {
+            self.digestSource = normalizedDigest == nil ? .none : .api
+        }
         self.releasePageURL = releasePageURL
         let markers = AppReleaseMarkers.parse(releaseNotes)
-        self.minimumBuild = markers.effectiveMinimumBuild(latestBuild: versionCode)
+        let notesMinimum = markers.effectiveMinimumBuild(latestBuild: versionCode)
+        let explicitMin = Swift.max(0, manifestMinBuild ?? 0)
+        let forcedByManifest = manifestForceUpdate || markers.hasForceFlag
+        let manifestMinimum = forcedByManifest ? Swift.max(versionCode, explicitMin) : explicitMin
+        self.minimumBuild = Swift.max(notesMinimum, manifestMinimum)
+        self.forceUpdateFlag = manifestForceUpdate || markers.hasForceFlag
     }
+
+    /// 发布是否提供可校验的 SHA-256 摘要。
+    public var hasDigest: Bool { digest != nil }
+    /// 下载完成后需要二次确认「无法校验完整性」。
+    public var requiresIntegrityConfirmation: Bool { digest == nil }
 
     public init(tag: ParsedReleaseTag, releaseNotes: String = "") {
         self.init(versionName: tag.versionName,
@@ -195,6 +224,7 @@ public enum AppUpdateEndpoint {
     public static let ipaMaxBytes = 128 * 1024 * 1024
     public static let releaseNotesLimit = 4000
     public static let maxJSONBytes = 1024 * 1024
+    public static let manifestName = "update.json"
 
     public static let apiURL = URL(string: "https://api.github.com/repos/\(owner)/\(repo)/releases/latest")!
     public static let latestRedirectURL = URL(string: "https://github.com/\(owner)/\(repo)/releases/latest")!
@@ -213,6 +243,85 @@ public enum AppUpdateEndpoint {
         repoURL.appendingPathComponent("releases/download")
             .appendingPathComponent(tag)
             .appendingPathComponent(assetName)
+    }
+
+    /// `update.json` 清单位于同一 release 下载目录，可走与 IPA 相同的线路回退。
+    public static func manifestURL(tag: String) -> URL {
+        assetURL(tag: tag, assetName: manifestName)
+    }
+}
+
+/// `update.json` 中的单个资产条目。
+public struct AppUpdateManifestAsset: Equatable, Sendable {
+    public let name: String
+    public let size: Int
+    public let sha256: String
+    public let downloadURL: URL
+
+    public init(name: String, size: Int, sha256: String, downloadURL: URL) {
+        self.name = name
+        self.size = size
+        self.sha256 = sha256
+        self.downloadURL = downloadURL
+    }
+}
+
+/// Release `update.json` 清单：版本信息、强制更新标记与两个 IPA 的 SHA-256。
+public struct AppUpdateManifest: Equatable, Sendable {
+    public let versionName: String
+    public let versionCode: Int
+    public let tag: String
+    public let releaseNotes: String
+    public let minBuild: Int
+    public let forceUpdate: Bool
+    public let assets: [AppUpdateManifestAsset]
+
+    public init(versionName: String,
+                versionCode: Int,
+                tag: String,
+                releaseNotes: String,
+                minBuild: Int,
+                forceUpdate: Bool,
+                assets: [AppUpdateManifestAsset]) {
+        self.versionName = versionName
+        self.versionCode = versionCode
+        self.tag = tag
+        self.releaseNotes = releaseNotes
+        self.minBuild = minBuild
+        self.forceUpdate = forceUpdate
+        self.assets = assets
+    }
+
+    /// 选择当前版本的偏好资产（adhoc-hotspot；遵循与 API 路径相同的命名规则）。
+    public func preferredAsset(for parsedTag: ParsedReleaseTag) -> AppUpdateManifestAsset? {
+        let expected = parsedTag.assetName
+        if let exact = assets.first(where: { $0.name == expected }) { return exact }
+        let buildToken = "build\(parsedTag.build)"
+        return assets.first {
+            $0.name.hasPrefix(AppUpdateEndpoint.assetPrefix + "-")
+                && $0.name.hasSuffix(AppUpdateEndpoint.assetSuffix)
+                && $0.name.contains(buildToken)
+        }
+    }
+
+    /// 将清单转换为更新信息（摘要来源标记为 `.manifest`，强制更新字段生效）。
+    public func updateInfo(for parsedTag: ParsedReleaseTag) -> AppUpdateInfo? {
+        guard tag == parsedTag.canonicalTag,
+              versionName == parsedTag.versionName,
+              versionCode == parsedTag.build,
+              let asset = preferredAsset(for: parsedTag) else { return nil }
+        return AppUpdateInfo(versionName: versionName,
+                             versionCode: versionCode,
+                             tag: tag,
+                             releaseNotes: releaseNotes,
+                             assetName: asset.name,
+                             downloadURL: asset.downloadURL,
+                             assetSize: asset.size,
+                             digest: asset.sha256,
+                             releasePageURL: AppUpdateEndpoint.releasePageURL(tag: tag),
+                             digestSource: .manifest,
+                             manifestMinBuild: minBuild,
+                             manifestForceUpdate: forceUpdate)
     }
 }
 
@@ -312,6 +421,77 @@ public enum AppUpdateReleaseParser {
         return AppUpdateInfo(tag: tag)
     }
 
+    /// 解析 Release 资产 `update.json`。字段不合法（tag 不一致、缺少/非法
+    /// SHA-256、资产大小越界或 downloadURL 被篡改）整体拒绝，回退 API 路径。
+    public static func parseManifestJSON(_ data: Data) -> AppUpdateManifest? {
+        guard !data.isEmpty, data.count <= AppUpdateEndpoint.maxJSONBytes,
+              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let versionName = json["versionName"] as? String,
+              isValidVersion(versionName),
+              let versionCode = (json["versionCode"] as? NSNumber)?.intValue,
+              versionCode >= 1, versionCode <= 999_999_999,
+              let tagString = json["tag"] as? String,
+              let parsedTag = parseTag(tagString),
+              parsedTag.versionName == versionName,
+              parsedTag.build == versionCode,
+              tagString == parsedTag.canonicalTag else { return nil }
+        let notesRaw = json["releaseNotes"] as? String ?? ""
+        let notes = String(notesRaw.trimmingCharacters(in: .whitespacesAndNewlines)
+            .prefix(AppUpdateEndpoint.releaseNotesLimit))
+        let minBuildRaw = (json["minBuild"] as? NSNumber)?.intValue ?? 0
+        guard minBuildRaw >= 0, minBuildRaw <= 999_999_999 else { return nil }
+        let forceUpdate: Bool
+        if let value = json["forceUpdate"] as? Bool {
+            forceUpdate = value
+        } else if let number = json["forceUpdate"] as? NSNumber {
+            forceUpdate = number.boolValue
+        } else if json["forceUpdate"] == nil {
+            forceUpdate = false
+        } else {
+            return nil
+        }
+        guard let assetObjects = json["assets"] as? [[String: Any]], !assetObjects.isEmpty else { return nil }
+        var assets: [AppUpdateManifestAsset] = []
+        for object in assetObjects {
+            guard let name = object["name"] as? String,
+                  !name.isEmpty, name.count <= 200,
+                  !name.contains("/"), !name.contains("\\"),
+                  name.rangeOfCharacter(from: .controlCharacters) == nil,
+                  name.lowercased().hasSuffix(".ipa"),
+                  let size = (object["size"] as? NSNumber)?.intValue,
+                  size > 0, size <= AppUpdateEndpoint.ipaMaxBytes,
+                  let sha256 = AppUpdateDigest.normalize(object["sha256"] as? String),
+                  let urlString = object["downloadURL"] as? String,
+                  let url = URL(string: urlString),
+                  url.scheme?.lowercased() == "https",
+                  url.host?.lowercased() == "github.com",
+                  url == AppUpdateEndpoint.assetURL(tag: parsedTag.canonicalTag, assetName: name) else {
+                return nil
+            }
+            assets.append(AppUpdateManifestAsset(name: name, size: size, sha256: sha256, downloadURL: url))
+        }
+        return AppUpdateManifest(versionName: versionName,
+                                 versionCode: versionCode,
+                                 tag: parsedTag.canonicalTag,
+                                 releaseNotes: notes,
+                                 minBuild: minBuildRaw,
+                                 forceUpdate: forceUpdate,
+                                 assets: assets)
+    }
+
+    /// 选择最终更新信息：清单有效且匹配 tag 时优先于 API 结果；否则回退 API 信息。
+    public static func resolveUpdateInfo(tag: ParsedReleaseTag,
+                                         manifest: AppUpdateManifest?,
+                                         apiInfo: AppUpdateInfo?) -> AppUpdateInfo {
+        if let manifestInfo = manifest?.updateInfo(for: tag) {
+            return manifestInfo
+        }
+        if let apiInfo {
+            return apiInfo
+        }
+        return AppUpdateInfo(tag: tag)
+    }
+
     private static func validatedHTTPSGitHubURL(_ value: String?) -> URL? {
         guard let value, value.count <= 2048, let url = URL(string: value),
               url.scheme?.lowercased() == "https",
@@ -350,6 +530,30 @@ public enum AppUpdateDigest {
         }
         guard actual == expected else {
             return .mismatched(expected: expected, actual: actual)
+        }
+        return .matched(sha256: actual)
+    }
+
+    /// 更新下载完整性判定：清单来源的摘要强制校验；无摘要必须二次确认。
+    public enum IntegrityCheck: Equatable, Sendable {
+        case matched(sha256: String)
+        case mismatch(expected: String, actual: String)
+        /// 缺少清单/API 摘要：不得静默通过，必须提示「无法校验完整性」并二次确认。
+        case unverified(sha256: String, requiresConfirmation: Bool)
+        /// 清单来源却缺少合法摘要（解析层已拦截，防御性拒绝）。
+        case manifestDigestMissing(actual: String)
+    }
+
+    public static func check(_ data: Data, info: AppUpdateInfo) -> IntegrityCheck {
+        let actual = sha256Hex(of: data)
+        guard let expected = normalize(info.digest) else {
+            if info.digestSource == .manifest {
+                return .manifestDigestMissing(actual: actual)
+            }
+            return .unverified(sha256: actual, requiresConfirmation: true)
+        }
+        guard actual == expected else {
+            return .mismatch(expected: expected, actual: actual)
         }
         return .matched(sha256: actual)
     }
@@ -437,6 +641,9 @@ public struct AppUpdateStore {
             "downloadURL": info.downloadURL.absoluteString,
             "assetSize": info.assetSize ?? 0,
             "digest": info.digest ?? "",
+            "digestSource": info.digestSource.rawValue,
+            "manifestMinBuild": info.minimumBuild,
+            "manifestForceUpdate": info.forceUpdateFlag,
             "releasePageURL": info.releasePageURL?.absoluteString ?? "",
         ]
         if let data = try? JSONSerialization.data(withJSONObject: payload, options: [.sortedKeys]) {
@@ -468,6 +675,7 @@ public struct AppUpdateStore {
         let size = json["assetSize"] as? Int
         let digest = (json["digest"] as? String).flatMap { $0.isEmpty ? nil : $0 }
         let page = (json["releasePageURL"] as? String).flatMap { URL(string: $0) }
+        let source = (json["digestSource"] as? String).flatMap { AppUpdateDigestSource(rawValue: $0) }
         return AppUpdateInfo(versionName: versionName,
                              versionCode: versionCode,
                              tag: tag,
@@ -476,7 +684,10 @@ public struct AppUpdateStore {
                              downloadURL: url,
                              assetSize: size.flatMap { $0 > 0 ? $0 : nil },
                              digest: digest,
-                             releasePageURL: page)
+                             releasePageURL: page,
+                             digestSource: source,
+                             manifestMinBuild: json["manifestMinBuild"] as? Int,
+                             manifestForceUpdate: (json["manifestForceUpdate"] as? NSNumber)?.boolValue ?? false)
     }
 
     public func promptPolicy(for info: AppUpdateInfo, currentBuild: Int) -> AppUpdatePromptPolicy {

@@ -51,7 +51,8 @@ extension AppModel {
         guard appUpdateState != .checking else { return }
         appUpdateState = .checking
         log("\(Self.appUpdateTag) 正在检查更新（当前 v\(AppModel.appVersion) · build \(AppModel.appBuild)）")
-        let outcome = await AppUpdateChecker.fetchLatest(session: URLSession.shared)
+        let outcome = await AppUpdateChecker.fetchLatest(session: URLSession.shared,
+                                                        preferredRoute: appUpdateRoute)
         switch outcome {
         case .success(let info):
             // 只有成功检查才推进 24 小时节流；完全失败时下次启动会重试。
@@ -70,8 +71,13 @@ extension AppModel {
                     appUpdateState = .upToDate(info)
                 }
             }
-            log("\(Self.appUpdateTag) 最新版本 \(info.displayVersion)（tag \(info.tag)）· 当前 build \(AppModel.appBuild)"
-                + (info.digest != nil ? " · 发布提供 SHA-256 digest" : " · 发布未提供 digest"))
+            let digestNote: String
+            switch info.digestSource {
+            case .manifest: digestNote = " · update.json 清单提供 SHA-256（强制校验）"
+            case .api: digestNote = " · GitHub API 提供 SHA-256 digest"
+            case .none: digestNote = " · 未提供摘要，下载后需二次确认"
+            }
+            log("\(Self.appUpdateTag) 最新版本 \(info.displayVersion)（tag \(info.tag)）· 当前 build \(AppModel.appBuild)" + digestNote)
             presentAppUpdatePromptIfNeeded(info: info, policy: policy, force: manual)
         case .failure(let message):
             if let cached = appUpdateStore.cachedInfo() {
@@ -106,7 +112,16 @@ extension AppModel {
     }
 
     private func resetInactiveAppUpdateDownload() {
+        discardUnverifiedFileIfNeeded()
         if !appUpdateDownload.isActive { appUpdateDownload = .idle }
+    }
+
+    /// 关闭/离开未确认的「无法校验完整性」状态时移除未校验文件，避免静默留存。
+    private func discardUnverifiedFileIfNeeded() {
+        if case .unverified(let fileURL, _, _) = appUpdateDownload {
+            try? FileManager.default.removeItem(at: fileURL)
+            log("[WARN] \(Self.appUpdateTag) 关闭未确认的未校验安装包，已删除: \(fileURL.lastPathComponent)")
+        }
     }
 
     // MARK: - Prompt actions
@@ -133,6 +148,7 @@ extension AppModel {
     }
 
     func clearAppUpdateDownload() {
+        discardUnverifiedFileIfNeeded()
         appUpdateDownload = .idle
     }
 
@@ -171,15 +187,22 @@ extension AppModel {
                         self?.log("[WARN] \(Self.appUpdateTag) 线路 \(route.title) 失败: \(reason)，尝试下一线路")
                     })
                 try Task.checkCancellation()
-                appUpdateDownload = .finished(fileURL: result.fileURL,
-                                              sha256: result.sha256,
-                                              verified: result.verified,
-                                              route: result.route)
-                log("\(Self.appUpdateTag) 下载完成 · \(info.assetName) · \(result.byteCount) 字节 · 线路 \(result.route.title)")
-                if result.verified {
-                    log("\(Self.appUpdateTag) SHA-256 校验通过: \(result.sha256)")
+                if result.requiresIntegrityConfirmation {
+                    appUpdateDownload = .unverified(fileURL: result.fileURL,
+                                                    sha256: result.sha256,
+                                                    route: result.route)
+                    log("[WARN] \(Self.appUpdateTag) 无法校验完整性：清单与 API 均无 SHA-256 摘要，已记录实际哈希 \(result.sha256)，等待用户二次确认是否保留。")
                 } else {
-                    log("\(Self.appUpdateTag) 发布未提供 digest，已记录 SHA-256（未比对）: \(result.sha256)")
+                    appUpdateDownload = .finished(fileURL: result.fileURL,
+                                                  sha256: result.sha256,
+                                                  verified: result.verified,
+                                                  route: result.route)
+                    log("\(Self.appUpdateTag) 下载完成 · \(info.assetName) · \(result.byteCount) 字节 · 线路 \(result.route.title)")
+                    if result.verified {
+                        log("\(Self.appUpdateTag) SHA-256 校验通过: \(result.sha256)")
+                    } else {
+                        log("\(Self.appUpdateTag) 发布未提供 digest，已记录 SHA-256（未比对）: \(result.sha256)")
+                    }
                 }
                 log("\(Self.appUpdateTag) 已保存到 Documents/Updates/\(result.fileURL.lastPathComponent) · IPA 未签名，需自行签名安装")
             } catch is CancellationError {
@@ -195,6 +218,21 @@ extension AppModel {
 
     func cancelAppUpdateDownload() {
         appUpdateDownloadTask?.cancel()
+    }
+
+    /// 无摘要下载的二次确认：用户明确选择保留文件。
+    func confirmUnverifiedAppUpdate() {
+        guard case .unverified(let fileURL, let sha256, let route) = appUpdateDownload else { return }
+        appUpdateDownload = .finished(fileURL: fileURL, sha256: sha256, verified: false, route: route)
+        log("\(Self.appUpdateTag) 用户确认保留未校验完整性的安装包: \(sha256)")
+    }
+
+    /// 无摘要下载的二次确认：用户选择删除未校验文件。
+    func discardUnverifiedAppUpdate() {
+        guard case .unverified(let fileURL, _, _) = appUpdateDownload else { return }
+        try? FileManager.default.removeItem(at: fileURL)
+        appUpdateDownload = .failed("无法校验完整性：已删除未校验的安装包，请切换线路重试。")
+        log("[WARN] \(Self.appUpdateTag) 用户选择删除未校验完整性的安装包")
     }
 
     // MARK: - Demo states (DEBUG)
@@ -302,6 +340,8 @@ enum AppUpdateDownloadState: Equatable {
     case ready
     case downloading(route: AppDownloadRoute, progress: AppDownloadProgress?)
     case verifying(route: AppDownloadRoute, progress: AppDownloadProgress?)
+    /// 清单与 API 均无摘要：已下载但必须经用户二次确认才保留。
+    case unverified(fileURL: URL, sha256: String, route: AppDownloadRoute)
     case finished(fileURL: URL, sha256: String, verified: Bool, route: AppDownloadRoute)
     case failed(String)
     case cancelled
@@ -322,9 +362,16 @@ enum AppUpdateDownloadState: Equatable {
 // MARK: - Checker
 
 enum AppUpdateChecker {
-    /// 尝试顺序：API 直连 → API 经代理（gh-proxy.com / cdn.gh-proxy.org）→ releases/latest 重定向。
-    static func fetchLatest(session: URLSession, timeout: TimeInterval = 10) async -> AppUpdateFetchOutcome {
+    /// 检查顺序：
+    /// 1. 解析最新 release tag：GitHub API 直连 → 代理 API → releases/latest 重定向；
+    /// 2. 优先通过下载线路（与 IPA 相同回退顺序）拉取 `<tag>/update.json` 清单，
+    ///    清单有效且匹配 tag 时优先于 API（提供两个 IPA 的 SHA-256）；
+    /// 3. 清单缺失/解析失败/不匹配 → 回退 GitHub API 结果（digest 可缺省）。
+    static func fetchLatest(session: URLSession,
+                            preferredRoute: AppDownloadRoute = .default,
+                            timeout: TimeInterval = 10) async -> AppUpdateFetchOutcome {
         var failures: [String] = []
+        var apiInfo: AppUpdateInfo?
         var apiCandidates: [(label: String, url: URL)] = [("GitHub API", AppUpdateEndpoint.apiURL)]
         for route in AppDownloadRoute.apiProxyRoutes {
             if let url = route.apiURL(for: AppUpdateEndpoint.apiURL) {
@@ -334,19 +381,70 @@ enum AppUpdateChecker {
         for candidate in apiCandidates {
             if Task.isCancelled { return .failure("已取消") }
             do {
-                let info = try await fetchAPI(url: candidate.url, session: session, timeout: timeout)
-                return .success(info)
+                apiInfo = try await fetchAPI(url: candidate.url, session: session, timeout: timeout)
+                break
             } catch {
                 failures.append("\(candidate.label)：\(describe(error))")
             }
         }
-        do {
-            let info = try await fetchRedirect(session: session, timeout: timeout)
-            return .success(info)
-        } catch {
-            failures.append("releases/latest：\(describe(error))")
+
+        var parsedTag = apiInfo.flatMap { AppUpdateReleaseParser.parseTag($0.tag) }
+        var redirectInfo: AppUpdateInfo?
+        if parsedTag == nil {
+            for route in AppDownloadRoute.fallbackOrder(preferred: preferredRoute) {
+                if Task.isCancelled { return .failure("已取消") }
+                do {
+                    let info = try await fetchRedirect(route: route, session: session, timeout: timeout)
+                    redirectInfo = info
+                    parsedTag = AppUpdateReleaseParser.parseTag(info.tag)
+                    if parsedTag != nil { break }
+                } catch {
+                    failures.append("releases/latest（\(route.title)）：\(describe(error))")
+                }
+            }
         }
-        return .failure(failures.joined(separator: "；"))
+        guard let tag = parsedTag else {
+            return .failure(failures.joined(separator: "；"))
+        }
+
+        if let manifest = await fetchManifest(tag: tag,
+                                              preferred: preferredRoute,
+                                              session: session,
+                                              timeout: timeout) {
+            let info = AppUpdateReleaseParser.resolveUpdateInfo(tag: tag,
+                                                                manifest: manifest,
+                                                                apiInfo: apiInfo ?? redirectInfo)
+            return .success(info)
+        }
+        let fallback = AppUpdateReleaseParser.resolveUpdateInfo(tag: tag,
+                                                                manifest: nil,
+                                                                apiInfo: apiInfo ?? redirectInfo)
+        return .success(fallback)
+    }
+
+    private static func fetchManifest(tag: ParsedReleaseTag,
+                                      preferred: AppDownloadRoute,
+                                      session: URLSession,
+                                      timeout: TimeInterval) async -> AppUpdateManifest? {
+        let original = AppUpdateEndpoint.manifestURL(tag: tag.canonicalTag)
+        for route in AppDownloadRoute.fallbackOrder(preferred: preferred) {
+            if Task.isCancelled { return nil }
+            let url = route.url(for: original)
+            var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: timeout)
+            request.setValue("application/json", forHTTPHeaderField: "Accept")
+            request.setValue("MiOSFlasher/\(AppModel.appBuild) (iOS)", forHTTPHeaderField: "User-Agent")
+            do {
+                let (data, response) = try await session.data(for: request)
+                guard let http = response as? HTTPURLResponse, http.statusCode == 200 else { continue }
+                if let manifest = AppUpdateReleaseParser.parseManifestJSON(data),
+                   manifest.updateInfo(for: tag) != nil {
+                    return manifest
+                }
+            } catch {
+                continue
+            }
+        }
+        return nil
     }
 
     private static func fetchAPI(url: URL, session: URLSession, timeout: TimeInterval) async throws -> AppUpdateInfo {
@@ -363,8 +461,11 @@ enum AppUpdateChecker {
         return info
     }
 
-    private static func fetchRedirect(session: URLSession, timeout: TimeInterval) async throws -> AppUpdateInfo {
-        var request = URLRequest(url: AppUpdateEndpoint.latestRedirectURL,
+    private static func fetchRedirect(route: AppDownloadRoute,
+                                      session: URLSession,
+                                      timeout: TimeInterval) async throws -> AppUpdateInfo {
+        let target = route.url(for: AppUpdateEndpoint.latestRedirectURL)
+        var request = URLRequest(url: target,
                                  cachePolicy: .reloadIgnoringLocalCacheData,
                                  timeoutInterval: timeout)
         request.setValue("text/html", forHTTPHeaderField: "Accept")
@@ -400,6 +501,8 @@ struct AppUpdateDownloadResult: Equatable {
     let fileURL: URL
     let sha256: String
     let verified: Bool
+    /// 无摘要时需请求用户二次确认（「无法校验完整性」）。
+    let requiresIntegrityConfirmation: Bool
     let route: AppDownloadRoute
     let byteCount: Int
 }
@@ -434,6 +537,7 @@ enum AppUpdateDownloader {
             throw AppUpdateDownloadError.failed("发布资产大小超出上限")
         }
         var failures: [String] = []
+        var sawMismatch = false
         for route in AppDownloadRoute.fallbackOrder(preferred: preferred) {
             try Task.checkCancellation()
             let url = route.url(for: info.downloadURL)
@@ -441,19 +545,30 @@ enum AppUpdateDownloader {
                 let data = try await fetch(url, session: session, route: route, limit: limit,
                                            expectedSize: info.assetSize, onProgress: onProgress)
                 try Task.checkCancellation()
-                let verification = AppUpdateDigest.verify(data, expected: info.digest)
-                switch verification {
-                case .mismatched(let expected, let actual):
-                    let reason = "SHA-256 与发布摘要不符（期望 \(expected.prefix(12))…，实际 \(actual.prefix(12))…）"
+                switch AppUpdateDigest.check(data, info: info) {
+                case .mismatch(let expected, let actual):
+                    sawMismatch = true
+                    let reason = "SHA-256 与发布摘要不符，已拒绝保存（期望 \(expected.prefix(12))…，实际 \(actual.prefix(12))…）"
                     failures.append("\(route.title)：\(reason)")
                     await onRouteFallback(route, reason)
                     continue
-                case .matched(let sha256), .unverified(let sha256):
+                case .manifestDigestMissing(let actual):
+                    sawMismatch = true
+                    let reason = "update.json 清单缺少合法 SHA-256，已拒绝保存（实际 \(actual.prefix(12))…）"
+                    failures.append("\(route.title)：\(reason)")
+                    await onRouteFallback(route, reason)
+                    continue
+                case .matched(let sha256):
                     try Task.checkCancellation()
                     let saved = try save(data, to: destination, documents: documents)
-                    let verified: Bool
-                    if case .matched = verification { verified = true } else { verified = false }
-                    return AppUpdateDownloadResult(fileURL: saved, sha256: sha256, verified: verified,
+                    return AppUpdateDownloadResult(fileURL: saved, sha256: sha256, verified: true,
+                                                   requiresIntegrityConfirmation: false,
+                                                   route: route, byteCount: data.count)
+                case .unverified(let sha256, let requiresConfirmation):
+                    try Task.checkCancellation()
+                    let saved = try save(data, to: destination, documents: documents)
+                    return AppUpdateDownloadResult(fileURL: saved, sha256: sha256, verified: false,
+                                                   requiresIntegrityConfirmation: requiresConfirmation,
                                                    route: route, byteCount: data.count)
                 }
             } catch {
@@ -465,7 +580,8 @@ enum AppUpdateDownloader {
                 await onRouteFallback(route, reason)
             }
         }
-        throw AppUpdateDownloadError.failed("全部下载线路均失败。" + failures.joined(separator: "；"))
+        throw AppUpdateDownloadError.failed("全部下载线路均失败。" + failures.joined(separator: "；")
+            + (sawMismatch ? " 完整性校验未通过，请切换另一条下载线路重试。" : ""))
     }
 
     /// 分块下载单个线路（大小上限 + 进度节流 + 取消）。

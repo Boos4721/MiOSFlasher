@@ -344,4 +344,214 @@ final class AppUpdateTests: XCTestCase {
         let remaining = try fm.contentsOfDirectory(atPath: dir.path).sorted()
         XCTAssertEqual(remaining, ["b.ipa", "c.ipa", "d.ipa", "keep.txt"])
     }
+
+    // MARK: - update.json manifest
+
+    private func manifestJSON(version: String = "1.6.2",
+                              build: Int = 31,
+                              tag: String? = nil,
+                              notes: String = "更新内容\n- 修复 A\nmin-build: 30",
+                              minBuild: Int = 30,
+                              forceUpdate: Bool = false,
+                              digestA: String = String(repeating: "a", count: 64),
+                              digestB: String = String(repeating: "b", count: 64),
+                              badURL: String? = nil) -> Data {
+        let tagValue = tag ?? "v\(version)-build\(build)"
+        let unsigned = "MiOSFlasher-\(version)-build\(build)-unsigned.ipa"
+        let hotspot = "MiOSFlasher-\(version)-build\(build)-adhoc-hotspot.ipa"
+        let urlB = badURL ?? "https://github.com/Boos4721/MiOSFlasher/releases/download/\(tagValue)/\(hotspot)"
+        let json = """
+        {
+          "versionName": "\(version)",
+          "versionCode": \(build),
+          "tag": "\(tagValue)",
+          "releaseNotes": "\(notes.replacingOccurrences(of: "\n", with: "\\n"))",
+          "minBuild": \(minBuild),
+          "forceUpdate": \(forceUpdate),
+          "assets": [
+            {"name": "\(unsigned)", "size": 1000, "sha256": "\(digestA)", "downloadURL": "https://github.com/Boos4721/MiOSFlasher/releases/download/\(tagValue)/\(unsigned)"},
+            {"name": "\(hotspot)", "size": 2000, "sha256": "\(digestB)", "downloadURL": "\(urlB)"}
+          ]
+        }
+        """
+        return Data(json.utf8)
+    }
+
+    func testManifestParsesValidUpdateJSONWithBothAssetsAndMinBuildFields() throws {
+        let manifest = try XCTUnwrap(AppUpdateReleaseParser.parseManifestJSON(manifestJSON()))
+        XCTAssertEqual(manifest.versionName, "1.6.2")
+        XCTAssertEqual(manifest.versionCode, 31)
+        XCTAssertEqual(manifest.tag, "v1.6.2-build31")
+        XCTAssertEqual(manifest.minBuild, 30)
+        XCTAssertFalse(manifest.forceUpdate)
+        XCTAssertEqual(manifest.assets.count, 2)
+        XCTAssertEqual(manifest.assets.map(\.name), [
+            "MiOSFlasher-1.6.2-build31-unsigned.ipa",
+            "MiOSFlasher-1.6.2-build31-adhoc-hotspot.ipa"
+        ])
+        XCTAssertEqual(manifest.assets[1].size, 2000)
+        XCTAssertEqual(manifest.assets[1].sha256, String(repeating: "b", count: 64))
+
+        let tag = try XCTUnwrap(AppUpdateReleaseParser.parseTag("v1.6.2-build31"))
+        let info = try XCTUnwrap(manifest.updateInfo(for: tag))
+        XCTAssertEqual(info.assetName, "MiOSFlasher-1.6.2-build31-adhoc-hotspot.ipa")
+        XCTAssertEqual(info.digest, String(repeating: "b", count: 64))
+        XCTAssertEqual(info.digestSource, .manifest)
+        XCTAssertEqual(info.assetSize, 2000)
+        XCTAssertEqual(info.minimumBuild, 30)
+        XCTAssertTrue(info.isForceUpdate(currentBuild: 29))
+        XCTAssertFalse(info.isForceUpdate(currentBuild: 30))
+        XCTAssertEqual(info.notesSummary, "更新内容\n- 修复 A")
+        XCTAssertEqual(AppUpdateEndpoint.manifestURL(tag: "v1.6.2-build31").absoluteString,
+                       "https://github.com/Boos4721/MiOSFlasher/releases/download/v1.6.2-build31/update.json")
+    }
+
+    func testManifestForceUpdateFlagPromotesMinimumBuildToVersionCode() throws {
+        let manifest = try XCTUnwrap(AppUpdateReleaseParser.parseManifestJSON(
+            manifestJSON(minBuild: 0, forceUpdate: true)))
+        let tag = try XCTUnwrap(AppUpdateReleaseParser.parseTag("v1.6.2-build31"))
+        let info = try XCTUnwrap(manifest.updateInfo(for: tag))
+        XCTAssertTrue(info.forceUpdateFlag)
+        XCTAssertEqual(info.minimumBuild, 31, "forceUpdate=true forces builds below versionCode")
+        XCTAssertTrue(info.isForceUpdate(currentBuild: 30))
+        XCTAssertFalse(info.isForceUpdate(currentBuild: 31))
+
+        let manifestMin = try XCTUnwrap(AppUpdateReleaseParser.parseManifestJSON(
+            manifestJSON(minBuild: 34, forceUpdate: false)))
+        let infoMin = try XCTUnwrap(manifestMin.updateInfo(for: tag))
+        XCTAssertEqual(infoMin.minimumBuild, 34, "explicit minBuild can exceed versionCode")
+        XCTAssertTrue(infoMin.isForceUpdate(currentBuild: 33))
+    }
+
+    func testManifestRejectsMalformedOrTamperedPayloads() {
+        // Missing fields / non-JSON / empty / oversized
+        XCTAssertNil(AppUpdateReleaseParser.parseManifestJSON(Data()))
+        XCTAssertNil(AppUpdateReleaseParser.parseManifestJSON(Data("not json".utf8)))
+        XCTAssertNil(AppUpdateReleaseParser.parseManifestJSON(Data("{\"versionName\":\"1.6.2\"}".utf8)))
+        let oversized = Data(repeating: 0x20, count: AppUpdateEndpoint.maxJSONBytes + 1)
+        XCTAssertNil(AppUpdateReleaseParser.parseManifestJSON(oversized))
+        // Tag/version mismatch
+        XCTAssertNil(AppUpdateReleaseParser.parseManifestJSON(manifestJSON(tag: "v1.6.2-build30")))
+        // Invalid SHA-256 (not 64 hex)
+        XCTAssertNil(AppUpdateReleaseParser.parseManifestJSON(
+            manifestJSON(digestB: "sha256:xyz")))
+        // Tampered downloadURL host/path
+        XCTAssertNil(AppUpdateReleaseParser.parseManifestJSON(
+            manifestJSON(badURL: "https://evil.example/MiOSFlasher-1.6.2-build31-adhoc-hotspot.ipa")))
+        XCTAssertNil(AppUpdateReleaseParser.parseManifestJSON(
+            manifestJSON(badURL: "https://github.com/Boos4721/MiOSFlasher/releases/download/v1.6.2-build31/other.ipa")))
+        // Missing digest entirely
+        let missingDigest = """
+        {"versionName":"1.6.2","versionCode":31,"tag":"v1.6.2-build31","releaseNotes":"",
+         "minBuild":0,"forceUpdate":false,
+         "assets":[{"name":"MiOSFlasher-1.6.2-build31-adhoc-hotspot.ipa","size":10,
+                    "downloadURL":"https://github.com/Boos4721/MiOSFlasher/releases/download/v1.6.2-build31/MiOSFlasher-1.6.2-build31-adhoc-hotspot.ipa"}]}
+        """
+        XCTAssertNil(AppUpdateReleaseParser.parseManifestJSON(Data(missingDigest.utf8)))
+        // Oversized asset
+        let bigSize = String(decoding: manifestJSON(), as: UTF8.self)
+            .replacingOccurrences(of: "\"size\": 2000", with: "\"size\": 999999999")
+        XCTAssertNil(AppUpdateReleaseParser.parseManifestJSON(Data(bigSize.utf8)))
+    }
+
+    func testManifestIsPreferredOverAPIInfo() throws {
+        let tag = try XCTUnwrap(AppUpdateReleaseParser.parseTag("v1.6.2-build31"))
+        let apiInfo = AppUpdateInfo(versionName: "1.6.2", versionCode: 31, tag: tag.canonicalTag,
+                                    releaseNotes: "API notes",
+                                    assetName: tag.assetName,
+                                    downloadURL: tag.downloadURL,
+                                    assetSize: 2000,
+                                    digest: "sha256:" + String(repeating: "a", count: 64))
+        XCTAssertEqual(apiInfo.digestSource, .api)
+
+        let manifest = try XCTUnwrap(AppUpdateReleaseParser.parseManifestJSON(manifestJSON(
+            minBuild: 31, forceUpdate: false, digestB: String(repeating: "c", count: 64))))
+        let resolved = AppUpdateReleaseParser.resolveUpdateInfo(tag: tag, manifest: manifest, apiInfo: apiInfo)
+        XCTAssertEqual(resolved.digestSource, .manifest)
+        XCTAssertEqual(resolved.digest, String(repeating: "c", count: 64))
+        XCTAssertEqual(resolved.assetSize, 2000)
+        XCTAssertEqual(resolved.minimumBuild, 31)
+        XCTAssertEqual(resolved.notesSummary, "更新内容\n- 修复 A")
+
+        // Manifest missing/invalid → falls back to API digest path.
+        XCTAssertEqual(AppUpdateReleaseParser.resolveUpdateInfo(tag: tag, manifest: nil, apiInfo: apiInfo), apiInfo)
+        let mismatchedTag = try XCTUnwrap(AppUpdateReleaseParser.parseTag("v1.6.2-build30"))
+        let wrongManifest = try XCTUnwrap(AppUpdateReleaseParser.parseManifestJSON(manifestJSON()))
+        let fallback = AppUpdateReleaseParser.resolveUpdateInfo(tag: mismatchedTag, manifest: wrongManifest, apiInfo: apiInfo)
+        XCTAssertEqual(fallback.digestSource, .api, "manifest for another tag must not be used")
+
+        // Neither manifest nor API → tag-only info without digest (requires confirmation downstream).
+        let bare = AppUpdateReleaseParser.resolveUpdateInfo(tag: tag, manifest: nil, apiInfo: nil)
+        XCTAssertNil(bare.digest)
+        XCTAssertEqual(bare.digestSource, .none)
+        XCTAssertTrue(bare.requiresIntegrityConfirmation)
+    }
+
+    func testIntegrityCheckMandatoryRejectsMismatchAndFlagsUnverified() {
+        let payload = Data("ipa bytes".utf8)
+        let actual = AppUpdateDigest.sha256Hex(of: payload)
+
+        let manifestInfo = AppUpdateInfo(versionName: "1.6.2", versionCode: 31, tag: "v1.6.2-build31",
+                                         releaseNotes: "", assetName: "a.ipa",
+                                         downloadURL: URL(string: "https://github.com/Boos4721/MiOSFlasher/releases/download/v1.6.2-build31/a.ipa")!,
+                                         assetSize: payload.count,
+                                         digest: String(repeating: "0", count: 64),
+                                         digestSource: .manifest)
+        if case .mismatch(let expected, let got) = AppUpdateDigest.check(payload, info: manifestInfo) {
+            XCTAssertEqual(expected, String(repeating: "0", count: 64))
+            XCTAssertEqual(got, actual)
+        } else {
+            XCTFail("manifest digest mismatch must hard-reject")
+        }
+        let matchedInfo = AppUpdateInfo(versionName: "1.6.2", versionCode: 31, tag: "v1.6.2-build31",
+                                        releaseNotes: "", assetName: "a.ipa",
+                                        downloadURL: manifestInfo.downloadURL,
+                                        assetSize: payload.count, digest: actual,
+                                        digestSource: .manifest)
+        XCTAssertEqual(AppUpdateDigest.check(payload, info: matchedInfo), .matched(sha256: actual))
+
+        // API digest mismatch also rejects.
+        let apiMismatch = AppUpdateInfo(versionName: "1.6.2", versionCode: 31, tag: "v1.6.2-build31",
+                                        releaseNotes: "", assetName: "a.ipa",
+                                        downloadURL: manifestInfo.downloadURL,
+                                        assetSize: payload.count,
+                                        digest: String(repeating: "1", count: 64))
+        if case .mismatch = AppUpdateDigest.check(payload, info: apiMismatch) {} else {
+            XCTFail("API digest mismatch must reject")
+        }
+
+        // Neither manifest nor API digest → explicit unverified requiring confirmation.
+        let noDigest = AppUpdateInfo(versionName: "1.6.2", versionCode: 31, tag: "v1.6.2-build31",
+                                     releaseNotes: "", assetName: "a.ipa",
+                                     downloadURL: manifestInfo.downloadURL)
+        XCTAssertEqual(AppUpdateDigest.check(payload, info: noDigest),
+                       .unverified(sha256: actual, requiresConfirmation: true))
+        XCTAssertTrue(noDigest.requiresIntegrityConfirmation)
+
+        // Defensive: manifest source without digest is never silently accepted.
+        let brokenManifest = AppUpdateInfo(versionName: "1.6.2", versionCode: 31, tag: "v1.6.2-build31",
+                                           releaseNotes: "", assetName: "a.ipa",
+                                           downloadURL: manifestInfo.downloadURL,
+                                           digestSource: .manifest)
+        XCTAssertEqual(AppUpdateDigest.check(payload, info: brokenManifest),
+                       .manifestDigestMissing(actual: actual))
+    }
+
+    func testCacheRoundTripPreservesManifestDigestSourceAndForceFields() {
+        let defaults = suite()
+        let store = AppUpdateStore(defaults: defaults)
+        let t0 = Date(timeIntervalSince1970: 1_800_000_000)
+        let info = AppUpdateInfo(versionName: "1.6.2", versionCode: 31, tag: "v1.6.2-build31",
+                                 releaseNotes: "",
+                                 assetName: "MiOSFlasher-1.6.2-build31-adhoc-hotspot.ipa",
+                                 downloadURL: URL(string: "https://github.com/Boos4721/MiOSFlasher/releases/download/v1.6.2-build31/MiOSFlasher-1.6.2-build31-adhoc-hotspot.ipa")!,
+                                 assetSize: 100, digest: String(repeating: "d", count: 64),
+                                 digestSource: .manifest, manifestMinBuild: 30, manifestForceUpdate: true)
+        store.saveCache(info, at: t0)
+        let cached = store.cachedInfo(now: t0.addingTimeInterval(60))
+        XCTAssertEqual(cached?.digestSource, .manifest)
+        XCTAssertEqual(cached?.minimumBuild, 31)
+        XCTAssertEqual(cached?.forceUpdateFlag, true)
+        XCTAssertEqual(cached, info)
+    }
 }

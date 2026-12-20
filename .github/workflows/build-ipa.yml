@@ -5,6 +5,11 @@ on:
     branches: [main]
     tags: ["v*"]
   workflow_dispatch:
+    inputs:
+      backfill_tag:
+        description: "Existing release tag to backfill update.json (leave empty to run the build)"
+        required: false
+        default: ""
 
 permissions:
   contents: write
@@ -15,6 +20,7 @@ env:
 
 jobs:
   build:
+    if: github.event_name != 'workflow_dispatch' || github.event.inputs.backfill_tag == ''
     runs-on: macos-15
     timeout-minutes: 40
     steps:
@@ -220,6 +226,20 @@ jobs:
           NOTES="docs/release-notes-${GITHUB_REF_NAME}.md"; if [ -f "$NOTES" ]; then cp "$NOTES" /tmp/release-notes.md; else python3 .github/scripts/upstream_assets.py release-notes --manifest assets.json > /tmp/release-notes.md; fi
           cat /tmp/release-notes.md
 
+      - name: Generate update.json manifest
+        if: startsWith(github.ref, 'refs/tags/')
+        run: |
+          set -euo pipefail
+          python3 .github/scripts/update_manifest.py generate \
+            --tag "${GITHUB_REF_NAME}" \
+            --version "${APP_VERSION}" \
+            --build "${BUILD_NUMBER}" \
+            --notes-file /tmp/release-notes.md \
+            --out out/update.json \
+            --asset "out/MiOSFlasher-${APP_VERSION}-build${BUILD_NUMBER}-unsigned.ipa" \
+            --asset "adhoc-hotspot/MiOSFlasher-${APP_VERSION}-build${BUILD_NUMBER}-adhoc-hotspot.ipa"
+          cat out/update.json
+
       - name: Attach to GitHub Release
         if: startsWith(github.ref, 'refs/tags/')
         uses: softprops/action-gh-release@v2
@@ -228,3 +248,65 @@ jobs:
           files: |
             out/MiOSFlasher-${{ env.APP_VERSION }}-build${{ env.BUILD_NUMBER }}-unsigned.ipa
             adhoc-hotspot/MiOSFlasher-${{ env.APP_VERSION }}-build${{ env.BUILD_NUMBER }}-adhoc-hotspot.ipa
+            out/update.json
+
+  backfill_update_manifest:
+    if: github.event_name == 'workflow_dispatch' && github.event.inputs.backfill_tag != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Backfill update.json into existing release (idempotent, IPAs untouched)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.inputs.backfill_tag }}
+          REPOSITORY: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          WORK="$(mktemp -d)"
+          echo "==> 目标 release: ${TAG}"
+          gh api "repos/${REPOSITORY}/releases/tags/${TAG}" > "$WORK/release.json"
+          python3 - "$WORK/release.json" "$WORK" <<'PY'
+          import json
+          import pathlib
+          import sys
+
+          release = json.loads(pathlib.Path(sys.argv[1]).read_text(encoding="utf-8"))
+          work = pathlib.Path(sys.argv[2])
+          (work / "body.md").write_text(release.get("body") or "", encoding="utf-8")
+          assets = release.get("assets") or []
+          update_assets = [a for a in assets if a.get("name") == "update.json"]
+          (work / "update_asset_id.txt").write_text(str(update_assets[0]["id"]) if update_assets else "")
+          ipa_names = [a["name"] for a in assets if str(a.get("name", "")).lower().endswith(".ipa")]
+          (work / "ipa_names.txt").write_text("\n".join(ipa_names))
+          print("existing assets:", [a.get("name") for a in assets])
+          if len(ipa_names) < 2:
+              print(f"::error::release 需要至少两个 IPA 资产，实际: {ipa_names}")
+              raise SystemExit(1)
+          PY
+          mkdir -p "$WORK/assets"
+          gh release download "$TAG" --repo "$REPOSITORY" --pattern '*.ipa' --dir "$WORK/assets"
+          ASSET_ARGS=()
+          while IFS= read -r name; do
+            if [ -n "$name" ]; then
+              test -f "$WORK/assets/$name" || { echo "::error::缺少已下载资产 $name"; exit 1; }
+              ASSET_ARGS+=(--asset "$WORK/assets/$name")
+            fi
+          done < "$WORK/ipa_names.txt"
+          python3 .github/scripts/update_manifest.py generate \
+            --tag "$TAG" \
+            --notes-file "$WORK/body.md" \
+            --out "$WORK/update.json" \
+            "${ASSET_ARGS[@]}"
+          # 只替换 update.json（若已存在），绝不触碰已有 IPA 资产。
+          ASSET_ID="$(cat "$WORK/update_asset_id.txt")"
+          if [ -n "$ASSET_ID" ]; then
+            gh api -X DELETE "repos/${REPOSITORY}/releases/assets/${ASSET_ID}"
+          fi
+          gh release upload "$TAG" "$WORK/update.json" --repo "$REPOSITORY"
+          echo "==> 已验证 release 资产："
+          gh release view "$TAG" --repo "$REPOSITORY" --json assets --jq '.assets[].name'
