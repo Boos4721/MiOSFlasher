@@ -60,6 +60,7 @@ struct FlashHomeView: View {
 struct ConnectionCard: View {
     @EnvironmentObject private var model: AppModel
     @State private var confirmClearKeys = false
+    @State private var confirmForgetMyCar = false
 
     private var filtered: [DiscoveredDevice] {
         model.showAllDevices ? model.devices : model.devices.filter { $0.looksLikeNinebot }
@@ -111,9 +112,12 @@ struct ConnectionCard: View {
             if !filtered.isEmpty {
                 VStack(spacing: 8) {
                     ForEach(filtered.prefix(14)) { device in
-                        DeviceRow(device: device, disabled: model.busy || model.operation != .idle) {
-                            model.connect(device)
-                        }
+                        DeviceRow(device: device,
+                                  isMine: VehicleMemory.matches(advertisedName: device.name,
+                                                                rememberedSerial: model.rememberedVehicleSerial),
+                                  disabled: model.busy || model.operation != .idle,
+                                  onConnect: { model.connect(device) },
+                                  onForget: { model.forgetRememberedVehicle() })
                     }
                 }
             } else if model.scanning {
@@ -131,6 +135,8 @@ struct ConnectionCard: View {
                 .background(RoundedRectangle(cornerRadius: Layout.innerRadius, style: .continuous).fill(Palette.surfaceInset))
                 .overlay(RoundedRectangle(cornerRadius: Layout.innerRadius, style: .continuous).stroke(Palette.border, lineWidth: 1))
             }
+
+            rememberedVehiclePanel
 
             if let identity = model.identity {
                 InsetPanel {
@@ -198,6 +204,61 @@ struct ConnectionCard: View {
             Button("清除 \(model.savedKeyCount) 把密钥", role: .destructive) { model.clearSavedKeys() }
             Button("取消", role: .cancel) {}
         }
+        .confirmationDialog("忘记我的车？之后扫描时不再置顶或自动连接，配对密钥不受影响。",
+                            isPresented: $confirmForgetMyCar, titleVisibility: .visible) {
+            Button("忘记我的车", role: .destructive) { model.forgetRememberedVehicle() }
+            Button("取消", role: .cancel) {}
+        }
+    }
+
+    private var rememberedVehiclePanel: some View {
+        InsetPanel {
+            VStack(alignment: .leading, spacing: 9) {
+                HStack(spacing: 6) {
+                    Image(systemName: "pin.fill")
+                        .font(.caption.weight(.semibold))
+                        .foregroundColor(Palette.toneA)
+                    Text("我的车")
+                        .font(.footnote.weight(.semibold))
+                        .foregroundColor(Palette.text)
+                    Spacer(minLength: 4)
+                    if model.rememberedVehicleSerial != nil {
+                        StatusBadge(text: "已记住", icon: "checkmark.circle.fill", color: Palette.toneA)
+                    } else {
+                        StatusBadge(text: "未记住", color: Palette.muted)
+                    }
+                }
+                if let serial = model.rememberedVehicleSerial {
+                    KeyValueRow(key: "车辆 SN", value: serial, copyable: true)
+                } else {
+                    Text("连接并识别车辆后会自动记住车架号（仅保存 SN，不保存密钥）；再次扫描时置顶并显示「我的车」。")
+                        .font(.caption)
+                        .foregroundColor(Palette.textSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Toggle(isOn: Binding(get: { model.autoConnectRememberedVehicle },
+                                     set: { model.setAutoConnectRememberedVehicle($0) })) {
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text("自动连接我的车")
+                            .font(.footnote.weight(.medium))
+                            .foregroundColor(Palette.text)
+                        Text("默认关闭。开启后扫描到已记住的 SN 时自动连接并尝试自动登录；其他操作进行中时不会抢占。")
+                            .font(.caption2)
+                            .foregroundColor(Palette.textSecondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                .tint(Palette.toneA)
+                .disabled(model.rememberedVehicleSerial == nil)
+                .accessibilityLabel("自动连接我的车")
+
+                if model.rememberedVehicleSerial != nil {
+                    AppButton(title: "忘记我的车", icon: "pin.slash", tone: .danger, compact: true, expand: false) {
+                        confirmForgetMyCar = true
+                    }
+                }
+            }
+        }
     }
 
     private var versionBanner: some View {
@@ -214,27 +275,35 @@ struct ConnectionCard: View {
 
 private struct DeviceRow: View {
     let device: DiscoveredDevice
+    var isMine: Bool = false
     let disabled: Bool
     let onConnect: () -> Void
+    var onForget: (() -> Void)? = nil
 
     var body: some View {
         HStack(spacing: 10) {
             ZStack {
                 RoundedRectangle(cornerRadius: 9, style: .continuous)
-                    .fill(Palette.toneB.opacity(0.14))
-                Image(systemName: "bluetooth")
+                    .fill((isMine ? Palette.toneA : Palette.toneB).opacity(0.14))
+                Image(systemName: isMine ? "pin.fill" : "bluetooth")
                     .font(.system(size: 13, weight: .semibold))
-                    .foregroundColor(Palette.toneB)
+                    .foregroundColor(isMine ? Palette.toneA : Palette.toneB)
             }
             .frame(width: 32, height: 32)
             .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
-                Text(device.name.isEmpty ? "(无名称)" : device.name)
-                    .font(.system(.subheadline, design: .monospaced).weight(.semibold))
-                    .foregroundColor(Palette.text)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.62)
-                    .truncationMode(.middle)
+                HStack(spacing: 6) {
+                    Text(device.name.isEmpty ? "(无名称)" : device.name)
+                        .font(.system(.subheadline, design: .monospaced).weight(.semibold))
+                        .foregroundColor(Palette.text)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.62)
+                        .truncationMode(.middle)
+                    if isMine {
+                        StatusBadge(text: "我的车", icon: "pin.fill", color: Palette.toneA, filled: true)
+                            .layoutPriority(1)
+                    }
+                }
                 Text(device.modelName ?? (device.looksLikeNinebot ? "九号设备（连接后读取 SN）" : "非九号设备"))
                     .font(.caption2)
                     .foregroundColor(Palette.textSecondary)
@@ -256,7 +325,15 @@ private struct DeviceRow: View {
         .padding(.horizontal, 10)
         .padding(.vertical, 8)
         .background(RoundedRectangle(cornerRadius: Layout.innerRadius, style: .continuous).fill(Palette.surfaceInset))
-        .overlay(RoundedRectangle(cornerRadius: Layout.innerRadius, style: .continuous).stroke(Palette.border, lineWidth: 1))
+        .overlay(RoundedRectangle(cornerRadius: Layout.innerRadius, style: .continuous)
+            .stroke(isMine ? Palette.toneA.opacity(0.5) : Palette.border, lineWidth: isMine ? 1.4 : 1))
+        .contextMenu {
+            if isMine, let onForget = onForget {
+                Button(role: .destructive, action: onForget) {
+                    Label("忘记我的车", systemImage: "pin.slash")
+                }
+            }
+        }
     }
 }
 

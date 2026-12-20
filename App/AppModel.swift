@@ -222,6 +222,8 @@ final class AppModel: ObservableObject {
     @Published var mtus = "-"
     @Published var busy = false
     @Published var savedKeyCount = 0
+    @Published var rememberedVehicleSerial: String?
+    @Published var autoConnectRememberedVehicle = false
 
     // MARK: Wi-Fi
     @Published var wifiInfo: TftWifiInfo?
@@ -270,6 +272,8 @@ final class AppModel: ObservableObject {
     // MARK: internals
     private let session = VehicleSession()
     private let keyStore = PairingKeyStore()
+    private let vehicleMemory = VehicleMemoryStore()
+    private var autoConnectAttemptedSerial: String?
     private var flashToken: CancelToken?
     private var gate = OperationGate()
     private var cooldownTask: Task<Void, Never>?
@@ -327,7 +331,7 @@ final class AppModel: ObservableObject {
             Task { @MainActor in self?.statusText = message }
         }
         session.onDevices = { [weak self] list in
-            Task { @MainActor in self?.devices = list }
+            Task { @MainActor in self?.handleDiscoveredDevices(list) }
         }
         session.onIdentity = { [weak self] identity in
             Task { @MainActor in self?.handleIdentity(identity) }
@@ -346,6 +350,8 @@ final class AppModel: ObservableObject {
         }
         session.start()
         savedKeyCount = keyStore.count()
+        rememberedVehicleSerial = vehicleMemory.rememberedSerial
+        autoConnectRememberedVehicle = vehicleMemory.autoConnectEnabled
         log("miosflasher iOS v1.6.1 初始化完成")
         log(AppModel.hasBundledMios
             ? "内置固件 #1: mios-tft.bin (\(AppModel.miosAsset.expectedSize) B)"
@@ -790,10 +796,52 @@ final class AppModel: ObservableObject {
             return
         }
         devices = []
+        autoConnectAttemptedSerial = nil
         session.startScan()
         scanning = true
         statusText = "正在扫描附近九号车辆..."
         statusColor = Palette.blue
+    }
+
+    /// 设备列表更新：把「我的车」置顶；自动连接开启且操作互斥锁空闲时自动连接并尝试自动登录。
+    private func handleDiscoveredDevices(_ list: [DiscoveredDevice]) {
+        devices = VehicleMemory.pinOrder(list,
+                                         advertisedName: { $0.name },
+                                         rememberedSerial: rememberedVehicleSerial)
+        guard let serial = VehicleMemory.shouldAutoConnect(autoConnectEnabled: autoConnectRememberedVehicle,
+                                                           rememberedSerial: rememberedVehicleSerial,
+                                                           advertisedNames: list.map(\.name),
+                                                           isIdle: operation == .idle && !busy && identity == nil && !authenticated,
+                                                           alreadyAttempted: autoConnectAttemptedSerial == rememberedVehicleSerial) else {
+            return
+        }
+        guard let device = list.first(where: { VehicleMemory.matches(advertisedName: $0.name, rememberedSerial: serial) }) else {
+            return
+        }
+        autoConnectAttemptedSerial = serial
+        log("检测到「我的车」\(serial)，按开关设置自动连接...")
+        connect(device)
+    }
+
+    private func rememberVehicle(_ serial: String) {
+        guard let normalized = VehicleMemory.normalizeSerial(serial) else { return }
+        guard vehicleMemory.rememberedSerial != normalized else { return }
+        vehicleMemory.rememberedSerial = normalized
+        rememberedVehicleSerial = normalized
+        log("已记住我的车: \(normalized)")
+    }
+
+    func forgetRememberedVehicle() {
+        vehicleMemory.rememberedSerial = nil
+        rememberedVehicleSerial = nil
+        autoConnectAttemptedSerial = nil
+        log("已忘记我的车，扫描到该车辆时不再置顶或自动连接")
+    }
+
+    func setAutoConnectRememberedVehicle(_ enabled: Bool) {
+        vehicleMemory.autoConnectEnabled = enabled
+        autoConnectRememberedVehicle = enabled
+        log(enabled ? "已开启「自动连接我的车」" : "已关闭「自动连接我的车」")
     }
 
     func connect(_ device: DiscoveredDevice) {
@@ -875,6 +923,7 @@ final class AppModel: ObservableObject {
     private func handleIdentity(_ identity: VehicleIdentity) {
         self.identity = identity
         busy = false
+        rememberVehicle(identity.serial)
         if let saved = keyStore.load(identifier: identity.serial), identity.savedKeyOnVehicle {
             log("检测到本机已保存密钥，尝试自动认证...")
             Task {
