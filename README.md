@@ -27,10 +27,10 @@
 
 ### 主题
 - **一键启用主题**：先经过只读体检并显式确认，再自动切内置 → 上传 → 激活新槽位 → 验证，不用再手动腾槽位。
-- **NTM 主题模拟器**：内置离线模拟器，刷之前先在手机上预览主题的驾驶舱、Boost、倒车、充电、来电、导航、音量 HUD、设置/音乐/电量/电话页与夜间模式等全部场景，可调车速、档位、电量、天气、昼夜等遥测。
+- **NTM 主题模拟器**：内置离线模拟器，刷之前先在手机上预览主题的驾驶舱、Boost、换挡、倒车、充电、来电、导航、音量 HUD、设置/音乐/电量/电话页与夜间模式等全部场景，可调车速、档位（P/R/H/A/E/D/S/X1/X2）、电量、天气、昼夜等遥测；主题载入后自动播放 PROG_BOOT 开机动画（2.80s 后交接驾驶舱，可点击画面/跳过），提供开机 / 关机黑屏待机 / 待机充电电源控制，设置页编辑按钮向主题发送真实 0→1→0 确认脉冲。
 - **EXT281 日夜默认（N1）**：模拟器打开时默认跟随手机本地时间，19:00–07:00 为夜间（0），其余白天（1）；一旦手动切换日夜开关，本次模拟器会话内保持你的选择，重新打开才恢复跟随时间；昼夜开关旁始终显示「当前：白天/夜间配色」与「跟随本地时间 / 已手动选择」。一键巡览新增「夜间模式」场景，自动展示白天 → 夜间 → 白天切换。
 - **A/B 对比（N2）**：主题卡片 `⋯` 菜单「与…对比」（选择 B），或模拟器内「对比 · 选择主题 B」按钮；双 WKWebView 引擎锁定同一遥测（巡览、底栏、输入注入、手势同步驱动两侧），画布左右分屏，中间可拖动分隔线（手柄区域优先于手势驾驶，其余区域手势照常）；若双引擎掉帧（持续低于 20fps）自动降级为 B 侧 15fps 固定步长帧捕获。
-- **预览巡览与 MP4 导出（F7）**：一键巡览 16 个场景（共 48 秒），可导出 854×480 @30fps H.264 MP4（固定步长确定性渲染、可选烧录场景字幕、进度/取消/分享/保存到相册）。
+- **预览巡览与 MP4 导出（F7）**：一键巡览 17 个场景（共 52 秒，新增「开机动画」为第 0 幕、倒车幕 4 秒、换挡幕展示 A→E→D→S→X1→X2 再到减速回 D），可导出 854×480 @30fps H.264 MP4（固定步长确定性渲染、可选烧录场景字幕、进度/取消/分享/保存到相册）。
 - **主题体检矩阵（F5）**：一键体检任意主题（内置/本地），跑共享向量矩阵（`App/Resources/Simulator/health_matrix.json`）并用帧统计检测空白帧、缺失底栏页面、渲染耗时离群与 JS 错误；仅启发式警告，永不阻止导入/刷写。
 - **分享主题（build32）**：主题卡片 `⋯` 菜单「分享主题」或模拟器分享按钮；支持匿名直链上传（catbox / litterbox / 0x0.st，自动回退、逐线路状态、进度与取消）与粘贴 HTTPS 直链两种模式生成二维码卡片（EVA 橙 + NERV 青，日夜主题），可保存到相册 / 系统分享 / 复制链接 / 复制直链，并保留最近 50 条「最近分享」历史。
 - **主题分享接收（W3 + build32 加固）**：`miosflasher://theme?url=<https-url>&sha256=<hex>&name=<enc>` 扫码/粘贴/打开深链；仅允许 HTTPS，下载上限 1088 KB，带 `sha256` 时强制比对（不匹配硬拒绝），校验 NTM1 并展示 SHA-256 / 大小 / 名称，显式确认后才导入，绝不自动启用或刷写。
@@ -52,7 +52,7 @@
 - **日夜主题**：跟随系统 / 浅色 / 深色三档，EVA 橙 + NERV 青双色体系。
 - **日志可导出**：脱敏后的日志一键导出为 `.txt` 分享，方便反馈问题（含刷前体检逐项结论）。
 - **自动同步上游**：CI 每天检查上游固件新版，自动同步固件与主题、跑全量测试、发布新 Release（见「自动同步」）。
-- **应用内更新检查（build31）**：启动时自动检查 GitHub Releases（默认开启，24 小时节流），发现新版本弹出更新提示（下载更新 / 稍后 / 忽略此版本）；支持强制更新标记；下载线路可选（GitHub / gh-proxy.com 默认 / github.tbap.top / ghm.078465.xyz / cdn.gh-proxy.org）并自动回退；下载后校验 SHA-256 并保存到 `Documents/Updates`，IPA 需自签安装（见「应用内更新检查」）。
+- **应用内更新检查（build31 + build32 完整性加固）**：启动时自动检查 GitHub Releases（默认开启，24 小时节流），发现新版本弹出更新提示（下载更新 / 稍后 / 忽略此版本）；支持强制更新标记；优先读取 Release 资产 `update.json` 清单（含两个 IPA 的 SHA-256、minBuild、forceUpdate），缺失/无效时回退 GitHub API digest；下载线路可选（GitHub / gh-proxy.com 默认 / github.tbap.top / ghm.078465.xyz / cdn.gh-proxy.org）并自动回退；清单或 API 摘要校验不一致硬拒绝并提示切换线路，无摘要时弹出「无法校验完整性」要求二次确认，绝不静默跳过；保存在 `Documents/Updates`，IPA 需自签安装（见「应用内更新检查」）。
 
 ---
 
@@ -107,7 +107,25 @@ Release 说明里会标注该版本对应的上游固件版本与资产 SHA-256�
 - 打开模拟器时 EXT281 默认跟随手机本地时间：**19:00–07:00 为夜间（0）**，其余时间白天（1）。
 - 一旦手动拨动「白天模式（EXT281）」开关，本次模拟器会话内保持用户选择（不再被时间覆盖）；关闭并重新打开模拟器后恢复跟随本地时间。
 - 开关旁始终显示当前配色标签（「当前：白天配色 / 当前：夜间配色」）以及状态（「跟随本地时间 · 19:00–07:00 夜间」或「已手动选择」）。
-- 一键预览巡览包含 16 个场景（含新增「夜间模式」），该场景演示 EXT281 白天 → 夜间 → 回到白天的切换；MP4 导出总时长相应为 48 秒（1440 帧 @30fps）。
+- 一键预览巡览包含 17 个场景（含第 0 幕「开机动画」与「夜间模式」），夜间模式场景演示 EXT281 白天 → 夜间 → 回到白天的切换；MP4 导出总时长相应为 52 秒（1560 帧 @30fps）。
+
+### 开机动画与电源控制（build32）
+- 主题载入成功后自动播放 `PROG_BOOT`（固件真实 2.80s 计时，VM 每帧推进 `NR_BOOT_TIME`），到时自动交接驾驶舱；「重新开机」与电源控制「开机」按钮会重置 VM 并重新播放。
+- 开机播放期间画布底部显示「点击画面跳过开机动画」遮罩，点画布或「跳过」按钮立即跳到驾驶舱（重置主题状态，不残留半截开机画面）。
+- 电源控制组：**开机**（播放开机动画）、**关机**（黑屏待机，不执行任何主题程序）、**待机充电**（`charging=1` + `standby_charging=1`，进入 `PROG_CHARGE` 待机充电态；主题无 `FLAG_HAS_CHARGE` 时显示占位文案）。
+- 选项对齐 Python `render_frame(..., power_on=)` 语义：`powerOn` 仅表示是否处于开机（非待机）状态；`standby` / `standby_charging` 决定进入 `PROG_CHARGE`；`powerOff` 另用于关机黑屏。vm.js 在开机结束或跳过时通过 `bootComplete` 消息通知宿主清除遮罩。
+
+### 档位与功率语义（build32）
+- 档位选择器顺序固定为 **P R H A E D S X1 X2**，严格对应固件 ABI `NR_GEAR_ID`：0=P/H、1=A、2=E、3=D、4=S、5=X1、6=X2；R 仍通过 `EXT198 reverse_state`（`GEAR_ID` 保持 3、`READY=1`），`ready=1` 适用于 A/E/D/S/X1/X2。
+- 每档功率/氮气语义：A 空挡无驱动功率（0 W）、E 低功率（0.55×）、D 正常（1.0×）、S 高功率（1.35×）、X1/X2 氮气档（额外 +800 W，`nos_pct=100`；X1 就绪 `nitro_act=0`，X2 触发 `nitro_act=1`）；R 为低速蠕行（0.5×）。
+- ABI 目前只有 0..6 七个档位键，**没有 C/F 档**；代码在 `ThemeSimulatorGear` / `ThemeSimulatorBridge.telemetry` 预留扩展点，等待 Pure 确认真实映射后再接入，未自行发明映射。健康矩阵 `gear` 向量同步为 P/A/E/D/S/R/H/X1/X2（56 项）。
+
+### 设置页编辑脉冲与共享设置目录（build32）
+- 固件 `SET_DEFS`（20 行 × 4 类）提取到共享资源 `App/Resources/Simulator/settings_defs.json`（单一事实来源）：Swift `ThemeSimulatorSettingsCatalog`（模拟器设置面板）解码该 JSON，`ThemeSimulatorEngine` 在页面启动时把它注入 vm.js（`setSettingsCatalog`）供 VM 的 `EXT_SET_ROW_*` / `DYN_SET_ROW_*` 使用；健康矩阵共用同一 `Simulator` 资源目录。
+- 类目与行号与固件完全一致（`EXT_SET_CAT`/`EXT_SET_ROW`/`EXT_SET_ROW_IN_CAT` 对应 cat3 仪表设置全局行 14/16/17/19，即类内第 0/2/3/5 行）。
+- 「编辑」按钮不再只是切换本地开关：点击后递增 `settingsEditPulse` 令牌，经桥接选项 `setEditPulse` 送入 vm.js；VM 将令牌变化转为 `set_edit=1` 保持恰好一帧（主题在 `EXT_SET_EDIT` 上升沿触发），下一帧恢复 `set_edit=0`，等价于 Python sweep 的 `set_edit=1` 一帧后 `0`。
+- 设置面板底部显示当前行的一行提示：`编辑将向主题发送确认脉冲 · <settings_defs.json 中的行语义>`（通用机制，不硬编码主题名；例如 背景风格 → 确认主色调语义，氮气触发延时 → 确认副色调语义）。
+- 使用 Pure Minimal 包逐帧验证：背景风格编辑 → 主色调（齿轮/Dock 卡片等）橙→红；氮气触发延时 → 副色调（SYNC 百分比）青→蓝；主题风格 → 外观深色↔浅色整屏切换；退出设置 → 胎压开关翻转。
 
 ### A/B 对比（N2）
 - **入口**：
@@ -258,6 +276,35 @@ Release 说明里会标注该版本对应的上游固件版本与资产 SHA-256�
 - 成功结果缓存 7 天（UserDefaults，含版本、摘要、标签与原始发布说明）；检查失败时显示缓存版本状态。
 - 自动检查默认开启，成功检查后 24 小时内不重复自动检查（持久化上次检查时间）；手动「检查更新」不受节流限制。
 
+### `update.json` 清单（build32）
+
+每个 Release 额外上传 `update.json` 资产（与 IPA 同目录，可走相同下载线路）：
+
+```json
+{
+  "versionName": "1.6.2",
+  "versionCode": 32,
+  "tag": "v1.6.2-build32",
+  "releaseNotes": "更新内容摘要（前 6 行可读文本）",
+  "minBuild": 32,
+  "forceUpdate": false,
+  "assets": [
+    { "name": "MiOSFlasher-1.6.2-build32-adhoc-hotspot.ipa", "size": 12345678,
+      "sha256": "<64 hex>", "downloadURL": "https://github.com/Boos4721/MiOSFlasher/releases/download/v1.6.2-build32/MiOSFlasher-1.6.2-build32-adhoc-hotspot.ipa" },
+    { "name": "MiOSFlasher-1.6.2-build32-unsigned.ipa", "size": 12340000,
+      "sha256": "<64 hex>", "downloadURL": "https://github.com/Boos4721/MiOSFlasher/releases/download/v1.6.2-build32/MiOSFlasher-1.6.2-build32-unsigned.ipa" }
+  ]
+}
+```
+
+- 检查流程：先解析最新 tag（API 直连/代理 → releases/latest 重定向），再按下载线路回退顺序请求 `https://github.com/Boos4721/MiOSFlasher/releases/download/<tag>/update.json`；清单有效且 tag/版本/SHA-256/大小/downloadURL 校验通过时**优先于 API 结果**。
+- 清单缺失、解析失败或与目标 tag 不一致 → 回退 GitHub Releases API 的 asset `digest` 路径（仍可选 releases/latest 仅构造下载地址）。
+- 清单提供摘要 → 下载后 SHA-256 **强制校验**，不一致直接拒绝保存并自动尝试下一线路；全部线路失败时提示切换线路重试。
+- 清单与 API 均无摘要 → 下载后进入「无法校验完整性」确认态，必须由用户二次选择「仍然保留（自行承担风险）」或「删除未校验文件」，绝不静默通过；未确认前不提供分享入口。
+- `minBuild > 0` 时低于该 build 的客户端强制更新；`forceUpdate=true` 等价于强制到该 Release 的 versionCode；与 Release 说明中的 `min-build:` / `[force]` 取较大值。
+- CI：tag 构建在生成 Release 说明后由 `.github/scripts/update_manifest.py generate` 计算两个 IPA 的 SHA-256/大小并生成 `update.json`，随两个 IPA 一起作为 Release 资产上传（保留原有说明文件优先 `docs/release-notes-<tag>.md`、否则上游脚本生成的说明与资产哈希表）。
+- 历史 Release 回填：在 Actions 手动运行 `Build IPA`，把 `backfill_tag` 填为已有 tag（如 `v1.6.2-build31`）；`backfill_update_manifest` 任务只下载该 Release 现有 IPA、计算 SHA-256、生成 `update.json` 并仅替换同名 `update.json` 资产（若已存在先删除该资产再上传），不触碰任何已有 IPA 资产，可安全重复执行。
+
 ### 强制更新标记（Release 说明约定）
 
 在 GitHub Release 的正文里**单独一行**写入以下任一标记（可在列表项、加粗或行内代码中）：
@@ -288,7 +335,7 @@ min-build: 32
 - 用户可在「关于与更新 → 下载线路」或下载页内选择首选线路（持久化）；下载按「首选线路 + 其余线路按定义顺序」依次尝试。
 - 代理 URL 构造：`proxyBase + "/" + 原始 GitHub URL`（只改写 `github.com` / `raw.githubusercontent.com`；其他 host 保持原样）。
 - 分块下载带 150ms 进度节流、已收/总大小显示、大小上限（128 MiB，且不超过发布声明大小）、超限即中断与取消支持；单线路失败或 SHA-256 不符时自动尝试下一线路。
-- 下载完成后计算 SHA-256：发布提供 `digest` 时必须一致（不一致则该线路视为失败并回退/报错）；未提供时记录并展示实际哈希、提示未比对。
+- 下载完成后计算 SHA-256：清单或发布 `digest` 提供摘要时必须一致（不一致则拒绝保存，该线路视为失败并自动回退/报错）；两者都未提供摘要时展示实际哈希并要求二次确认「无法校验完整性」。
 - 保存到 `Documents/Updates/`（「文件」App → 我的 iPhone → MIOS Flasher → Updates 可见，保留最近 3 份 IPA），提供分享/导出入口。
 
 ### 自签说明（诚实文案）
@@ -311,7 +358,7 @@ min-build: 32
 1. `sync-upstream` 工作流每天检查上游最新 Release；
 2. 发现新版本 → 下载 APK → 提取 `assets/` 中的固件与三套主题 → 计算 SHA-256 更新清单；
 3. 跑全量协议测试（含新固件校验用例，**任何失败或跳过都会中止发布**并开 Issue）；
-4. 测试全绿 → 提交、打 tag `v<上游版本>-build<N>` → 构建两个 IPA → 发布 Release，说明中附上游版本与资产哈希表。
+4. 测试全绿 → 提交、打 tag `v<上游版本>-build<N>` → 构建两个 IPA 与 `update.json` 清单 → 发布 Release，说明中附上游版本与资产哈希表。
 
 仓库 Git 历史**不包含**第三方固件/主题二进制；CI 构建时临时从上游下载并打入 IPA。你也可以按下面「自己编译」用本地资产构建。
 
