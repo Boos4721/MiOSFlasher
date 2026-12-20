@@ -1436,7 +1436,8 @@ final class AppModel: ObservableObject {
                             let speed = Int(progress.bytesPerSecond / 1024.0)
                             let remaining = progress.totalPackets - progress.packetIndex
                             let rate = progress.bytesPerSecond > 0 ? Double(remaining) * 128.0 / progress.bytesPerSecond : 0
-                            self.flashStats = "进度: \(progress.percent)% (\(progress.packetIndex)/\(progress.totalPackets)) | 速率: \(speed) KB/s | 剩余: \(String(format: "%.1f", rate)) s"
+                            let retransmitTag = progress.isRetransmitting ? " | 重传中" : ""
+                            self.flashStats = "进度: \(progress.percent)% (\(progress.packetIndex)/\(progress.totalPackets)) | 速率: \(speed) KB/s | 剩余: \(String(format: "%.1f", rate)) s\(retransmitTag)"
                         }
                     }, isCancelled: { token.isCancelled })
                     link.close()

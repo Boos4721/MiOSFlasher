@@ -16,6 +16,9 @@ final class FakeTftLink: OtaLink {
     var batchAck = 1
     var resumeIndex = -1
     var rejectFirstWrite = false
+    var rollbackAfterPackets: Int?
+    var rollbackDistance = 5
+    private var didScheduledRollback = false
     var alternateRetransmit = false
     var alwaysRetransmit = false
     var writeDelay: TimeInterval = 0
@@ -58,6 +61,12 @@ final class FakeTftLink: OtaLink {
             if rejectFirstWrite {
                 rejectFirstWrite = false
                 reply(cmd: NinebotFrame.IapCmd.ack.rawValue, index: 5, payload: LE.u32(acked - 1))
+                return
+            }
+            if let trigger = rollbackAfterPackets, !didScheduledRollback, acked >= trigger {
+                didScheduledRollback = true
+                let target = max(-1, acked - 1 - rollbackDistance)
+                reply(cmd: NinebotFrame.IapCmd.ack.rawValue, index: 5, payload: LE.u32(target))
                 return
             }
             if alwaysRetransmit {
@@ -149,6 +158,35 @@ final class TftOtaSessionTests: XCTestCase {
         let totalPackets = (firmware.count + 127) / 128
         XCTAssertEqual(link.writeAttempts, totalPackets + 1)
         XCTAssertEqual(link.writePackets.count, totalPackets)
+    }
+
+    func testRetransmitRollbackKeepsBytesRateNonNegativeAndProgressMonotonic() throws {
+        let link = FakeTftLink()
+        link.resumeIndex = 5
+        link.rollbackAfterPackets = 8
+        link.rollbackDistance = 5
+        let firmware = smallFirmware(2_000)
+        let info = makeInfo(firmware)
+        let session = TftOtaSession(link: link, firmware: firmware, packageInfo: info)
+        var events = [TftOtaSession.Progress]()
+        try session.run(stage: { _ in }, progress: { events.append($0) })
+
+        XCTAssertTrue(link.resetSeen)
+        XCTAssertFalse(events.isEmpty)
+        for event in events {
+            XCTAssertGreaterThanOrEqual(event.sentBytes, 0, "回滚后 sentBytes 不得为负")
+            XCTAssertGreaterThanOrEqual(event.bytesPerSecond, 0, "回滚后速率不得为负")
+            XCTAssertTrue(event.percent >= 0 && event.percent <= 100, "进度范围异常: \(event.percent)")
+        }
+        for index in 1..<events.count {
+            XCTAssertGreaterThanOrEqual(events[index].percent, events[index - 1].percent,
+                                        "显示进度必须单调不回退")
+        }
+        // 回滚到 resume 起始包（startIndex=6）之前，必须出现显式重传状态且字节/速率为非负。
+        let rollbackEvents = events.filter { $0.isRetransmitting }
+        XCTAssertFalse(rollbackEvents.isEmpty, "回滚时应发出 isRetransmitting 状态")
+        XCTAssertTrue(rollbackEvents.contains { $0.packetIndex < 6 })
+        XCTAssertEqual(events.last?.percent, 100)
     }
 
     func testCancellationDuringAckWaitAbortsPromptly() throws {

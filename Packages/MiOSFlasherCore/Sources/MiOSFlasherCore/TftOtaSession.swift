@@ -7,6 +7,8 @@ public final class TftOtaSession {
         public let packetIndex: Int
         public let totalPackets: Int
         public let bytesPerSecond: Double
+        public let sentBytes: Int
+        public let isRetransmitting: Bool
     }
 
     /// Upper bounds that keep a misbehaving dashboard from looping retransmits forever.
@@ -78,6 +80,10 @@ public final class TftOtaSession {
 
         let startIndex = packetIndex
         let startTime = Date()
+        var rateStartIndex = packetIndex
+        var rateStartTime = startTime
+        var maxPercent = Swift.min(99, packetIndex * 100 / Swift.max(1, totalPackets))
+        var retransmitting = false
         var retryCount = 0
         var totalRetransmits = 0
         var lastPercent = -1
@@ -119,24 +125,42 @@ public final class TftOtaSession {
                                  retryCount, limits.maxConsecutiveRetransmits,
                                  totalRetransmits, limits.maxTotalRetransmits, next, acked))
                     packetIndex = next
+                    // 回滚后重置速率基线，负向回退不会产生负数速率/负数已发送字节。
+                    rateStartIndex = next
+                    rateStartTime = Date()
+                    retransmitting = true
+                    let rollbackSentBytes = Swift.max(0, next - startIndex) * TftOtaSession.chunkSize
+                    progress(Progress(percent: maxPercent,
+                                      packetIndex: next,
+                                      totalPackets: totalPackets,
+                                      bytesPerSecond: 0,
+                                      sentBytes: rollbackSentBytes,
+                                      isRetransmitting: true))
                     continue
                 }
                 if ack.index != 0 {
                     throw NinebotError.rejected("TFT Wi-Fi WRITE 被拒绝, status=\(ack.index) (packet=\(packetIndex))" + NinebotFrame.statusHint(ack.index))
                 }
                 retryCount = 0
+                retransmitting = false
             }
 
             packetIndex += 1
             let now = Date()
-            let percent = Swift.min(99, packetIndex * 100 / Swift.max(1, totalPackets))
-            if percent != lastPercent || now.timeIntervalSince(lastReport) >= 0.2 || packetIndex == totalPackets {
-                let elapsed = Swift.max(0.1, now.timeIntervalSince(startTime))
-                let sentBytes = Double(packetIndex - startIndex) * Double(TftOtaSession.chunkSize)
+            let rawPercent = Swift.min(99, packetIndex * 100 / Swift.max(1, totalPackets))
+            let percent = Swift.max(maxPercent, rawPercent)
+            maxPercent = percent
+            if percent != lastPercent || now.timeIntervalSince(lastReport) >= 0.2
+                || packetIndex == totalPackets || retransmitting {
+                let elapsed = Swift.max(0.1, now.timeIntervalSince(rateStartTime))
+                let deltaBytes = Swift.max(0, packetIndex - rateStartIndex) * TftOtaSession.chunkSize
+                let sentBytes = Swift.max(0, packetIndex - startIndex) * TftOtaSession.chunkSize
                 progress(Progress(percent: percent,
                                   packetIndex: packetIndex,
                                   totalPackets: totalPackets,
-                                  bytesPerSecond: sentBytes / elapsed))
+                                  bytesPerSecond: Double(deltaBytes) / elapsed,
+                                  sentBytes: sentBytes,
+                                  isRetransmitting: retransmitting))
                 lastPercent = percent
                 lastReport = now
             }
@@ -161,7 +185,8 @@ public final class TftOtaSession {
                                                  payload: [0]))
         try link.flush()
         Thread.sleep(forTimeInterval: 0.6)
-        progress(Progress(percent: 100, packetIndex: totalPackets, totalPackets: totalPackets, bytesPerSecond: 0))
+        progress(Progress(percent: 100, packetIndex: totalPackets, totalPackets: totalPackets,
+                          bytesPerSecond: 0, sentBytes: firmware.count, isRetransmitting: false))
         stage("刷机指令已完成！请保持车辆通电等待仪表进度条写完 4 个分区并自动重启（约 30-60 秒）")
         return true
     }
