@@ -7,7 +7,6 @@ import MiOSFlasherCore
 struct FlashHomeView: View {
     @EnvironmentObject private var model: AppModel
     @State private var showFirmwarePicker = false
-    @State private var confirmFlash = false
 
     var body: some View {
         ZStack {
@@ -23,7 +22,7 @@ struct FlashHomeView: View {
                             .id("connection")
                         WifiCard()
                             .id("wifi")
-                        OtaCard(showFirmwarePicker: $showFirmwarePicker, confirmFlash: $confirmFlash)
+                        OtaCard(showFirmwarePicker: $showFirmwarePicker)
                             .id("ota")
                         Color.clear
                             .frame(height: 1)
@@ -54,10 +53,6 @@ struct FlashHomeView: View {
                     }
                 }
             }
-        }
-        .confirmationDialog("确认开始刷机？刷写过程中请勿断开仪表电源。", isPresented: $confirmFlash, titleVisibility: .visible) {
-            Button("开始刷机", role: .destructive) { model.startFlash() }
-            Button("取消", role: .cancel) {}
         }
         .sheet(isPresented: $showFirmwarePicker) {
             DocumentPicker(
@@ -898,7 +893,6 @@ struct WifiCard: View {
 struct OtaCard: View {
     @EnvironmentObject private var model: AppModel
     @Binding var showFirmwarePicker: Bool
-    @Binding var confirmFlash: Bool
 
     private var choiceTitle: String {
         switch model.firmwareChoice {
@@ -986,7 +980,7 @@ struct OtaCard: View {
                           icon: "arrow.down.circle",
                           tone: .accent, filled: true,
                           disabled: model.flashing || model.tftIP.isEmpty || model.busy || model.flashConflictReason != nil) {
-                    confirmFlash = true
+                    model.requestPreFlashHealthCheck()
                 }
                 AppButton(title: "取消", icon: "stop.circle",
                           tone: .danger, filled: model.flashing,

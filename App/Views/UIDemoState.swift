@@ -535,6 +535,12 @@ enum UIDemo {
             model.healthCheckRequest = ThemeHealthCheckRequest(themeName: "EVA 战术蜂窝",
                                                                data: nil,
                                                                failureMessage: nil)
+        case "preflash_green":
+            model.applyDemoVehicleHealthCheck("green")
+        case "preflash_yellow":
+            model.applyDemoVehicleHealthCheck("yellow")
+        case "preflash_red":
+            model.applyDemoVehicleHealthCheck("red")
         case "devices":
             model.rememberedVehicleSerial = "2PDE1234567890"
             model.autoConnectRememberedVehicle = false

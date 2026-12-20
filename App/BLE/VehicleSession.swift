@@ -92,6 +92,9 @@ final class VehicleSession: NSObject, CBCentralManagerDelegate, CBPeripheralDele
     private var writeStepScheduled = false
     private var connectContinuation: CheckedContinuation<Void, Error>?
     private var connectWatchdog: DispatchWorkItem?
+    private var rssiContinuation: CheckedContinuation<Int?, Never>?
+    private var rssiTimeoutWork: DispatchWorkItem?
+    private var rssiGeneration = 0
 
     private(set) var isAuthenticated = false
     private(set) var identity: VehicleIdentity?
@@ -188,6 +191,44 @@ final class VehicleSession: NSObject, CBCentralManagerDelegate, CBPeripheralDele
         writeAwaitingReady = false
         writeAwaitingCompletion = false
         writeStepScheduled = false
+        rssiGeneration += 1
+        rssiTimeoutWork?.cancel()
+        rssiTimeoutWork = nil
+        if let pending = rssiContinuation {
+            rssiContinuation = nil
+            pending.resume(returning: nil)
+        }
+    }
+
+    /// Read the live BLE link RSSI (read-only). Returns nil when disconnected
+    /// or the read times out. Never changes any vehicle state.
+    func readRSSI(timeout: TimeInterval = 1.5) async -> Int? {
+        await withCheckedContinuation { (continuation: CheckedContinuation<Int?, Never>) in
+            queue.async {
+                guard let peripheral = self.peripheral else {
+                    continuation.resume(returning: nil)
+                    return
+                }
+                if let existing = self.rssiContinuation {
+                    self.rssiContinuation = nil
+                    self.rssiTimeoutWork?.cancel()
+                    self.rssiTimeoutWork = nil
+                    existing.resume(returning: nil)
+                }
+                self.rssiGeneration += 1
+                let generation = self.rssiGeneration
+                self.rssiContinuation = continuation
+                peripheral.readRSSI()
+                let work = DispatchWorkItem { [weak self] in
+                    guard let self, self.rssiGeneration == generation, let pending = self.rssiContinuation else { return }
+                    self.rssiContinuation = nil
+                    self.rssiTimeoutWork = nil
+                    pending.resume(returning: nil)
+                }
+                self.rssiTimeoutWork = work
+                self.queue.asyncAfter(deadline: .now() + timeout, execute: work)
+            }
+        }
     }
 
     // MARK: - Connect
@@ -927,6 +968,15 @@ extension VehicleSession {
         }
         guard let data = characteristic.value else { return }
         queue.async { self.handleNotification([UInt8](data)) }
+    }
+
+    func peripheral(_ peripheral: CBPeripheral, didReadRSSI RSSI: NSNumber, error: Error?) {
+        guard let pending = rssiContinuation else { return }
+        rssiContinuation = nil
+        rssiTimeoutWork?.cancel()
+        rssiTimeoutWork = nil
+        rssiGeneration += 1
+        pending.resume(returning: error == nil ? RSSI.intValue : nil)
     }
 
     func peripheral(_ peripheral: CBPeripheral, didWriteValueFor characteristic: CBCharacteristic, error: Error?) {

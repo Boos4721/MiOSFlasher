@@ -91,6 +91,9 @@ struct ContentView: View {
             ThemeHealthCheckView(request: request)
                 .onDisappear { model.closeHealthCheck() }
         }
+        .sheet(item: $model.vehicleHealthCheckRequest) { request in
+            VehicleHealthCheckView(request: request)
+        }
         .sheet(item: $model.tourExportRequest) { request in
             TourVideoExportView(themeName: request.themeName,
                                 themeData: request.data,

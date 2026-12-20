@@ -304,6 +304,10 @@ final class AppModel: ObservableObject {
     @Published var openSimulatorPath: String?
     /// F5 主题体检请求：非 nil 时弹出体检报告页。
     @Published var healthCheckRequest: ThemeHealthCheckRequest?
+    /// N3 刷前 / 一键启用前只读车辆体检（非 nil 时弹出结果清单）。
+    @Published var vehicleHealthCheckRequest: VehicleHealthCheckRequest?
+    @Published var vehicleHealthCheckReport: VehicleHealthReport?
+    @Published var vehicleHealthCheckRunning = false
     /// F6/W1 只读遥测流水线（录制 / 副仪表）。
     let telemetryPipeline = TelemetryPipeline()
     let telemetryStore = TelemetryRecordingStore()
@@ -2092,7 +2096,7 @@ final class AppModel: ObservableObject {
 
     /// 每个会话都带 `channelFactory`：上传中途断链时重开通道并从已确认偏移续传，
     /// 而不是像旧版那样在 52.1% 处直接失败。
-    nonisolated private func makeThemeClient(host: String) throws -> MthClient {
+    nonisolated func makeThemeClient(host: String) throws -> MthClient {
         let client = MthClient(channel: try openThemeChannel(host: host))
         client.channelFactory = { [weak self] in
             guard let self else { throw NinebotError.transport("会话已结束，无法重连") }
@@ -2205,14 +2209,18 @@ final class AppModel: ObservableObject {
         startThemeUpload(source: .file(entry))
     }
 
-    /// 一键启用内置主题：切回内置槽位 -> 上传 -> 激活新槽位 -> 刷新目录并确认。
+    /// 一键启用内置主题：先做只读车辆体检，用户确认后再切回内置槽位 -> 上传 -> 激活新槽位 -> 刷新目录并确认。
     func enableThemeOneTap(builtinTheme: BuiltinTheme) {
-        startThemeOneTap(source: .builtin(builtinTheme))
+        requestVehicleHealthCheck(purpose: .themeEnable,
+                                  subject: "一键启用 \(builtinTheme.title) → \(identity?.serial ?? (tftIP.isEmpty ? "未连接车辆" : tftIP))",
+                                  action: .themeOneTapBuiltin(builtinTheme))
     }
 
-    /// 一键启用本机 .ntm 主题文件。
+    /// 一键启用本机 .ntm 主题文件：同样先经过只读车辆体检确认。
     func enableThemeOneTap(file entry: ThemeFileEntry) {
-        startThemeOneTap(source: .file(entry))
+        requestVehicleHealthCheck(purpose: .themeEnable,
+                                  subject: "一键启用 \(entry.displayName) → \(identity?.serial ?? (tftIP.isEmpty ? "未连接车辆" : tftIP))",
+                                  action: .themeOneTapFile(entry))
     }
 
     /// 离线模拟预览本机 .ntm 文件：原样读取字节，由内置 VM 解析；无效包显示明确错误。
@@ -2348,6 +2356,14 @@ final class AppModel: ObservableObject {
 
     func closeTourExport() {
         tourExportRequest = nil
+    }
+
+    func startThemeOneTapBuiltin(_ theme: BuiltinTheme) {
+        startThemeOneTap(source: .builtin(theme))
+    }
+
+    func startThemeOneTapFile(_ entry: ThemeFileEntry) {
+        startThemeOneTap(source: .file(entry))
     }
 
     private func startThemeOneTap(source: ThemeUploadSource) {
@@ -2858,7 +2874,19 @@ final class AppModel: ObservableObject {
         pipelineRunCurrentStage()
     }
 
+    /// 刷前确认入口：先运行只读车辆体检，清单通过/显式确认后再真正确认刷机。
     func confirmFlashPipelineTarget() {
+        guard pipelineMachine.isRunning,
+              pipelineMachine.stage == .confirm,
+              pipelineMachine.isAwaitingConfirmation,
+              let target = pipelineConfirmationTarget else { return }
+        requestVehicleHealthCheck(purpose: .firmwareFlash,
+                                  subject: "一键刷机 → \(target.serial) · \(target.ip):\(target.port)",
+                                  action: .pipelineFlash)
+    }
+
+    /// 体检确认后的实际刷机确认（保持原有全部校验与安全门槛）。
+    func performConfirmFlashPipelineTarget() {
         guard pipelineMachine.isRunning,
               pipelineMachine.stage == .confirm,
               pipelineMachine.isAwaitingConfirmation,
