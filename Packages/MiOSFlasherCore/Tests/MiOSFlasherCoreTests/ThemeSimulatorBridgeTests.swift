@@ -122,6 +122,32 @@ final class ThemeSimulatorBridgeTests: XCTestCase {
         XCTAssertEqual(naviOptions["modal"] as? Int, ThemeSimulatorBridge.naviModalProgram)
     }
 
+    func testCallStateAndElapsedEncodeForExt285And286() {
+        var state = ThemeSimulatorState(speedKmh: 42, gear: .d)
+        state.callState = 1
+        state.callContact = "驾驶员 (138****8888)"
+        let ringing = ThemeSimulatorBridge.telemetry(for: state)
+        XCTAssertEqual(ringing.callState, 1)
+        XCTAssertEqual(ringing.callElapsedS, 0)
+        XCTAssertEqual(ringing.callContact, "驾驶员 (138****8888)")
+
+        state.callState = 2
+        state.callElapsedSeconds = 65
+        let inCall = ThemeSimulatorBridge.telemetry(for: state)
+        XCTAssertEqual(inCall.callState, 2)
+        XCTAssertEqual(inCall.callElapsedS, 65)
+        let decoded = decode(ThemeSimulatorBridge.encodeTelemetry(inCall))
+        XCTAssertEqual(decoded["call_state"] as? Int, 2)
+        XCTAssertEqual(decoded["call_elapsed_s"] as? Double, 65)
+        XCTAssertEqual(decoded["call_contact"] as? String, "驾驶员 (138****8888)")
+
+        state.callState = 9
+        state.callElapsedSeconds = -3
+        let clamped = ThemeSimulatorBridge.telemetry(for: state)
+        XCTAssertEqual(clamped.callState, 2)
+        XCTAssertEqual(clamped.callElapsedS, 0)
+    }
+
     func testScriptsAreInjectionSafe() {
         XCTAssertNotNil(ThemeSimulatorBridge.loadThemeScript(base64: "QUJD+/8="))
         XCTAssertNil(ThemeSimulatorBridge.loadThemeScript(base64: "QUJD'); alert(1);//"))

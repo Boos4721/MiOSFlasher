@@ -25,6 +25,12 @@ public struct ThemeSimulatorState: Equatable, Sendable {
     public var beamOn: Bool
     public var musicPlaying: Bool
     public var incomingCall: Bool
+    /// EXT285 call state: 0 = idle, 1 = ringing, 2 = in-call.
+    public var callState: Int
+    /// EXT286 call elapsed seconds.
+    public var callElapsedSeconds: Double
+    /// Contact shown by the call popup (DYN_POPUP_BODY sub_idx=1).
+    public var callContact: String
     public var volumePercent: Double
     public var volumeTrigger: Int
     public var volumeDirection: Int
@@ -46,6 +52,9 @@ public struct ThemeSimulatorState: Equatable, Sendable {
                 beamOn: Bool = false,
                 musicPlaying: Bool = true,
                 incomingCall: Bool = false,
+                callState: Int = 0,
+                callElapsedSeconds: Double = 0,
+                callContact: String = "",
                 volumePercent: Double = 30,
                 volumeTrigger: Int = 0,
                 volumeDirection: Int = 0,
@@ -65,6 +74,9 @@ public struct ThemeSimulatorState: Equatable, Sendable {
         self.beamOn = beamOn
         self.musicPlaying = musicPlaying
         self.incomingCall = incomingCall
+        self.callState = callState
+        self.callElapsedSeconds = callElapsedSeconds
+        self.callContact = callContact
         self.volumePercent = volumePercent
         self.volumeTrigger = volumeTrigger
         self.volumeDirection = volumeDirection
@@ -143,6 +155,9 @@ public struct ThemeSimulatorTelemetry: Equatable, Sendable {
     public let weatherFlag: Int
     public let weatherWarn: Int
     public let reverseState: Int
+    public let callState: Int
+    public let callElapsedS: Double
+    public let callContact: String
     public let volumePct: Int
     public let volumeTrig: Int
     public let volumeDir: Int
@@ -213,6 +228,9 @@ extension ThemeSimulatorTelemetry: Encodable {
         case weatherFlag = "weather_flag"
         case weatherWarn = "weather_warn"
         case reverseState = "reverse_state"
+        case callState = "call_state"
+        case callElapsedS = "call_elapsed_s"
+        case callContact = "call_contact"
         case volumePct = "volume_pct"
         case volumeTrig = "volume_trig"
         case volumeDir = "volume_dir"
@@ -353,6 +371,9 @@ public enum ThemeSimulatorBridge {
             weatherFlag: weatherFlag,
             weatherWarn: 0,
             reverseState: reverseState,
+            callState: Swift.min(2, Swift.max(0, state.callState)),
+            callElapsedS: Swift.max(0, state.callElapsedSeconds),
+            callContact: state.callContact,
             volumePct: volume,
             volumeTrig: Swift.max(0, state.volumeTrigger),
             volumeDir: state.volumeDirection == 0 ? 0 : 1,
