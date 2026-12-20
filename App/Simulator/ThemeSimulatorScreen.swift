@@ -29,6 +29,10 @@ struct ThemeSimulatorScreen: View {
     @AppStorage("simulatorGestureHintDismissed") private var gestureHintDismissed = false
     @State private var inputFeedback: String?
     @State private var inputFeedbackTask: Task<Void, Never>?
+    @State private var musicClock = MusicPlaybackClock(duration: ThemeSimulatorBridge.musicDurationSeconds,
+                                                       progress: UIDemo.simulatorInitialState.musicProgressSeconds,
+                                                       isPlaying: UIDemo.simulatorInitialState.musicPlaying)
+    @State private var musicLastTick: Date?
 
     private static let weatherNames = [
         "关闭", "晴", "多云", "阴", "阵雪", "雾", "扬沙", "霾", "雷阵雨",
@@ -114,6 +118,15 @@ struct ThemeSimulatorScreen: View {
                 gestureController.syncFromManualSpeed(newState.speedKmh)
                 gestureLastWrittenSpeed = newState.speedKmh
             }
+            if abs(newState.musicProgressSeconds - musicClock.progress) > 0.03,
+               tour.status != .playing, !replayActive {
+                musicClock.seek(to: newState.musicProgressSeconds)
+                musicClock.setPlaying(newState.musicPlaying)
+                musicLastTick = Date()
+            }
+            if newState.musicPlaying != musicClock.isPlaying, tour.status != .playing, !replayActive {
+                musicClock.setPlaying(newState.musicPlaying)
+            }
             engine.apply(newState)
             if newState.inputEvent != 0 {
                 // One-shot pulse: clear the event after it has been pushed so the
@@ -130,6 +143,7 @@ struct ThemeSimulatorScreen: View {
                 tickDockPop()
             }
             tickGestureSmoothing()
+            tickMusicClock()
         }
         .onReceive(replayTicker) { _ in
             tickReplay()
@@ -1062,6 +1076,10 @@ struct ThemeSimulatorScreen: View {
                        step: 1)
                     .tint(Palette.toneB)
                     .accessibilityLabel("音乐播放进度")
+                Text("播放时进度按真实时间推进；当前 ABI 无频谱/电平寄存器，不接入麦克风或本地音频电平。")
+                    .font(.caption2)
+                    .foregroundColor(Palette.muted)
+                    .fixedSize(horizontal: false, vertical: true)
             }
         }
     }
@@ -1544,6 +1562,41 @@ struct ThemeSimulatorScreen: View {
         }
     }
 
+    // MARK: Music playback clock (W5)
+
+    /// 探测结论：当前 VM / NTM ABI 没有任何频谱或电平寄存器（`EXT_` 只有
+    /// `MUSIC_HAS_LYRIC=129`，`NR_` 只有进度/时长/比例/播放），主题也不消费音频电平，
+    /// 所以这里只做实时进度推进 + 播放/暂停 + 拖动，不接麦克风/本地音频。
+    private func tickMusicClock() {
+        guard tour.status != .playing, !replayActive else {
+            musicLastTick = Date()
+            return
+        }
+        let now = Date()
+        let dt = musicLastTick.map { now.timeIntervalSince($0) } ?? PreviewTour.tickInterval
+        musicLastTick = now
+        guard state.musicPlaying else {
+            musicClock.setPlaying(false)
+            musicClock.seek(to: state.musicProgressSeconds)
+            return
+        }
+        if abs(musicClock.progress - state.musicProgressSeconds) > 0.6 {
+            // Manual scrub happened: accept the slider position as authoritative.
+            musicClock.seek(to: state.musicProgressSeconds)
+        }
+        musicClock.setPlaying(true)
+        let next = musicClock.tick(dt: min(max(dt, 0), 0.5))
+        if abs(next - state.musicProgressSeconds) > 0.001 {
+            state.musicProgressSeconds = next
+        }
+    }
+
+    private func syncMusicClockFromState() {
+        musicClock.seek(to: state.musicProgressSeconds)
+        musicClock.setPlaying(state.musicPlaying)
+        musicLastTick = Date()
+    }
+
     // MARK: State helpers
 
     private func bind<Value>(_ keyPath: WritableKeyPath<ThemeSimulatorState, Value>) -> Binding<Value> {
@@ -1613,6 +1666,8 @@ struct ThemeSimulatorScreen: View {
 
     private func toggleMusic() {
         state.musicPlaying.toggle()
+        musicClock.setPlaying(state.musicPlaying)
+        musicLastTick = Date()
     }
 
     private func setWeatherType(_ index: Int) {
