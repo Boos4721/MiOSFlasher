@@ -281,6 +281,39 @@ enum UIDemo {
             model.themeBusy = false
             model.themeProgress = 1
             model.themeStage = "一键启用成功: EVA 战术蜂窝 -> 槽位 #3"
+        case "flashguard_active":
+            model.flashing = true
+            model.flashFailed = false
+            model.flashProgress = 0.31
+            model.flashStats = "进度: 31% (10077/32506) | 速率: 84 KB/s | 剩余: 33.1 s"
+            model.flashStage = "状态: 开始高速传输..."
+            model.applyDemoFlashGuard("active")
+        case "flashguard_lowbattery":
+            model.flashing = true
+            model.flashFailed = false
+            model.flashProgress = 0.48
+            model.flashStats = "进度: 48% (15603/32506) | 速率: 86 KB/s | 剩余: 25.1 s"
+            model.flashStage = "状态: 开始高速传输..."
+            model.applyDemoFlashGuard("lowbattery")
+        case "flashguard_background":
+            model.themeBusy = true
+            model.themeFailed = false
+            model.themeProgress = 0.42
+            model.themeStage = "已上传 420 KB / 988 KB"
+            model.applyDemoFlashGuard("background")
+        case "flashguard_resumed_active":
+            model.flashing = true
+            model.flashFailed = false
+            model.flashProgress = 0.55
+            model.flashStats = "进度: 55% (17878/32506) | 速率: 82 KB/s | 剩余: 22.4 s"
+            model.flashStage = "状态: 断线重连后按断点续传继续..."
+            model.applyDemoFlashGuard("resumed_active")
+        case "flashguard_resumed_failed":
+            model.themeFailed = true
+            model.themeBusy = false
+            model.themeProgress = 0
+            model.themeStage = "主题上传失败: TCP 连接车机 192.168.1.1:16868 超时"
+            model.applyDemoFlashGuard("resumed_failed")
         case "devices":
             model.rememberedVehicleSerial = "2PDE1234567890"
             model.autoConnectRememberedVehicle = false

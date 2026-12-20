@@ -12,6 +12,8 @@ struct ContentView: View {
     @AppStorage(AppAppearance.storageKey) private var appearanceRaw = AppAppearance.system.rawValue
     @State private var selectedTab: AppTab = UIDemo.initialTab
     @State private var showThemePicker = false
+    @State private var pendingTab: AppTab?
+    @Environment(\.scenePhase) private var scenePhase
 
     private var appearance: AppAppearance {
         AppAppearance(rawValue: appearanceRaw) ?? .system
@@ -23,7 +25,7 @@ struct ContentView: View {
             VStack(spacing: 0) {
                 StatusHeaderView()
                 DualToneRule(opacity: 0.75)
-                TabView(selection: $selectedTab) {
+                TabView(selection: guardedTabSelection) {
                     FlashHomeView()
                         .tag(AppTab.flash)
                         .tabItem { Label("刷机", systemImage: "bolt.horizontal.circle") }
@@ -53,6 +55,23 @@ struct ContentView: View {
         } message: {
             Text(model.notice ?? "")
         }
+        .confirmationDialog("刷写/上传正在进行中，确定离开当前页面？",
+                            isPresented: Binding(get: { pendingTab != nil },
+                                                 set: { if !$0 { pendingTab = nil } }),
+                            titleVisibility: .visible) {
+            Button("仍然离开") {
+                if let target = pendingTab {
+                    selectedTab = target
+                }
+                pendingTab = nil
+            }
+            Button("留在当前页面", role: .cancel) { pendingTab = nil }
+        } message: {
+            Text(model.flashGuardBackConfirmation ?? "")
+        }
+        .onChange(of: scenePhase) { phase in
+            model.handleScenePhaseChange(isActive: phase == .active)
+        }
         .onOpenURL { url in
             switch url.pathExtension.lowercased() {
             case "ntm": model.pickThemeFile(url: url)
@@ -63,6 +82,18 @@ struct ContentView: View {
         .fullScreenCover(item: $model.simulatorRequest) { request in
             ThemeSimulatorScreen(request: request, onClose: { model.closeSimulator() })
         }
+    }
+
+    /// Tab selection that asks for confirmation while a guarded flash/upload runs.
+    private var guardedTabSelection: Binding<AppTab> {
+        Binding(get: { selectedTab },
+                set: { target in
+                    if target != selectedTab, model.isFlashGuardActive {
+                        pendingTab = target
+                    } else {
+                        selectedTab = target
+                    }
+                })
     }
 }
 

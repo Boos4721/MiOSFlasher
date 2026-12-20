@@ -15,6 +15,8 @@ struct FlashHomeView: View {
             ScrollViewReader { proxy in
                 ScrollView {
                     LazyVStack(spacing: Layout.sectionSpacing) {
+                        FlashGuardBanner()
+                            .id("flash-guard")
                         FlashPipelineCard()
                             .id("pipeline")
                         ConnectionCard()

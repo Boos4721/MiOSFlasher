@@ -201,6 +201,9 @@ struct ThemeManagerView: View {
     private var listContent: some View {
         ScrollViewReader { proxy in
             List {
+                FlashGuardBanner()
+                    .cardRow(top: 10, bottom: 2)
+
                 ThemeOverviewCard(showThemePicker: $showThemePicker)
                     .cardRow(top: 10, bottom: 5)
 

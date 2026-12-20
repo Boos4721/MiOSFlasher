@@ -265,6 +265,17 @@ final class AppModel: ObservableObject {
     // MARK: Operation coordination
     @Published private(set) var operation: OperationState = .idle
 
+    // MARK: Flash interruption guard (F1)
+    /// Active guard state while firmware flash / theme upload is running.
+    @Published private(set) var flashGuardActive: FlashGuard.Operation?
+    @Published private(set) var flashGuardWarnings: [FlashGuard.Warning] = []
+    @Published private(set) var flashGuardResumeMessage: String?
+    @Published private(set) var flashGuardBackgrounded = false
+    @Published private(set) var flashGuardLowBattery = false
+    @Published private(set) var flashGuardResumeStatus: FlashGuard.ResumeStatus = .idle
+    private var flashGuard = FlashGuard()
+    private let flashGuardObserver = FlashGuardSystemObserver()
+
     // MARK: One-tap flash pipeline
     @Published private(set) var pipelineActive = false
     @Published private(set) var pipelineStage: FlashPipelineStage?
@@ -409,6 +420,11 @@ final class AppModel: ObservableObject {
                 self?.log("蓝牙状态: \(AppModel.describe(state))")
             }
         }
+        flashGuardObserver.onBatteryLevel = { [weak self] percent in
+            self?.handleBatteryLevel(percent)
+        }
+        // Evaluate the current battery state right away (simulators report -1).
+        handleBatteryLevel(flashGuardObserver.currentBatteryPercent)
         session.start()
         savedKeyCount = keyStore.count()
         rememberedVehicleSerial = vehicleMemory.rememberedSerial
@@ -882,6 +898,149 @@ final class AppModel: ObservableObject {
         log("[ERR] \(reason)")
         return reason
     }
+
+    // MARK: - Flash interruption guard (F1)
+
+    /// True while a guarded operation (firmware flash / theme upload) runs.
+    var isFlashGuardActive: Bool { flashGuardActive != nil }
+
+    var flashGuardActiveTitle: String { flashGuardActive?.title ?? "" }
+
+    /// Honest warning shown as a strong banner during guarded operations.
+    var flashGuardBannerText: String? {
+        guard let active = flashGuardActive else { return nil }
+        var parts: [String] = []
+        switch active {
+        case .firmwareFlash:
+            parts.append("固件刷写进行中：已临时关闭自动锁屏。")
+        case .themeUpload:
+            parts.append("主题上传进行中：已临时关闭自动锁屏。")
+        }
+        if flashGuardLowBattery {
+            parts.append("设备电量低于 20%，请立即连接电源。")
+        }
+        if flashGuardBackgrounded {
+            parts.append("App 已进入过后台/锁屏，连接可能已中断，返回后将如实显示会话状态。")
+        }
+        parts.append(FlashGuard.honestLimitationCopy)
+        return parts.joined(separator: " ")
+    }
+
+    var flashGuardBackConfirmation: String? {
+        flashGuard.backConfirmationMessage
+    }
+
+    private func applyGuardSideEffects() {
+        let guarding = flashGuard.shouldDisableIdleTimer
+        FlashGuardSystemObserver.setIdleTimerDisabled(guarding)
+        if guarding {
+            FlashGuardNotifier.shared.requestAuthorizationIfNeeded()
+        }
+        flashGuardActive = flashGuard.activeOperation
+        flashGuardWarnings = flashGuard.warnings
+        flashGuardBackgrounded = flashGuard.isInBackground
+        flashGuardLowBattery = flashGuard.lowBatteryWarned
+    }
+
+    private func beginFlashGuard(_ operation: FlashGuard.Operation) {
+        _ = flashGuard.begin(operation)
+        flashGuardResumeMessage = nil
+        flashGuardResumeStatus = .idle
+        applyGuardSideEffects()
+        log("中断守护已启用: \(operation.title)（临时关闭自动锁屏；iOS 无法阻止锁屏/来电/系统中断）")
+    }
+
+    private func finishFlashGuardSuccess(_ operation: FlashGuard.Operation, detail: String) {
+        guard flashGuard.activeOperation == operation else { return }
+        let notification = flashGuard.complete()
+        applyGuardSideEffects()
+        log("\(operation.title)完成: \(detail)")
+        if let notification = notification {
+            log("本地通知: \(notification.title) — \(notification.body)")
+            FlashGuardNotifier.shared.deliver(notification)
+        }
+    }
+
+    private func finishFlashGuardFailure(_ operation: FlashGuard.Operation, reason: String) {
+        guard flashGuard.activeOperation == operation else { return }
+        let notification = flashGuard.fail(reason: reason)
+        applyGuardSideEffects()
+        if let notification = notification {
+            log("[WARN] 本地通知: \(notification.title) — \(notification.body)")
+            FlashGuardNotifier.shared.deliver(notification)
+        }
+    }
+
+    /// Called from scenePhase transitions in the App layer.
+    func handleScenePhaseChange(isActive: Bool) {
+        if isActive {
+            guard flashGuard.isInBackground else { return }
+            let status = flashGuard.noteReturnedToForeground()
+            applyGuardSideEffects()
+            flashGuardResumeStatus = status
+            flashGuardResumeMessage = status.message
+            if let message = status.message {
+                log("[守护] \(message)")
+            }
+        } else {
+            guard let warning = flashGuard.noteLeftForeground() else { return }
+            applyGuardSideEffects()
+            log("[WARN] \(warning.message)")
+        }
+    }
+
+    private func handleBatteryLevel(_ percent: Double) {
+        if let warning = flashGuard.batteryLevelChanged(percent) {
+            applyGuardSideEffects()
+            log("[WARN] \(warning.message)")
+        }
+    }
+
+    /// Computes a guard warning for the current battery state (used by demo hooks).
+    func evaluateFlashGuardBattery(_ percent: Double) {
+        handleBatteryLevel(percent)
+    }
+
+    /// Clears the post-return resume banner once the user has acknowledged it.
+    func acknowledgeFlashGuardResume() {
+        flashGuardResumeMessage = nil
+        flashGuardResumeStatus = .idle
+    }
+
+    #if DEBUG
+    /// Screenshot / preview demo state for the interruption guard.
+    func applyDemoFlashGuard(_ mode: String) {
+        switch mode {
+        case "active":
+            beginFlashGuard(.firmwareFlash)
+        case "lowbattery":
+            beginFlashGuard(.firmwareFlash)
+            handleBatteryLevel(14)
+        case "background":
+            beginFlashGuard(.firmwareFlash)
+            handleScenePhaseChange(isActive: false)
+        case "background_low":
+            beginFlashGuard(.themeUpload)
+            handleScenePhaseChange(isActive: false)
+            handleBatteryLevel(12)
+        case "resumed_active":
+            beginFlashGuard(.firmwareFlash)
+            _ = flashGuard.noteLeftForeground()
+            applyGuardSideEffects()
+            handleScenePhaseChange(isActive: true)
+        case "resumed_failed":
+            beginFlashGuard(.themeUpload)
+            _ = flashGuard.noteLeftForeground()
+            applyGuardSideEffects()
+            handleScenePhaseChange(isActive: true)
+            finishFlashGuardFailure(.themeUpload, reason: "TCP 连接车机 192.168.1.1:16868 超时")
+            flashGuardResumeStatus = .failed(.themeUpload, reason: "TCP 连接车机 192.168.1.1:16868 超时")
+            flashGuardResumeMessage = flashGuardResumeStatus.message
+        default:
+            break
+        }
+    }
+    #endif
 
     // MARK: - BLE actions
 
@@ -1698,6 +1857,7 @@ final class AppModel: ObservableObject {
         flashProgress = 0
         flashStats = "进度: 0% | 速率: - | 剩余: -"
         flashStage = "状态: 正在校验固件包..."
+        beginFlashGuard(.firmwareFlash)
         firmwareValidationGeneration += 1
         let token = CancelToken()
         flashToken = token
@@ -1759,6 +1919,7 @@ final class AppModel: ObservableObject {
                 self.flashProgress = 1
                 self.flashStage = "状态: 刷机指令完成，等待仪表写入并重启（30-60 秒）"
                 self.log("刷机完成: \(label)")
+                self.finishFlashGuardSuccess(.firmwareFlash, detail: label)
                 self.startPostFlashCooldown()
                 self.pipelineHandleFlashSuccess()
             } else {
@@ -1776,6 +1937,7 @@ final class AppModel: ObservableObject {
         flashStats = "进度: 失败 | 速率: - | 剩余: -"
         flashStage = "状态: 刷机失败 - \(message)"
         log("[ERR] 刷机失败: \(message)")
+        finishFlashGuardFailure(.firmwareFlash, reason: message)
         pipelineHandleFlashFailure(message)
     }
 
@@ -2085,6 +2247,7 @@ final class AppModel: ObservableObject {
         themeFailed = false
         themeProgress = 0
         themeStage = "一键启用: 正在准备主题包..."
+        beginFlashGuard(.themeUpload)
         Task {
             let loadOutcome = await Task.detached(priority: .userInitiated) {
                 AppModel.loadThemeSource(source, importedData: importedData, importedName: importedName)
@@ -2100,6 +2263,7 @@ final class AppModel: ObservableObject {
                 self.themeProgress = 0
                 self.themeStage = "一键启用失败: \(message)"
                 self.log("[ERR] 一键启用失败: \(message)")
+                self.finishFlashGuardFailure(.themeUpload, reason: message)
                 return
             }
             if case .file(let entry) = source {
@@ -2140,17 +2304,20 @@ final class AppModel: ObservableObject {
                 self.themeFailed = false
                 self.themeStage = "一键启用成功: \(label) -> 槽位 #\(slot)"
                 self.log("一键启用成功: \(label) -> 槽位 #\(slot)")
+                self.finishFlashGuardSuccess(.themeUpload, detail: "\(label) -> 槽位 #\(slot)")
             case .uploadedButUnverified(let slot, let reason):
                 self.themeFailed = true
                 self.themeProgress = 1
                 self.themeStage = reason
                 let slotText = slot.map { "#\($0)" } ?? "未知"
                 self.log("[WARN] 主题已上传但未确认启用 (槽位 \(slotText)): \(reason)")
+                self.finishFlashGuardFailure(.themeUpload, reason: reason)
             case .failure(let step, let reason):
                 self.themeFailed = true
                 self.themeProgress = 0
                 self.themeStage = "一键启用失败[\(step.title)]: \(reason)"
                 self.log("[ERR] 一键启用失败[\(step.title)]: \(reason)")
+                self.finishFlashGuardFailure(.themeUpload, reason: reason)
             }
         }
     }
@@ -2212,6 +2379,7 @@ final class AppModel: ObservableObject {
         themeFailed = false
         themeProgress = 0
         themeStage = "正在准备主题包..."
+        beginFlashGuard(.themeUpload)
         Task {
             let loadOutcome = await Task.detached(priority: .userInitiated) {
                 AppModel.loadThemeSource(source, importedData: importedData, importedName: importedName)
@@ -2227,6 +2395,7 @@ final class AppModel: ObservableObject {
                 self.themeProgress = 0
                 self.themeStage = "主题上传失败: \(message)"
                 self.log("[ERR] 主题上传失败: \(message)")
+                self.finishFlashGuardFailure(.themeUpload, reason: message)
                 return
             }
             if case .file(let entry) = source {
@@ -2267,16 +2436,20 @@ final class AppModel: ObservableObject {
                 self.themeProgress = 0
                 self.themeStage = "主题上传失败: \(error)"
                 self.log("[ERR] 主题上传失败: \(error)")
+                self.finishFlashGuardFailure(.themeUpload, reason: error)
             } else if let catalog = outcome.catalog {
                 self.themeProgress = 1
                 self.catalog = catalog
                 if catalog.activeSlot != outcome.slot || !outcome.matched {
                     self.themeFailed = true
                     self.themeStage = "上传后目录核验不一致 (激活 #\(catalog.activeSlot), 期望 #\(outcome.slot))"
+                    self.finishFlashGuardFailure(.themeUpload,
+                                                 reason: "上传后目录核验不一致 (激活 #\(catalog.activeSlot), 期望 #\(outcome.slot))")
                 } else {
                     self.themeFailed = false
                     self.themeStage = "主题切换成功: \(outcome.label) -> 槽位 #\(outcome.slot)"
                     self.log("主题上传完成: \(outcome.label) -> 槽位 #\(outcome.slot)")
+                    self.finishFlashGuardSuccess(.themeUpload, detail: "\(outcome.label) -> 槽位 #\(outcome.slot)")
                 }
             }
         }
