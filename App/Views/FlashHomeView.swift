@@ -18,6 +18,7 @@ struct FlashHomeView: View {
                         FlashPipelineCard()
                             .id("pipeline")
                         ConnectionCard()
+                            .id("connection")
                         WifiCard()
                             .id("wifi")
                         OtaCard(showFirmwarePicker: $showFirmwarePicker, confirmFlash: $confirmFlash)

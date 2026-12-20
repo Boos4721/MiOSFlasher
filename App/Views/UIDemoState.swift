@@ -218,7 +218,27 @@ enum UIDemo {
             model.flashStage = "状态: 刷机失败 - TCP 连接车机 192.168.1.1:16868 超时"
         case "theme_failed":
             model.themeFailed = true
-            model.themeStage = "主题查询失败: 连接车机 192.168.1.1:16869 失败（UDP/TCP 均无响应）。若刚刷完固件，请先在卡片 2 重新读取 Wi-Fi 参数并测试连通。"
+            model.themeProgress = 0
+            model.themeBusy = false
+            model.themeStage = "一键启用失败[上传]: 连接车机 192.168.1.1:16869 失败（UDP/TCP 均无响应）。若刚刷完固件，请先在卡片 2 重新读取 Wi-Fi 参数并测试连通。"
+        case "theme_uploading":
+            model.themeFailed = false
+            model.themeBusy = true
+            model.themeProgress = 0.52
+            model.themeStage = "车机分配槽位 #3，开始上传..."
+        case "theme_done":
+            model.themeFailed = false
+            model.themeBusy = false
+            model.themeProgress = 1
+            model.themeStage = "一键启用成功: EVA 战术蜂窝 -> 槽位 #3"
+        case "devices":
+            model.rememberedVehicleSerial = "2PDE1234567890"
+            model.autoConnectRememberedVehicle = false
+            model.devices = [
+                DiscoveredDevice(id: UUID(), name: "2PDE1234567890", rssi: -48),
+                DiscoveredDevice(id: UUID(), name: "23DG0000000001", rssi: -67),
+                DiscoveredDevice(id: UUID(), name: "Ninebot-S2", rssi: -74),
+            ]
         default:
             break
         }
