@@ -1,35 +1,149 @@
 import SwiftUI
 import UIKit
 
-// MARK: - Design tokens
+// MARK: - Adaptive palette (日夜主题)
 
-private extension Color {
-    /// 24-bit RGB hex, e.g. `Color(hex: 0xFF7A1A)`.
-    init(hex: UInt32) {
-        self.init(red: Double((hex >> 16) & 0xFF) / 255.0,
-                  green: Double((hex >> 8) & 0xFF) / 255.0,
-                  blue: Double(hex & 0xFF) / 255.0)
+private extension UIColor {
+    convenience init(hex: UInt32, alpha: CGFloat = 1) {
+        self.init(red: CGFloat((hex >> 16) & 0xFF) / 255.0,
+                  green: CGFloat((hex >> 8) & 0xFF) / 255.0,
+                  blue: CGFloat(hex & 0xFF) / 255.0,
+                  alpha: alpha)
     }
 }
 
-extension Palette {
+struct Palette {
     // MARK: Dual-tone system (双色主题)
-    /// 色调 A（主色 · EVA 橙）#FF7A1A — 主操作 / 主卡片 / 主按钮 / 当前与选中态。
-    static let toneA = Color(hex: 0xFF7A1A)
-    /// 色调 B（辅色 · NERV 青）#22D3EE — 次级操作 / 信息 / 高亮 / 链接 / 进度。
-    static let toneB = Color(hex: 0x22D3EE)
+    /// 色调 A（主色 · EVA 橙）：深色 #FF7A1A；浅色加深至 #AD430A，保证浅底文字对比度 ≥4.5:1。
+    static let toneA = adaptive(light: UIColor(hex: 0xAD430A), dark: UIColor(hex: 0xFF7A1A))
+    /// 色调 B（辅色 · NERV 青）：深色 #22D3EE；浅色加深至 #0A6B84，保证浅底文字对比度 ≥4.5:1。
+    static let toneB = adaptive(light: UIColor(hex: 0x0A6B84), dark: UIColor(hex: 0x22D3EE))
 
-    // 三套内置主题识别色（仅用于主题卡片图标，卡片框架仍使用双色系统）
-    static let eva = Color(hex: 0xFF991F)
-    static let bmw = Color(hex: 0x4DA3FF)
-    static let ktm = Color(hex: 0xFF6129)
+    // 三套内置主题识别色（仅用于主题卡片图标）
+    static let eva = adaptive(light: UIColor(hex: 0xB45309), dark: UIColor(hex: 0xFF991F))
+    static let bmw = adaptive(light: UIColor(hex: 0x1A5FB4), dark: UIColor(hex: 0x4DA3FF))
+    static let ktm = adaptive(light: UIColor(hex: 0xB83A12), dark: UIColor(hex: 0xFF6129))
 
-    static let bg = Color(red: 0.043, green: 0.055, blue: 0.078)
-    static let surface = Color(red: 0.078, green: 0.094, blue: 0.129)
-    static let surfaceInset = Color(red: 0.055, green: 0.071, blue: 0.102)
-    static let border = Color.white.opacity(0.09)
-    static let dividerLine = Color.white.opacity(0.07)
-    static let textSecondary = Color(white: 0.68)
+    // 表面与分隔
+    static let bg = adaptive(light: UIColor(hex: 0xF3F5FA),
+                             dark: UIColor(red: 0.043, green: 0.055, blue: 0.078, alpha: 1))
+    static let surface = adaptive(light: UIColor(hex: 0xFFFFFF),
+                                  dark: UIColor(red: 0.078, green: 0.094, blue: 0.129, alpha: 1))
+    static let surfaceInset = adaptive(light: UIColor(hex: 0xE9EEF6),
+                                       dark: UIColor(red: 0.055, green: 0.071, blue: 0.102, alpha: 1))
+    static let border = adaptive(light: UIColor(hex: 0x0F172A, alpha: 0.14),
+                                 dark: UIColor(white: 1, alpha: 0.09))
+    static let dividerLine = adaptive(light: UIColor(hex: 0x0F172A, alpha: 0.10),
+                                      dark: UIColor(white: 1, alpha: 0.07))
+
+    // 文字
+    static let text = adaptive(light: UIColor(hex: 0x0F172A), dark: UIColor(white: 0.93, alpha: 1))
+    static let textSecondary = adaptive(light: UIColor(hex: 0x475467), dark: UIColor(white: 0.68, alpha: 1))
+    static let muted = adaptive(light: UIColor(hex: 0x5A6879), dark: UIColor(white: 0.55, alpha: 1))
+
+    // 语义色
+    /// 兼容别名：信息/扫描态沿用双色系统的色调 B（NERV 青）。
+    static let blue = Palette.toneB
+    static let green = adaptive(light: UIColor(hex: 0x0D7138),
+                                dark: UIColor(red: 0.30, green: 0.85, blue: 0.55, alpha: 1))
+    static let amber = adaptive(light: UIColor(hex: 0x96530A),
+                                dark: UIColor(red: 0.984, green: 0.749, blue: 0.141, alpha: 1))
+    static let red = adaptive(light: UIColor(hex: 0xC42222),
+                              dark: UIColor(red: 1.0, green: 0.36, blue: 0.36, alpha: 1))
+
+    // 实心强调色上的前景 / 遮罩 / 阴影
+    static let onFill = adaptive(light: UIColor(hex: 0xFFFFFF), dark: UIColor(white: 0, alpha: 0.86))
+    static let scrim = adaptive(light: UIColor(white: 0, alpha: 0.36), dark: UIColor(white: 0, alpha: 0.58))
+    static let cardShadow = adaptive(light: UIColor(white: 0, alpha: 0.10), dark: .clear)
+
+    // 旧别名（保持兼容）
+    static let background = adaptive(light: UIColor(hex: 0xF3F5FA),
+                                     dark: UIColor(red: 0.05, green: 0.06, blue: 0.08, alpha: 1))
+    static let card = adaptive(light: UIColor(hex: 0xFFFFFF),
+                               dark: UIColor(red: 0.10, green: 0.11, blue: 0.14, alpha: 1))
+    static let stroke = adaptive(light: UIColor(hex: 0x0F172A, alpha: 0.18),
+                                 dark: UIColor(red: 0.18, green: 0.20, blue: 0.24, alpha: 1))
+
+    private static func adaptive(light: UIColor, dark: UIColor) -> Color {
+        Color(UIColor { traits in
+            traits.userInterfaceStyle == .dark ? dark : light
+        })
+    }
+}
+
+// MARK: - Appearance setting (跟随系统 / 浅色 / 深色)
+
+enum AppAppearance: String, CaseIterable, Identifiable {
+    case system
+    case light
+    case dark
+
+    static let storageKey = "appAppearance"
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .system: return "跟随系统"
+        case .light: return "浅色"
+        case .dark: return "深色"
+        }
+    }
+
+    var icon: String {
+        switch self {
+        case .system: return "circle.lefthalf.filled"
+        case .light: return "sun.max.fill"
+        case .dark: return "moon.fill"
+        }
+    }
+
+    var colorScheme: ColorScheme? {
+        switch self {
+        case .system: return nil
+        case .light: return .light
+        case .dark: return .dark
+        }
+    }
+}
+
+/// 状态头里的日/月图标按钮：点按弹出「跟随系统 / 浅色 / 深色」三选一。
+struct AppearanceMenuButton: View {
+    @AppStorage(AppAppearance.storageKey) private var appearanceRaw = AppAppearance.system.rawValue
+    @Environment(\.colorScheme) private var colorScheme
+
+    private var appearance: AppAppearance {
+        AppAppearance(rawValue: appearanceRaw) ?? .system
+    }
+
+    private var isDark: Bool { colorScheme == .dark }
+
+    var body: some View {
+        Menu {
+            ForEach(AppAppearance.allCases) { option in
+                Button {
+                    appearanceRaw = option.rawValue
+                } label: {
+                    if appearance == option {
+                        Label(option.title, systemImage: "checkmark")
+                    } else {
+                        Label(option.title, systemImage: option.icon)
+                    }
+                }
+            }
+        } label: {
+            Image(systemName: isDark ? "moon.stars.fill" : "sun.max.fill")
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundColor(isDark ? Palette.toneB : Palette.toneA)
+                .frame(width: 32, height: 32)
+                .background(Circle().fill(Palette.surfaceInset))
+                .overlay(Circle().strokeBorder(Palette.border, lineWidth: 1))
+                .contentShape(Circle())
+        }
+        .accessibilityLabel("外观设置")
+        .accessibilityValue(appearance.title)
+        .accessibilityHint("点按选择跟随系统、浅色或深色")
+    }
 }
 
 // MARK: - Dual-tone accents
@@ -169,7 +283,7 @@ struct AppButton: View {
     private var baseColor: Color { tint ?? tone.color }
 
     private var foreground: Color {
-        if filled { return Color.black.opacity(0.86) }
+        if filled { return Palette.onFill }
         return isNeutral ? Palette.text : baseColor
     }
 
@@ -261,7 +375,7 @@ struct StatusBadge: View {
                 .font(.caption2.weight(.semibold))
                 .lineLimit(1)
         }
-        .foregroundColor(filled ? Color.black.opacity(0.86) : color)
+        .foregroundColor(filled ? Palette.onFill : color)
         .padding(.horizontal, 8)
         .padding(.vertical, 4)
         .background(Capsule().fill(filled ? color : color.opacity(0.14)))
@@ -488,6 +602,7 @@ struct SectionCard<Content: View>: View {
         .background(
             RoundedRectangle(cornerRadius: Layout.cardRadius, style: .continuous)
                 .fill(Palette.surface)
+                .shadow(color: Palette.cardShadow, radius: 10, x: 0, y: 4)
         )
         .overlay(
             RoundedRectangle(cornerRadius: Layout.cardRadius, style: .continuous)
@@ -562,7 +677,7 @@ struct EmptyStateCard: View {
         }
         .padding(18)
         .frame(maxWidth: .infinity)
-        .background(RoundedRectangle(cornerRadius: Layout.slotRadius, style: .continuous).fill(Palette.surface))
+        .background(RoundedRectangle(cornerRadius: Layout.slotRadius, style: .continuous).fill(Palette.surface).shadow(color: Palette.cardShadow, radius: 10, x: 0, y: 4))
         .overlay(RoundedRectangle(cornerRadius: Layout.slotRadius, style: .continuous).stroke(Palette.border, lineWidth: 1))
     }
 }
@@ -588,7 +703,7 @@ struct LoadingStateCard: View {
         }
         .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: Layout.slotRadius, style: .continuous).fill(Palette.surface))
+        .background(RoundedRectangle(cornerRadius: Layout.slotRadius, style: .continuous).fill(Palette.surface).shadow(color: Palette.cardShadow, radius: 10, x: 0, y: 4))
         .overlay(RoundedRectangle(cornerRadius: Layout.slotRadius, style: .continuous).stroke(Palette.border, lineWidth: 1))
     }
 }

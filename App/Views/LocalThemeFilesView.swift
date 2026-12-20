@@ -81,7 +81,11 @@ struct LocalThemeFilesToolbarCard: View {
         }
         .padding(Layout.cardPadding)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: Layout.cardRadius, style: .continuous).fill(Palette.surface))
+        .background(
+            RoundedRectangle(cornerRadius: Layout.cardRadius, style: .continuous)
+                .fill(Palette.surface)
+                .shadow(color: Palette.cardShadow, radius: 10, x: 0, y: 4)
+        )
         .overlay(RoundedRectangle(cornerRadius: Layout.cardRadius, style: .continuous).stroke(Palette.border, lineWidth: 1))
     }
 
@@ -276,7 +280,11 @@ struct LocalThemeFileCard: View {
         }
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: Layout.slotRadius, style: .continuous).fill(Palette.surface))
+        .background(
+            RoundedRectangle(cornerRadius: Layout.slotRadius, style: .continuous)
+                .fill(Palette.surface)
+                .shadow(color: Palette.cardShadow, radius: 10, x: 0, y: 4)
+        )
         .overlay(
             RoundedRectangle(cornerRadius: Layout.slotRadius, style: .continuous)
                 .stroke(entry.isValid ? Palette.border : Palette.red.opacity(0.42), lineWidth: 1)
@@ -369,7 +377,7 @@ struct RenameThemeFileDialog: View {
 
     var body: some View {
         ZStack {
-            Color.black.opacity(0.58)
+            Palette.scrim
                 .ignoresSafeArea()
             VStack(alignment: .leading, spacing: 14) {
                 HStack(spacing: 8) {
@@ -429,7 +437,11 @@ struct RenameThemeFileDialog: View {
             }
             .padding(16)
             .frame(maxWidth: 360)
-            .background(RoundedRectangle(cornerRadius: Layout.cardRadius, style: .continuous).fill(Palette.surface))
+            .background(
+                RoundedRectangle(cornerRadius: Layout.cardRadius, style: .continuous)
+                    .fill(Palette.surface)
+                    .shadow(color: Palette.cardShadow, radius: 24, x: 0, y: 10)
+            )
             .overlay(RoundedRectangle(cornerRadius: Layout.cardRadius, style: .continuous).stroke(Palette.border, lineWidth: 1))
             .padding(.horizontal, 24)
             .onAppear { focused = true }
@@ -470,7 +482,6 @@ struct ThemeValidationDetailView: View {
                 .padding(.bottom, 12)
             }
         }
-        .preferredColorScheme(.dark)
     }
 
     private var header: some View {

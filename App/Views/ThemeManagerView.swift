@@ -535,7 +535,11 @@ struct ThemeOverviewCard: View {
         }
         .padding(Layout.cardPadding)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: Layout.cardRadius, style: .continuous).fill(Palette.surface))
+        .background(
+            RoundedRectangle(cornerRadius: Layout.cardRadius, style: .continuous)
+                .fill(Palette.surface)
+                .shadow(color: Palette.cardShadow, radius: 10, x: 0, y: 4)
+        )
         .overlay(RoundedRectangle(cornerRadius: Layout.cardRadius, style: .continuous).stroke(Palette.border, lineWidth: 1))
     }
 }
@@ -619,7 +623,11 @@ struct ThemeTransferBanner: View {
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 10)
-        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Palette.surface))
+        .background(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .fill(Palette.surface)
+                .shadow(color: Palette.cardShadow, radius: 12, x: 0, y: 4)
+        )
         .overlay(
             RoundedRectangle(cornerRadius: 14, style: .continuous)
                 .stroke(Palette.toneB.opacity(0.40), lineWidth: 1)

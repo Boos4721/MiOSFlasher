@@ -9,8 +9,13 @@ enum AppTab: Hashable {
 
 struct ContentView: View {
     @EnvironmentObject private var model: AppModel
+    @AppStorage(AppAppearance.storageKey) private var appearanceRaw = AppAppearance.system.rawValue
     @State private var selectedTab: AppTab = UIDemo.initialTab
     @State private var showThemePicker = false
+
+    private var appearance: AppAppearance {
+        AppAppearance(rawValue: appearanceRaw) ?? .system
+    }
 
     var body: some View {
         ZStack {
@@ -32,7 +37,7 @@ struct ContentView: View {
             }
         }
         .tint(Palette.toneA)
-        .preferredColorScheme(.dark)
+        .preferredColorScheme(appearance.colorScheme)
         .onAppear {
             model.refreshLocalFiles()
             model.refreshLocalThemeFiles()
@@ -111,32 +116,41 @@ struct StatusHeaderView: View {
         .padding(.horizontal, Layout.screenPadding)
         .padding(.vertical, 10)
         .background(Palette.bg)
-        .accessibilityElement(children: .combine)
     }
 
     private var compactBody: some View {
-        HStack(alignment: .center, spacing: 10) {
-            statusIcon
-            titleBlock
-            Spacer(minLength: 4)
-            VStack(alignment: .trailing, spacing: 4) {
-                StatusBadge(text: tftText, icon: tftIcon, color: tftColor)
-                buildLabel
+        HStack(alignment: .center, spacing: 8) {
+            HStack(alignment: .center, spacing: 10) {
+                statusIcon
+                titleBlock
+                Spacer(minLength: 4)
+                VStack(alignment: .trailing, spacing: 4) {
+                    StatusBadge(text: tftText, icon: tftIcon, color: tftColor)
+                    buildLabel
+                }
+                .frame(width: 112, alignment: .trailing)
             }
+            .accessibilityElement(children: .combine)
+            AppearanceMenuButton()
         }
     }
 
     private var accessibleBody: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .top, spacing: 10) {
-                statusIcon
-                titleBlock
-            }
-            HStack(alignment: .center, spacing: 8) {
-                StatusBadge(text: tftText, icon: tftIcon, color: tftColor)
+                HStack(alignment: .top, spacing: 10) {
+                    statusIcon
+                    titleBlock
+                }
+                .accessibilityElement(children: .combine)
                 Spacer(minLength: 4)
+                AppearanceMenuButton()
+            }
+            VStack(alignment: .leading, spacing: 6) {
+                StatusBadge(text: tftText, icon: tftIcon, color: tftColor)
                 buildLabel
             }
+            .accessibilityElement(children: .combine)
         }
     }
 

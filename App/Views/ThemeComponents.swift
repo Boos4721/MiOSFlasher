@@ -71,6 +71,7 @@ struct ThemeSlotCard: View {
                         .fill(Palette.toneA.opacity(0.075))
                 }
             }
+            .shadow(color: Palette.cardShadow, radius: 10, x: 0, y: 4)
         )
         .overlay(
             RoundedRectangle(cornerRadius: Layout.slotRadius, style: .continuous)
@@ -205,6 +206,7 @@ struct BuiltinSlotCard: View {
                         .fill(Palette.toneA.opacity(0.075))
                 }
             }
+            .shadow(color: Palette.cardShadow, radius: 10, x: 0, y: 4)
         )
         .overlay(
             RoundedRectangle(cornerRadius: Layout.slotRadius, style: .continuous)
@@ -305,6 +307,7 @@ struct BuiltinThemeCard: View {
                 RoundedRectangle(cornerRadius: Layout.slotRadius, style: .continuous)
                     .fill(style.color.opacity(0.07))
             }
+            .shadow(color: Palette.cardShadow, radius: 10, x: 0, y: 4)
         )
         .overlay(
             RoundedRectangle(cornerRadius: Layout.slotRadius, style: .continuous)

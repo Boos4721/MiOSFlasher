@@ -168,7 +168,7 @@ struct FlashStageStepper: View {
             if let iconName = iconName {
                 Image(systemName: iconName)
                     .font(.system(size: iconName == "circle.fill" ? 6 : 10, weight: .bold))
-                    .foregroundColor(Color.black.opacity(0.86))
+                    .foregroundColor(Palette.onFill)
             }
         }
     }
