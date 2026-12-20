@@ -19,10 +19,13 @@ struct FlashHomeView: View {
                         WifiCard()
                         OtaCard(showFirmwarePicker: $showFirmwarePicker, confirmFlash: $confirmFlash)
                             .id("ota")
+                        Color.clear
+                            .frame(height: 1)
+                            .id("flash-end")
                     }
                     .padding(.horizontal, Layout.screenPadding)
                     .padding(.top, 14)
-                    .padding(.bottom, 28)
+                    .padding(.bottom, Layout.tabBarClearance)
                 }
                 .onAppear {
                     if let anchor = UIDemo.initialFlashScrollAnchor {

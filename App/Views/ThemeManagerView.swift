@@ -230,6 +230,14 @@ struct ThemeManagerView: View {
 
                 LocalThemeCard(showThemePicker: $showThemePicker, hostReady: hasHost)
                     .cardRow(bottom: 12)
+                    .id("theme-end")
+
+                // 底部余量：让最后一张卡片能完整滚出悬浮 TabBar 遮挡区
+                Color.clear
+                    .frame(height: Layout.tabBarClearance)
+                    .cardRow(top: 0, bottom: 0)
+                    .accessibilityHidden(true)
+                    .id("theme-end-spacer")
             }
             .listStyle(.plain)
             .transparentListBackground()

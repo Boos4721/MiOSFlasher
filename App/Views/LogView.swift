@@ -16,7 +16,7 @@ struct LogScreen: View {
             }
             .padding(.horizontal, Layout.screenPadding)
             .padding(.top, 12)
-            .padding(.bottom, 10)
+            .padding(.bottom, Layout.tabBarClearance)
         }
     }
 

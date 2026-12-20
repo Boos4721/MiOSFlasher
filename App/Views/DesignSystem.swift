@@ -16,6 +16,9 @@ extension Palette {
 }
 
 enum Layout {
+    /// 悬浮 TabBar（iOS 26 胶囊）底部占用高度 + 呼吸间距。
+    /// 滚动内容底部必须预留此余量，否则滚到底时最后一行会被 TabBar 压住。
+    static let tabBarClearance: CGFloat = 56
     static let screenPadding: CGFloat = 16
     static let cardPadding: CGFloat = 16
     static let cardRadius: CGFloat = 18
