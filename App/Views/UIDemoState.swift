@@ -442,44 +442,10 @@ enum UIDemo {
             model.themeProgress = 0
             model.themeStage = "主题上传失败: TCP 连接车机 192.168.1.1:16868 超时"
             model.applyDemoFlashGuard("resumed_failed")
-        case "watch_folder":
-            let now = Date()
-            let eva = WatchedThemeEntry(
-                path: "/demo/iCloud/MiOSBuild/eva_system01.ntm",
-                fileName: "eva_system01.ntm",
-                fingerprint: ThemeFileFingerprint(size: 439_936, modifiedAt: now.addingTimeInterval(-90), sha256: String(repeating: "a", count: 64)),
-                validation: .valid(ThemePackageInfo(title: "EVA 战术蜂窝",
-                                                    slug: "eva_system01",
-                                                    size: 439_936,
-                                                    fullCrc32: 0x6963_D93A,
-                                                    flags: NtmFlags(0x15FF))),
-                updatedAt: now.addingTimeInterval(-90))
-            let ktm = WatchedThemeEntry(
-                path: "/demo/iCloud/MiOSBuild/ktm_track_big.ntm",
-                fileName: "ktm_track_big.ntm",
-                fingerprint: ThemeFileFingerprint(size: 482_000, modifiedAt: now.addingTimeInterval(-7200), sha256: String(repeating: "b", count: 64)),
-                validation: .valid(ThemePackageInfo(title: "KTM 赛道 · 大数字",
-                                                    slug: "ktm_track_big",
-                                                    size: 482_000,
-                                                    fullCrc32: 0x1227_00B0,
-                                                    flags: NtmFlags(0x1FF))),
-                updatedAt: nil)
-            let broken = WatchedThemeEntry(
-                path: "/demo/iCloud/MiOSBuild/cloud_break_01.ntm",
-                fileName: "cloud_break_01.ntm",
-                fingerprint: ThemeFileFingerprint(size: 2_048, modifiedAt: now.addingTimeInterval(-300), sha256: String(repeating: "c", count: 64)),
-                validation: .invalid(reason: "校验失败: 魔数不匹配 (非 NTM1 主题包)"),
-                updatedAt: now.addingTimeInterval(-300))
-            model.watchFolderName = "MiOSBuild"
-            model.watchedThemes = [eva, ktm, broken]
-            model.watchState = WatchedFolderState(folderName: "MiOSBuild", entries: [eva, ktm, broken])
-            model.watchLastScanAt = now
-            model.demoPinsWatchedThemes = true
         case "input_inject":
             if let theme = AppModel.availableBuiltinThemes.first,
                let url = AppModel.bundledURL(theme.rawValue, "ntm"),
                let data = try? Data(contentsOf: url) {
-                model.openSimulatorPath = nil
                 model.simulatorRequest = ThemeSimulatorRequest(themeName: theme.title,
                                                                data: data,
                                                                failureMessage: nil)
@@ -488,7 +454,6 @@ enum UIDemo {
             if let theme = AppModel.availableBuiltinThemes.first,
                let url = AppModel.bundledURL(theme.rawValue, "ntm"),
                let data = try? Data(contentsOf: url) {
-                model.openSimulatorPath = nil
                 model.simulatorRequest = ThemeSimulatorRequest(themeName: theme.title,
                                                                data: data,
                                                                failureMessage: nil)
@@ -603,7 +568,6 @@ enum UIDemo {
             let themeB = themes.first(where: { $0 != themeA }) ?? .bmw
             let dataA = AppModel.bundledURL(themeA.rawValue, "ntm").flatMap { try? Data(contentsOf: $0) }
             let dataB = AppModel.bundledURL(themeB.rawValue, "ntm").flatMap { try? Data(contentsOf: $0) }
-            model.openSimulatorPath = nil
             model.simulatorRequest = ThemeSimulatorRequest(
                 themeName: themeA.title,
                 data: dataA,

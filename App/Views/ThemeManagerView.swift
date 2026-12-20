@@ -56,7 +56,6 @@ struct ThemeManagerView: View {
     @State private var renameTarget: ThemeFileEntry?
     @State private var fileSheet: ThemeFileSheet?
     @State private var validatingFileID: String?
-    @State private var showWatchSettings = false
     @State private var comparePickerRequest: ComparePickerRequest?
 
     private var hasHost: Bool {
@@ -147,9 +146,6 @@ struct ThemeManagerView: View {
             Button("取消", role: .cancel) { pendingDeletion = nil }
         } message: {
             deletionMessage
-        }
-        .sheet(isPresented: $showWatchSettings) {
-            BuildFolderWatchView()
         }
         .sheet(item: $comparePickerRequest) { request in
             ThemeComparePickerView(themeATitle: request.source.displayName,
@@ -287,39 +283,6 @@ struct ThemeManagerView: View {
                 }
                 .buttonStyle(PressableButtonStyle())
                 .accessibilityLabel("遥测录制与回放")
-                .cardRow()
-
-                Button {
-                    showWatchSettings = true
-                } label: {
-                    HStack(spacing: 10) {
-                        Image(systemName: "folder.badge.gearshape")
-                            .font(.footnote.weight(.semibold))
-                            .foregroundColor(Palette.toneB)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("构建文件夹热重载")
-                                .font(.footnote.weight(.semibold))
-                                .foregroundColor(Palette.text)
-                            Text(model.watchFolderConfigured
-                                 ? "监听中：\(model.watchFolderName ?? "") · \(model.watchedThemes.count) 个 .ntm"
-                                 : "选择文件夹，监听 .ntm 改动并自动热重载模拟器")
-                                .font(.caption2)
-                                .foregroundColor(Palette.textSecondary)
-                                .lineLimit(2)
-                                .fixedSize(horizontal: false, vertical: true)
-                        }
-                        Spacer(minLength: 4)
-                        Image(systemName: "chevron.right")
-                            .font(.caption.weight(.semibold))
-                            .foregroundColor(Palette.textSecondary)
-                    }
-                    .padding(12)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(RoundedRectangle(cornerRadius: Layout.innerRadius, style: .continuous).fill(Palette.surface))
-                    .overlay(RoundedRectangle(cornerRadius: Layout.innerRadius, style: .continuous).stroke(Palette.border, lineWidth: 1))
-                }
-                .buttonStyle(PressableButtonStyle())
-                .accessibilityLabel("构建文件夹热重载设置")
                 .cardRow()
 
                 if let reason = model.themeConflictReason {
@@ -491,12 +454,6 @@ struct ThemeManagerView: View {
                 }
             }
             .onAppear {
-                if model.demoOpenWatchSettings {
-                    model.demoOpenWatchSettings = false
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
-                        showWatchSettings = true
-                    }
-                }
                 if let anchor = UIDemo.initialThemeScrollAnchor {
                     DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
                         proxy.scrollTo(anchor, anchor: .top)

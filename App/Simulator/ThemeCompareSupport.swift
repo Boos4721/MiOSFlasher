@@ -107,8 +107,6 @@ extension AppModel {
             let pair = await Task.detached(priority: .userInitiated) {
                 ThemeComparePair(a: ThemeCompareLoader.load(themeA), b: ThemeCompareLoader.load(themeB))
             }.value
-            self.openSimulatorPath = nil
-            self.simulatorReload = nil
             self.simulatorRequest = ThemeSimulatorRequest(
                 themeName: pair.a.name,
                 data: pair.a.data,

@@ -298,10 +298,6 @@ final class AppModel: ObservableObject {
     @Published var localThemeFilesLoading = false
     /// 离线主题模拟器请求：非 nil 时弹出全屏模拟器（不触碰车辆/网络）。
     @Published var simulatorRequest: ThemeSimulatorRequest?
-    /// 热重载：模拟器正在显示的文件更新后，就地重载主题数据（遥测状态保留）。
-    @Published var simulatorReload: SimulatorHotReload?
-    /// 当前模拟器正在显示的文件路径（仅本地/监听文件），用于热重载匹配。
-    @Published var openSimulatorPath: String?
     /// F5 主题体检请求：非 nil 时弹出体检报告页。
     @Published var healthCheckRequest: ThemeHealthCheckRequest?
     /// N3 刷前 / 一键启用前只读车辆体检（非 nil 时弹出结果清单）。
@@ -340,19 +336,6 @@ final class AppModel: ObservableObject {
     let appUpdateStore = AppUpdateStore()
     var appUpdateDownloadTask: Task<Void, Never>?
     var appUpdatePromptedBuilds: Set<Int> = []
-
-    // MARK: Build-folder hot reload (F2)
-    @Published var watchFolderName: String?
-    @Published var watchedThemes: [WatchedThemeEntry] = []
-    @Published var watchFolderAvailable = true
-    @Published var watchLastScanAt: Date?
-    var watchFolderURL: URL?
-    var watchState = WatchedFolderState()
-    var watchPreferences = WatchedFolderPreferences()
-    var watchTimer: Timer?
-    var watchScanInFlight = false
-    var demoPinsWatchedThemes = false
-    @Published var demoOpenWatchSettings = false
 
     // MARK: internals
     private let session = VehicleSession()
@@ -2248,9 +2231,7 @@ final class AppModel: ObservableObject {
         let url = entry.url
         let name = entry.displayName
         let fileName = entry.fileName
-        openSimulatorPath = url.standardizedFileURL.path
-        simulatorReload = nil
-        log("打开主题模拟器: \(fileName)（\(autoPlayTour ? "一键预览" : "离线预览")）\(watchedThemes.contains { $0.path == url.standardizedFileURL.path } ? " · 已关联构建文件夹热重载" : "")")
+        log("打开主题模拟器: \(fileName)（\(autoPlayTour ? "一键预览" : "离线预览")）")
         Task {
             let outcome = await Task.detached(priority: .userInitiated) { () -> (Data?, String?) in
                 do {
@@ -2270,8 +2251,6 @@ final class AppModel: ObservableObject {
 
     /// 离线模拟预览内置主题：从 App 包读取 .ntm 资源。
     func openSimulator(builtinTheme theme: BuiltinTheme, autoPlayTour: Bool = false) {
-        openSimulatorPath = nil
-        simulatorReload = nil
         log("打开主题模拟器: \(theme.fileLabel)（\(autoPlayTour ? "一键预览" : "离线预览")）")
         guard let url = AppModel.bundledURL(theme.rawValue, "ntm") else {
             simulatorRequest = ThemeSimulatorRequest(
@@ -2301,8 +2280,6 @@ final class AppModel: ObservableObject {
 
     func closeSimulator() {
         simulatorRequest = nil
-        openSimulatorPath = nil
-        simulatorReload = nil
     }
 
     // MARK: - Theme health check (F5)
@@ -2333,10 +2310,6 @@ final class AppModel: ObservableObject {
                                                               data: data,
                                                               failureMessage: data == nil ? "无法读取主题文件。" : nil)
         }
-    }
-
-    func runHealthCheck(watched entry: WatchedThemeEntry) {
-        runHealthCheck(file: entry.fileEntry)
     }
 
     func closeHealthCheck() {

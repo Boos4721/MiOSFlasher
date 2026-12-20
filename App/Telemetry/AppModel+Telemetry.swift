@@ -112,8 +112,6 @@ extension AppModel {
     private func openReplayRequest(recording: TelemetryRecording, themeName: String, dataURL: URL) {
         Task {
             let data = await Task.detached(priority: .userInitiated) { try? Data(contentsOf: dataURL) }.value
-            self.openSimulatorPath = dataURL.standardizedFileURL.path
-            self.simulatorReload = nil
             self.simulatorRequest = ThemeSimulatorRequest(
                 themeName: themeName,
                 data: data,
@@ -138,7 +136,6 @@ extension AppModel {
                 let data = await Task.detached(priority: .userInitiated) {
                     AppModel.bundledURL(builtin.rawValue, "ntm").flatMap { try? Data(contentsOf: $0) }
                 }.value
-                self.openSimulatorPath = nil
                 self.simulatorRequest = ThemeSimulatorRequest(
                     themeName: builtin.title,
                     data: data,
@@ -151,7 +148,6 @@ extension AppModel {
             }
         case .file(let entry):
             let data = try? Data(contentsOf: entry.url)
-            openSimulatorPath = entry.url.standardizedFileURL.path
             simulatorRequest = ThemeSimulatorRequest(
                 themeName: entry.displayName,
                 data: data,

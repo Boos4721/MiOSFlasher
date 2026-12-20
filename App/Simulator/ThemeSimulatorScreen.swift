@@ -11,8 +11,6 @@ struct ThemeSimulatorScreen: View {
     @EnvironmentObject private var model: AppModel
     @StateObject private var engine = ThemeSimulatorEngine()
     @StateObject private var compareEngine = ThemeSimulatorEngine()
-    @State private var hotReloadToast: String?
-    @State private var hotReloadToastTask: Task<Void, Never>?
     @State private var state = UIDemo.simulatorInitialState
     @State private var dayNight = UIDemo.simulatorDayNightSession
     @State private var tour = PreviewTour(baseState: UIDemo.simulatorInitialState)
@@ -188,34 +186,6 @@ struct ThemeSimulatorScreen: View {
             if message != nil {
                 stopTour()
             }
-        }
-        .onChange(of: model.simulatorReload) { reload in
-            guard let reload = reload else { return }
-            applyHotReload(reload)
-        }
-        .onAppear {
-            if let pending = model.simulatorReload {
-                applyHotReload(pending)
-            }
-        }
-    }
-
-    /// 热重载：重新载入主题字节，保留当前遥测状态（车速/档位/电量等不变）。
-    private func applyHotReload(_ reload: SimulatorHotReload) {
-        model.simulatorReload = nil
-        let preserved = state
-        engine.loadTheme(data: reload.data, title: reload.title) { ok in
-            guard ok else { return }
-            engine.apply(preserved)
-        }
-        withAnimation(.easeOut(duration: 0.15)) {
-            hotReloadToast = "已热重载 \(WatchedFolderState.updatedTimeLabel(reload.at))"
-        }
-        hotReloadToastTask?.cancel()
-        hotReloadToastTask = Task { @MainActor in
-            try? await Task.sleep(nanoseconds: 1_800_000_000)
-            guard !Task.isCancelled else { return }
-            withAnimation(.easeOut(duration: 0.25)) { hotReloadToast = nil }
         }
     }
 
@@ -619,28 +589,6 @@ struct ThemeSimulatorScreen: View {
                 .allowsHitTesting(false)
                 .accessibilityIdentifier("simulator-park-demo-watermark")
                 .accessibilityLabel("驻车演示，请勿在骑行中操作")
-            }
-            if let toast = hotReloadToast {
-                VStack {
-                    HStack {
-                        Spacer()
-                        HStack(spacing: 5) {
-                            Image(systemName: "arrow.triangle.2.circlepath")
-                                .font(.caption2.weight(.bold))
-                            Text(toast)
-                                .font(.caption.weight(.semibold))
-                        }
-                        .foregroundColor(.white)
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 6)
-                        .background(Capsule().fill(Palette.green.opacity(0.92)))
-                        .padding(10)
-                    }
-                    Spacer()
-                }
-                .transition(.opacity)
-                .accessibilityIdentifier("simulator-hot-reload-toast")
-                .accessibilityLabel("已热重载")
             }
             if engine.isLoading {
                 VStack(spacing: 8) {
