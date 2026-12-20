@@ -179,6 +179,7 @@ struct LocalThemeFileCard: View {
     let onUpload: () -> Void
     let onPreview: () -> Void
     let onSimulate: () -> Void
+    let onCompare: () -> Void
     let onValidate: () -> Void
     let onHealthCheck: () -> Void
     let onExportVideo: () -> Void
@@ -427,6 +428,12 @@ struct LocalThemeFileCard: View {
                 onSimulate()
             } label: {
                 Label("模拟预览", systemImage: "play.rectangle")
+            }
+
+            Button {
+                onCompare()
+            } label: {
+                Label("与…对比", systemImage: "rectangle.split.2x1")
             }
 
             Button {

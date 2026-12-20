@@ -26,6 +26,11 @@ private enum PendingThemeDeletion: Identifiable {
     }
 }
 
+private struct ComparePickerRequest: Identifiable {
+    let id = UUID()
+    let source: ThemeCompareSource
+}
+
 private enum ThemeFileSheet: Identifiable {
     case detail(ThemeFileEntry)
     case share(ThemeFileEntry)
@@ -52,6 +57,7 @@ struct ThemeManagerView: View {
     @State private var fileSheet: ThemeFileSheet?
     @State private var validatingFileID: String?
     @State private var showWatchSettings = false
+    @State private var comparePickerRequest: ComparePickerRequest?
 
     private var hasHost: Bool {
         !model.tftIP.trimmingCharacters(in: .whitespaces).isEmpty
@@ -144,6 +150,13 @@ struct ThemeManagerView: View {
         }
         .sheet(isPresented: $showWatchSettings) {
             BuildFolderWatchView()
+        }
+        .sheet(item: $comparePickerRequest) { request in
+            ThemeComparePickerView(themeATitle: request.source.displayName,
+                                   excludedKey: request.source.key) { picked in
+                comparePickerRequest = nil
+                model.openCompareSimulator(themeA: request.source, themeB: picked)
+            }
         }
         .sheet(isPresented: $model.showTelemetryCenter) {
             TelemetryRecordingsView(pipeline: model.telemetryPipeline)
@@ -380,7 +393,11 @@ struct ThemeManagerView: View {
                         .cardRow()
                 } else {
                     ForEach(AppModel.availableBuiltinThemes) { theme in
-                        BuiltinThemeCard(theme: theme, hostReady: hasHost)
+                        BuiltinThemeCard(theme: theme,
+                                         hostReady: hasHost,
+                                         onCompare: {
+                                             comparePickerRequest = ComparePickerRequest(source: .builtin(theme))
+                                         })
                             .cardRow()
                     }
                 }
@@ -428,6 +445,7 @@ struct ThemeManagerView: View {
                                            onUpload: { model.uploadThemeFile(entry) },
                                            onPreview: { model.openSimulator(file: entry, autoPlayTour: true) },
                                            onSimulate: { model.openSimulator(file: entry) },
+                                           onCompare: { comparePickerRequest = ComparePickerRequest(source: .file(entry)) },
                                            onValidate: { validateThemeFile(entry) },
                                            onHealthCheck: { model.runHealthCheck(file: entry) },
                                            onExportVideo: { model.exportTourVideo(file: entry) },

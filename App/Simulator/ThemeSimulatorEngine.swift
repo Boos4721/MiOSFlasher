@@ -14,6 +14,8 @@ struct ThemeSimulatorRequest: Identifiable, Equatable {
     let liveCoPilot: Bool
     /// Optional theme file URL for GPS/health check helpers.
     let themeFileURL: URL?
+    /// N2: compare mode theme B payload (nil = single-theme simulator).
+    let compareTheme: ThemeComparePayload?
 
     init(themeName: String,
          data: Data?,
@@ -21,7 +23,8 @@ struct ThemeSimulatorRequest: Identifiable, Equatable {
          autoPlayTour: Bool = false,
          replayRecording: TelemetryRecording? = nil,
          liveCoPilot: Bool = false,
-         themeFileURL: URL? = nil) {
+         themeFileURL: URL? = nil,
+         compareTheme: ThemeComparePayload? = nil) {
         self.themeName = themeName
         self.data = data
         self.failureMessage = failureMessage
@@ -29,6 +32,7 @@ struct ThemeSimulatorRequest: Identifiable, Equatable {
         self.replayRecording = replayRecording
         self.liveCoPilot = liveCoPilot
         self.themeFileURL = themeFileURL
+        self.compareTheme = compareTheme
     }
 }
 

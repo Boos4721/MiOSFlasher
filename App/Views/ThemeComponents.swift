@@ -258,6 +258,7 @@ struct BuiltinThemeCard: View {
     @EnvironmentObject private var model: AppModel
     let theme: BuiltinTheme
     var hostReady: Bool = true
+    var onCompare: () -> Void = {}
 
     private var style: BuiltinThemeStyle { BuiltinThemeStyle(theme: theme) }
 
@@ -288,6 +289,20 @@ struct BuiltinThemeCard: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer(minLength: 0)
+                Menu {
+                    Button {
+                        onCompare()
+                    } label: {
+                        Label("与…对比", systemImage: "rectangle.split.2x1")
+                    }
+                } label: {
+                    Image(systemName: "ellipsis.circle")
+                        .font(.title3)
+                        .foregroundColor(Palette.textSecondary)
+                        .frame(width: 36, height: 36)
+                        .contentShape(Rectangle())
+                }
+                .accessibilityLabel("\(theme.title) 主题操作菜单")
             }
             AppButton(title: "一键预览",
                       icon: "play.fill",

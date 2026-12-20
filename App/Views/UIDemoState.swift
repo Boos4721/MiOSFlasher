@@ -134,6 +134,24 @@ enum UIDemo {
     }
     #endif
 
+    /// N2 A/B 对比截图演示（仅 DEBUG）：分隔线拖动中 / 双侧重载同状态。
+    struct SimulatorCompareDemo: Equatable {
+        let initialFraction: Double?
+        let dragging: Bool
+    }
+
+    static var simulatorCompareDemo: SimulatorCompareDemo? {
+        #if DEBUG
+        switch ProcessInfo.processInfo.environment["MIOS_UI_DEMO_COMPARE"] {
+        case "mid_drag": return SimulatorCompareDemo(initialFraction: 0.42, dragging: true)
+        case "boost_night": return SimulatorCompareDemo(initialFraction: 0.5, dragging: false)
+        default: return nil
+        }
+        #else
+        return nil
+        #endif
+    }
+
     /// N1：模拟器打开时的 EXT281 日夜会话。默认跟随手机本地时间
     /// （19:00–07:00 夜间），DEBUG 可用 MIOS_UI_DEMO_DAYNIGHT=night/day 固定演示。
     static var simulatorDayNightSession: DayNightSession {
@@ -540,6 +558,27 @@ enum UIDemo {
             }
             default: model.openSimulator(builtinTheme: .eva, autoPlayTour: autoPlayTour)
             }
+        }
+
+        if let compareDemo = ProcessInfo.processInfo.environment["MIOS_UI_DEMO_COMPARE"], !compareDemo.isEmpty {
+            let themes = AppModel.availableBuiltinThemes
+            let themeA = themes.first ?? .eva
+            let themeB = themes.first(where: { $0 != themeA }) ?? .bmw
+            let dataA = AppModel.bundledURL(themeA.rawValue, "ntm").flatMap { try? Data(contentsOf: $0) }
+            let dataB = AppModel.bundledURL(themeB.rawValue, "ntm").flatMap { try? Data(contentsOf: $0) }
+            model.openSimulatorPath = nil
+            model.simulatorRequest = ThemeSimulatorRequest(
+                themeName: themeA.title,
+                data: dataA,
+                failureMessage: dataA == nil ? "内置主题缺失" : nil,
+                autoPlayTour: false,
+                replayRecording: nil,
+                liveCoPilot: false,
+                themeFileURL: nil,
+                compareTheme: ThemeComparePayload(name: themeB.title,
+                                                  data: dataB,
+                                                  failureMessage: dataB == nil ? "内置主题缺失" : nil))
+            model.log("[UI Demo] A/B 对比演示: \(themeA.title) vs \(themeB.title) (\(compareDemo))")
         }
         #endif
     }

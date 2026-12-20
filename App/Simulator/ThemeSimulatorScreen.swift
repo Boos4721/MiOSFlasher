@@ -1,6 +1,7 @@
 import SwiftUI
 import WebKit
 import Combine
+import UIKit
 import MiOSFlasherCore
 
 struct ThemeSimulatorScreen: View {
@@ -9,6 +10,7 @@ struct ThemeSimulatorScreen: View {
 
     @EnvironmentObject private var model: AppModel
     @StateObject private var engine = ThemeSimulatorEngine()
+    @StateObject private var compareEngine = ThemeSimulatorEngine()
     @State private var hotReloadToast: String?
     @State private var hotReloadToastTask: Task<Void, Never>?
     @State private var state = UIDemo.simulatorInitialState
@@ -34,6 +36,19 @@ struct ThemeSimulatorScreen: View {
                                                        progress: UIDemo.simulatorInitialState.musicProgressSeconds,
                                                        isPlaying: UIDemo.simulatorInitialState.musicPlaying)
     @State private var musicLastTick: Date?
+
+    // MARK: N2 A/B wipe compare
+    @State private var compareActive = false
+    @State private var compareThemeNameB: String?
+    @State private var compareDivider = CompareDividerState()
+    @State private var compareDividerDragging = false
+    @State private var compareMonitor = ComparePerformanceMonitor()
+    @State private var compareFallbackImage: UIImage?
+    @State private var compareLoadingB = false
+    @State private var compareErrorB: String?
+    @State private var showComparePicker = false
+    @State private var compareTicker = Timer.publish(every: 1.0 / 30.0, on: .main, in: .common).autoconnect()
+    @State private var compareLastTickAt: Date?
 
     private static let weatherNames = [
         "关闭", "晴", "多云", "阴", "阵雪", "雾", "扬沙", "霾", "雷阵雨",
@@ -101,6 +116,7 @@ struct ThemeSimulatorScreen: View {
             engine.setPlaying(state.animationPlaying)
             engine.apply(state)
             loadRequestTheme()
+            applyCompareRequest()
             startReplayOrLive()
         }
         .onDisappear {
@@ -129,7 +145,7 @@ struct ThemeSimulatorScreen: View {
             if newState.musicPlaying != musicClock.isPlaying, tour.status != .playing, !replayActive {
                 musicClock.setPlaying(newState.musicPlaying)
             }
-            engine.apply(newState)
+            applyToEngines(newState)
             if newState.inputEvent != 0 {
                 // One-shot pulse: clear the event after it has been pushed so the
                 // VM receives it once; count/last persist for theme authors.
@@ -157,6 +173,15 @@ struct ThemeSimulatorScreen: View {
             }
             if request.liveCoPilot, let sample = liveSample {
                 applyLiveSample(sample)
+            }
+        }
+        .onReceive(compareTicker) { _ in
+            tickComparePerformance()
+        }
+        .sheet(isPresented: $showComparePicker) {
+            ThemeComparePickerView(themeATitle: request.themeName, excludedKey: nil) { source in
+                showComparePicker = false
+                loadCompareThemeB(source)
             }
         }
         .onChange(of: engine.errorMessage) { message in
@@ -549,8 +574,18 @@ struct ThemeSimulatorScreen: View {
             GeometryReader { proxy in
                 SimulatorWebView(engine: engine)
                     .frame(width: proxy.size.width, height: proxy.size.height)
+                if compareActive {
+                    compareCanvasLayer
+                        .frame(width: proxy.size.width, height: proxy.size.height)
+                        .mask(CompareRightMask(fraction: compareDivider.fraction))
+                    compareDividerOverlay(proxy: proxy)
+                }
                 if !request.liveCoPilot {
                     SimulatorGestureOverlay(
+                        divider: compareActive ? compareDivider : nil,
+                        onDividerDrag: { fraction, active in
+                            handleDividerDrag(fraction: fraction, active: active)
+                        },
                         onVerticalDrag: { dy in
                             handleGestureVerticalDrag(dyPoints: dy, canvasWidth: proxy.size.width)
                         },
@@ -874,6 +909,7 @@ struct ThemeSimulatorScreen: View {
     private var controlsPane: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 10) {
+                compareEntryCard
                 activePageCard
                 inputInjectionCard
                 drivingCard
@@ -1756,6 +1792,9 @@ struct ThemeSimulatorScreen: View {
     private func togglePlaying() {
         state.animationPlaying.toggle()
         engine.setPlaying(state.animationPlaying)
+        if compareActive && !compareMonitor.isFallbackEngaged {
+            compareEngine.setPlaying(state.animationPlaying)
+        }
     }
 
     private func selectGear(_ gear: ThemeSimulatorGear) {
@@ -1791,7 +1830,282 @@ struct ThemeSimulatorScreen: View {
         if !state.animationPlaying {
             state.animationPlaying = true
             engine.setPlaying(true)
+            if compareActive && !compareMonitor.isFallbackEngaged {
+                compareEngine.setPlaying(true)
+            }
         }
+    }
+
+    // MARK: A/B wipe compare (N2)
+
+    @ViewBuilder
+    private var compareCanvasLayer: some View {
+        ZStack {
+            if compareMonitor.isFallbackEngaged {
+                if let image = compareFallbackImage {
+                    Image(uiImage: image)
+                        .resizable()
+                        .interpolation(.medium)
+                        .scaledToFill()
+                } else {
+                    Color.black
+                }
+            } else {
+                SimulatorWebView(engine: compareEngine)
+            }
+            if compareLoadingB {
+                VStack(spacing: 6) {
+                    ProgressView()
+                        .progressViewStyle(CircularProgressViewStyle(tint: Palette.toneA))
+                    Text("正在载入对比主题 B…")
+                        .font(.caption2)
+                        .foregroundColor(.white.opacity(0.85))
+                }
+                .padding(12)
+                .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.black.opacity(0.72)))
+            }
+        }
+    }
+
+    private func compareSideBadge(_ label: String, color: Color) -> some View {
+        Text(label)
+            .font(.caption2.weight(.bold))
+            .foregroundColor(.white)
+            .lineLimit(1)
+            .truncationMode(.middle)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 4)
+            .background(Capsule().fill(Color.black.opacity(0.62)))
+            .overlay(Capsule().stroke(color.opacity(0.85), lineWidth: 1))
+    }
+
+    private func compareDividerOverlay(proxy: GeometryProxy) -> some View {
+        let width = proxy.size.width
+        let height = proxy.size.height
+        let x = width * CGFloat(compareDivider.fraction)
+        let percent = Int((compareDivider.fraction * 100).rounded())
+        return ZStack {
+            VStack {
+                HStack(spacing: 6) {
+                    compareSideBadge("A · \(request.themeName)", color: Palette.toneA)
+                    Spacer(minLength: 0)
+                    compareSideBadge("B · \(compareThemeNameB ?? "—")", color: Palette.toneB)
+                }
+                .padding(8)
+                Spacer(minLength: 0)
+            }
+            Rectangle()
+                .fill(Color.white.opacity(compareDividerDragging ? 1.0 : 0.85))
+                .frame(width: compareDividerDragging ? 3 : 2, height: height)
+                .shadow(color: Color.black.opacity(0.5), radius: 2, x: 0, y: 0)
+                .position(x: x, y: height / 2)
+            ZStack {
+                Circle()
+                    .fill(Palette.surface.opacity(0.96))
+                Circle()
+                    .strokeBorder(compareDividerDragging ? Palette.toneA : Color.white.opacity(0.85),
+                                  lineWidth: compareDividerDragging ? 2 : 1.2)
+                Image(systemName: "arrow.left.and.right")
+                    .font(.system(size: compareDividerDragging ? 13 : 11, weight: .bold))
+                    .foregroundColor(compareDividerDragging ? Palette.toneA : Palette.text)
+            }
+            .frame(width: compareDividerDragging ? 46 : 36, height: compareDividerDragging ? 46 : 36)
+            .shadow(color: Color.black.opacity(0.35), radius: 6, x: 0, y: 2)
+            .position(x: x, y: height / 2)
+            .accessibilityElement()
+            .accessibilityLabel("A/B 对比分隔线")
+            .accessibilityValue("A 占 \(percent)%，拖动调整")
+            .accessibilityIdentifier("compare-divider-handle")
+            if compareDividerDragging {
+                Text("拖动中 · A \(percent)% / B \(100 - percent)%")
+                    .font(.caption2.weight(.bold))
+                    .foregroundColor(.white)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 4)
+                    .background(Capsule().fill(Palette.toneA.opacity(0.92)))
+                    .position(x: min(max(x, 78), max(width - 78, 78)), y: height - 18)
+                    .accessibilityIdentifier("compare-divider-dragging-badge")
+            }
+        }
+        .allowsHitTesting(false)
+    }
+
+    @ViewBuilder
+    private var compareEntryCard: some View {
+        if !request.liveCoPilot {
+            SimulatorControlCard(title: "A/B 对比", icon: "rectangle.split.2x1", tint: Palette.toneB) {
+                VStack(alignment: .leading, spacing: 8) {
+                    if let error = compareErrorB {
+                        MessageBanner(tone: .error, message: error, title: "对比主题 B 加载失败")
+                    }
+                    if compareActive {
+                        KeyValueRow(key: "左侧 A", value: request.themeName)
+                        KeyValueRow(key: "右侧 B", value: compareThemeNameB ?? "载入中…")
+                        Text(compareMonitor.isFallbackEngaged
+                             ? "性能降级：B 侧以 15fps 固定步长帧捕获，A 侧继续实时渲染。"
+                             : "双引擎锁定步进：遥测 / 巡览 / 底栏 / 输入注入同步驱动两侧。拖动中间分隔线查看差异。")
+                            .font(.caption2)
+                            .foregroundColor(Palette.textSecondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                        AdaptiveActionRow {
+                            AppButton(title: "更换 B", icon: "rectangle.split.2x1", tone: .secondary, compact: true, expand: true) {
+                                showComparePicker = true
+                            }
+                            AppButton(title: "退出对比", icon: "xmark", tone: .neutral, compact: true, expand: false) {
+                                exitCompare()
+                            }
+                        }
+                    } else {
+                        Text("选择主题 B，与当前主题 \(request.themeName) 左右分屏对比；两侧共享同一遥测状态。")
+                            .font(.caption2)
+                            .foregroundColor(Palette.textSecondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                        AppButton(title: "对比 · 选择主题 B", icon: "rectangle.split.2x1", tone: .accent, compact: true, expand: false) {
+                            showComparePicker = true
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private func applyCompareRequest() {
+        guard let compare = request.compareTheme else { return }
+        if let data = compare.data, !data.isEmpty {
+            activateCompare(name: compare.name, data: data)
+        } else {
+            compareErrorB = compare.failureMessage ?? "对比主题数据缺失。"
+        }
+        if let demo = UIDemo.simulatorCompareDemo {
+            compareDivider = CompareDividerState(fraction: demo.initialFraction ?? CompareDividerState.defaultFraction)
+            compareDividerDragging = demo.dragging
+        }
+    }
+
+    private func activateCompare(name: String, data: Data) {
+        compareActive = true
+        compareThemeNameB = name
+        compareErrorB = nil
+        compareFallbackImage = nil
+        compareDivider = CompareDividerState()
+        compareDividerDragging = false
+        compareMonitor.reset()
+        compareLastTickAt = nil
+        compareLoadingB = true
+        let current = state
+        compareEngine.loadTheme(data: data, title: name) { ok in
+            compareLoadingB = false
+            guard ok else {
+                compareErrorB = compareEngine.errorMessage ?? "主题 B 加载失败"
+                return
+            }
+            compareErrorB = nil
+            compareEngine.setPlaying(current.animationPlaying)
+            compareEngine.apply(current)
+            compareLastTickAt = nil
+        }
+    }
+
+    private func loadCompareThemeB(_ source: ThemeCompareSource) {
+        compareLoadingB = true
+        compareErrorB = nil
+        Task {
+            let loaded = await Task.detached(priority: .userInitiated) {
+                ThemeCompareLoader.load(source)
+            }.value
+            if let data = loaded.data, !data.isEmpty {
+                activateCompare(name: loaded.name, data: data)
+            } else {
+                compareLoadingB = false
+                compareErrorB = loaded.failure ?? "无法读取主题 B。"
+            }
+        }
+    }
+
+    private func exitCompare() {
+        compareActive = false
+        compareThemeNameB = nil
+        compareDividerDragging = false
+        compareFallbackImage = nil
+        compareErrorB = nil
+        compareLoadingB = false
+        compareDivider = CompareDividerState()
+        compareMonitor.reset()
+        compareLastTickAt = nil
+        engine.setPlaying(state.animationPlaying)
+        engine.apply(state)
+    }
+
+    private func applyToEngines(_ newState: ThemeSimulatorState) {
+        engine.apply(newState)
+        guard compareActive else { return }
+        if !compareMonitor.isFallbackEngaged {
+            compareEngine.apply(newState)
+        }
+    }
+
+    private func handleDividerDrag(fraction: Double, active: Bool) {
+        var next = compareDivider
+        next.setFraction(fraction)
+        if next != compareDivider {
+            compareDivider = next
+        }
+        if compareDividerDragging != active {
+            compareDividerDragging = active
+        }
+    }
+
+    private func tickComparePerformance() {
+        guard compareActive, compareEngine.themeInfo != nil, !compareLoadingB else {
+            compareLastTickAt = nil
+            return
+        }
+        let now = Date()
+        if let last = compareLastTickAt {
+            let wasFallback = compareMonitor.isFallbackEngaged
+            compareMonitor.recordFrameInterval(now.timeIntervalSince(last))
+            if !wasFallback && compareMonitor.isFallbackEngaged {
+                compareEngine.setPlaying(false)
+                captureCompareBFrame()
+            }
+        }
+        compareLastTickAt = now
+        if compareMonitor.isFallbackEngaged {
+            let uptime = ProcessInfo.processInfo.systemUptime
+            if compareMonitor.shouldCaptureB(at: uptime) {
+                captureCompareBFrame()
+            }
+        }
+    }
+
+    private func captureCompareBFrame() {
+        guard compareActive, compareMonitor.isFallbackEngaged else { return }
+        let (telemetryJSON, optionsJSON) = ThemeSimulatorBridge.encodeState(state)
+        compareEngine.captureFrame(telemetryJSON: telemetryJSON,
+                                   optionsJSON: optionsJSON,
+                                   frames: 1,
+                                   dt: compareMonitor.latestFixedDt) { dataURL in
+            guard let dataURL = dataURL,
+                  let data = ThemeSimulatorScreen.decodeDataURL(dataURL),
+                  let image = UIImage(data: data) else { return }
+            compareFallbackImage = image
+        }
+    }
+
+    private static func decodeDataURL(_ dataURL: String) -> Data? {
+        guard let range = dataURL.range(of: "base64,") else { return nil }
+        return Data(base64Encoded: String(dataURL[range.upperBound...]), options: .ignoreUnknownCharacters)
+    }
+}
+
+/// Clip mask for side B: visible from the divider fraction to the right edge.
+private struct CompareRightMask: Shape {
+    let fraction: Double
+
+    func path(in rect: CGRect) -> Path {
+        let clamped = min(max(fraction, 0), 1)
+        let x = rect.width * CGFloat(clamped)
+        return Path(CGRect(x: x, y: 0, width: rect.width - x, height: rect.height))
     }
 }
 
