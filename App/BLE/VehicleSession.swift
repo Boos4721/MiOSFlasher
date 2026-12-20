@@ -75,9 +75,21 @@ final class VehicleSession: NSObject, CBCentralManagerDelegate, CBPeripheralDele
         var timeoutItem: DispatchWorkItem?
     }
 
+    private struct GattWriteJob {
+        let chunks: [[UInt8]]
+        let peripheral: CBPeripheral
+        let tx: CBCharacteristic
+        var chunkIndex: Int
+        var attempt: Int
+    }
+
     private var pending: PendingRequest?
     private var writeCompletion: ((Error?) -> Void)?
-    private var readyContinuation: (() -> Void)?
+    private var writeQueue: [GattWriteJob] = []
+    private var activeWrite: GattWriteJob?
+    private var writeAwaitingReady = false
+    private var writeAwaitingCompletion = false
+    private var writeStepScheduled = false
     private var connectContinuation: CheckedContinuation<Void, Error>?
     private var connectWatchdog: DispatchWorkItem?
 
@@ -171,7 +183,11 @@ final class VehicleSession: NSObject, CBCentralManagerDelegate, CBPeripheralDele
         counter = 2
         highestReceived = -1
         writeCompletion = nil
-        readyContinuation = nil
+        writeQueue.removeAll()
+        activeWrite = nil
+        writeAwaitingReady = false
+        writeAwaitingCompletion = false
+        writeStepScheduled = false
     }
 
     // MARK: - Connect
@@ -561,44 +577,86 @@ final class VehicleSession: NSObject, CBCentralManagerDelegate, CBPeripheralDele
         if chunks.count > 1 {
             onLog?("[WARN] 帧 \(wire.count) B 被切成 \(chunks.count) 片（每片 \(chunkSize) B），车机可能不重组")
         }
-        writeChunks(chunks, index: 0, peripheral: peripheral, tx: tx)
+        // 串行写入队列：等待 peripheralIsReady 或 didWriteValue 期间到达的新帧排队，
+        // 不会覆盖前一个待写回调，也不会丢片。
+        writeQueue.append(GattWriteJob(chunks: chunks,
+                                       peripheral: peripheral,
+                                       tx: tx,
+                                       chunkIndex: 0,
+                                       attempt: 0))
+        pumpWrites()
     }
 
-    private func writeChunks(_ chunks: [[UInt8]], index: Int, peripheral: CBPeripheral, tx: CBCharacteristic,
-                             attempt: Int = 0) {
-        guard index < chunks.count else { return }
-        let usesResponse = tx.properties.contains(.write)
-        if !usesResponse && !peripheral.canSendWriteWithoutResponse {
-            readyContinuation = { [weak self] in
-                self?.writeChunks(chunks, index: index, peripheral: peripheral, tx: tx, attempt: attempt)
-            }
+    private func pumpWrites() {
+        if writeAwaitingReady || writeAwaitingCompletion || writeStepScheduled { return }
+        if activeWrite == nil {
+            guard !writeQueue.isEmpty else { return }
+            activeWrite = writeQueue.removeFirst()
+        }
+        guard let job = activeWrite else { return }
+        guard job.chunkIndex < job.chunks.count else {
+            activeWrite = nil
+            pumpWrites()
             return
         }
-        let chunk = chunks[index]
+        let usesResponse = job.tx.properties.contains(.write)
+        if !usesResponse && !job.peripheral.canSendWriteWithoutResponse {
+            writeAwaitingReady = true
+            return
+        }
+        let chunk = job.chunks[job.chunkIndex]
         if usesResponse {
+            writeAwaitingCompletion = true
             writeCompletion = { [weak self] error in
                 guard let self = self else { return }
+                self.writeCompletion = nil
+                self.writeAwaitingCompletion = false
+                guard var current = self.activeWrite else { return }
                 if let error = error {
                     // 与安卓一致：写入失败重试几次再放弃。
-                    if attempt < 3 {
-                        self.onLog?("[WARN] GATT 写入失败（\(error.localizedDescription)），重试第 \(attempt + 1) 次")
-                        self.queue.asyncAfter(deadline: .now() + 0.012) {
-                            self.writeChunks(chunks, index: index, peripheral: peripheral, tx: tx, attempt: attempt + 1)
-                        }
+                    if current.attempt < 3 {
+                        current.attempt += 1
+                        self.activeWrite = current
+                        self.onLog?("[WARN] GATT 写入失败（\(error.localizedDescription)），重试第 \(current.attempt) 次")
+                        self.scheduleWritePump(after: 0.012)
                     } else {
-                        self.onLog?("[ERR] GATT 写入失败，已放弃: \(error.localizedDescription)")
+                        self.onLog?("[ERR] GATT 写入失败，已放弃并中止等待中的请求: \(error.localizedDescription)")
+                        self.failWriteJob(NinebotError.transport("GATT 写入失败: \(error.localizedDescription)"))
                     }
                     return
                 }
-                self.writeChunks(chunks, index: index + 1, peripheral: peripheral, tx: tx)
+                current.chunkIndex += 1
+                current.attempt = 0
+                self.activeWrite = current
+                self.pumpWrites()
             }
-            peripheral.writeValue(Data(chunk), for: tx, type: .withResponse)
+            job.peripheral.writeValue(Data(chunk), for: job.tx, type: .withResponse)
         } else {
-            peripheral.writeValue(Data(chunk), for: tx, type: .withoutResponse)
-            queue.asyncAfter(deadline: .now() + 0.006) { [weak self] in
-                self?.writeChunks(chunks, index: index + 1, peripheral: peripheral, tx: tx)
-            }
+            job.peripheral.writeValue(Data(chunk), for: job.tx, type: .withoutResponse)
+            activeWrite?.chunkIndex += 1
+            activeWrite?.attempt = 0
+            scheduleWritePump(after: 0.006)
         }
+    }
+
+    private func scheduleWritePump(after delay: TimeInterval) {
+        guard !writeStepScheduled else { return }
+        writeStepScheduled = true
+        queue.asyncAfter(deadline: .now() + delay) { [weak self] in
+            guard let self = self else { return }
+            self.writeStepScheduled = false
+            self.pumpWrites()
+        }
+    }
+
+    private func failWriteJob(_ error: Error) {
+        writeQueue.removeAll()
+        activeWrite = nil
+        writeAwaitingReady = false
+        writeAwaitingCompletion = false
+        writeStepScheduled = false
+        writeCompletion = nil
+        failPending(error)
     }
 
     private func handleNotification(_ value: [UInt8]) {
@@ -878,9 +936,9 @@ extension VehicleSession {
     }
 
     func peripheralIsReady(toSendWriteWithoutResponse peripheral: CBPeripheral) {
-        let continuation = readyContinuation
-        readyContinuation = nil
-        continuation?()
+        guard writeAwaitingReady else { return }
+        writeAwaitingReady = false
+        pumpWrites()
     }
 }
 
