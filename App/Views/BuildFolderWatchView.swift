@@ -232,6 +232,13 @@ struct BuildFolderWatchView: View {
                           disabled: !entry.isValid) {
                     model.openSimulator(watched: entry, autoPlayTour: true)
                 }
+                AppButton(title: "体检",
+                          icon: "stethoscope",
+                          tone: .neutral,
+                          compact: true,
+                          expand: false) {
+                    model.runHealthCheck(watched: entry)
+                }
             }
         }
         .padding(12)

@@ -302,6 +302,8 @@ final class AppModel: ObservableObject {
     @Published var simulatorReload: SimulatorHotReload?
     /// 当前模拟器正在显示的文件路径（仅本地/监听文件），用于热重载匹配。
     @Published var openSimulatorPath: String?
+    /// F5 主题体检请求：非 nil 时弹出体检报告页。
+    @Published var healthCheckRequest: ThemeHealthCheckRequest?
     /// 导入结果提示：非 nil 时界面上弹窗，避免「点了没反应」看不出失败原因。
     @Published var notice: String?
 
@@ -2252,6 +2254,44 @@ final class AppModel: ObservableObject {
         simulatorRequest = nil
         openSimulatorPath = nil
         simulatorReload = nil
+    }
+
+    // MARK: - Theme health check (F5)
+
+    /// 一键体检内置主题（只读，永不修改/刷写/启用）。
+    func runHealthCheck(builtinTheme theme: BuiltinTheme) {
+        guard let url = AppModel.bundledURL(theme.rawValue, "ntm") else {
+            healthCheckRequest = ThemeHealthCheckRequest(themeName: theme.title,
+                                                         data: nil,
+                                                         failureMessage: "内置 \(theme.title) 主题缺失，无法体检。")
+            return
+        }
+        Task {
+            let data = await Task.detached(priority: .userInitiated) { try? Data(contentsOf: url) }.value
+            self.healthCheckRequest = ThemeHealthCheckRequest(themeName: theme.title,
+                                                              data: data,
+                                                              failureMessage: data == nil ? "无法读取内置主题文件。" : nil)
+        }
+    }
+
+    /// 一键体检本机 .ntm（Documents / 监听文件夹）。
+    func runHealthCheck(file entry: ThemeFileEntry) {
+        let url = entry.url
+        let name = entry.displayName
+        Task {
+            let data = await Task.detached(priority: .userInitiated) { try? Data(contentsOf: url) }.value
+            self.healthCheckRequest = ThemeHealthCheckRequest(themeName: name,
+                                                              data: data,
+                                                              failureMessage: data == nil ? "无法读取主题文件。" : nil)
+        }
+    }
+
+    func runHealthCheck(watched entry: WatchedThemeEntry) {
+        runHealthCheck(file: entry.fileEntry)
+    }
+
+    func closeHealthCheck() {
+        healthCheckRequest = nil
     }
 
     private func startThemeOneTap(source: ThemeUploadSource) {

@@ -323,6 +323,13 @@ struct BuiltinThemeCard: View {
                     model.openSimulator(builtinTheme: theme)
                 }
             }
+            AppButton(title: "主题体检",
+                      icon: "stethoscope",
+                      tone: .secondary,
+                      compact: true,
+                      accessibilityLabel: "对 \(theme.title) 运行主题体检矩阵") {
+                model.runHealthCheck(builtinTheme: theme)
+            }
         }
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)

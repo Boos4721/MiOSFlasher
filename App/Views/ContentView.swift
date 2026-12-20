@@ -82,6 +82,10 @@ struct ContentView: View {
         .fullScreenCover(item: $model.simulatorRequest) { request in
             ThemeSimulatorScreen(request: request, onClose: { model.closeSimulator() })
         }
+        .sheet(item: $model.healthCheckRequest) { request in
+            ThemeHealthCheckView(request: request)
+                .onDisappear { model.closeHealthCheck() }
+        }
     }
 
     /// Tab selection that asks for confirmation while a guarded flash/upload runs.

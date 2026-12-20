@@ -364,6 +364,7 @@ struct ThemeManagerView: View {
                                            onPreview: { model.openSimulator(file: entry, autoPlayTour: true) },
                                            onSimulate: { model.openSimulator(file: entry) },
                                            onValidate: { validateThemeFile(entry) },
+                                           onHealthCheck: { model.runHealthCheck(file: entry) },
                                            onRename: { renameTarget = entry },
                                            onShare: { fileSheet = .share(entry) },
                                            onDelete: { pendingDeletion = .file(entry) })

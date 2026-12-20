@@ -1,0 +1,549 @@
+{
+  "schema": 1,
+  "description": "MiOSFlasher 主题体检矩阵共享向量：App (F5) 与 Python sweeps 共用。字段省略时使用 cockpitDefault (D/42/86%/白天)。",
+  "defaults": {
+    "battery": 86,
+    "speed": 42,
+    "gear": "D",
+    "weatherFlag": 1,
+    "frames": 6
+  },
+  "vectors": [
+    {
+      "id": "battery_0",
+      "group": "battery",
+      "title": "电量 0%",
+      "battery": 0,
+      "speed": 42,
+      "gear": "D",
+      "frames": 6
+    },
+    {
+      "id": "battery_20",
+      "group": "battery",
+      "title": "电量 20%",
+      "battery": 20,
+      "speed": 42,
+      "gear": "D",
+      "frames": 6
+    },
+    {
+      "id": "battery_100",
+      "group": "battery",
+      "title": "电量 100%",
+      "battery": 100,
+      "speed": 42,
+      "gear": "D",
+      "frames": 6
+    },
+    {
+      "id": "speed_0",
+      "group": "speed",
+      "title": "车速 0 km/h",
+      "speed": 0,
+      "gear": "D",
+      "frames": 6
+    },
+    {
+      "id": "speed_42",
+      "group": "speed",
+      "title": "车速 42 km/h",
+      "speed": 42,
+      "gear": "D",
+      "frames": 6
+    },
+    {
+      "id": "speed_88",
+      "group": "speed",
+      "title": "车速 88 km/h",
+      "speed": 88,
+      "gear": "D",
+      "frames": 6
+    },
+    {
+      "id": "speed_120",
+      "group": "speed",
+      "title": "车速 120 km/h",
+      "speed": 120,
+      "gear": "D",
+      "frames": 6
+    },
+    {
+      "id": "gear_P",
+      "group": "gear",
+      "title": "档位 P",
+      "gear": "P",
+      "speed": 0,
+      "frames": 6
+    },
+    {
+      "id": "gear_N",
+      "group": "gear",
+      "title": "档位 N",
+      "gear": "N",
+      "speed": 42,
+      "frames": 6
+    },
+    {
+      "id": "gear_D",
+      "group": "gear",
+      "title": "档位 D",
+      "gear": "D",
+      "speed": 42,
+      "frames": 6
+    },
+    {
+      "id": "gear_R",
+      "group": "gear",
+      "title": "档位 R",
+      "gear": "R",
+      "speed": 6,
+      "frames": 6
+    },
+    {
+      "id": "gear_H",
+      "group": "gear",
+      "title": "档位 H",
+      "gear": "H",
+      "speed": 0,
+      "frames": 6
+    },
+    {
+      "id": "gear_X1",
+      "group": "gear",
+      "title": "档位 X1",
+      "gear": "X1",
+      "speed": 42,
+      "frames": 6
+    },
+    {
+      "id": "gear_X2",
+      "group": "gear",
+      "title": "档位 X2",
+      "gear": "X2",
+      "speed": 42,
+      "frames": 6
+    },
+    {
+      "id": "weather_1",
+      "group": "weather",
+      "title": "天气类型 1",
+      "weatherType": 1,
+      "weatherValid": true,
+      "weatherFlag": 1,
+      "speed": 42,
+      "gear": "D",
+      "frames": 5
+    },
+    {
+      "id": "weather_2",
+      "group": "weather",
+      "title": "天气类型 2",
+      "weatherType": 2,
+      "weatherValid": true,
+      "weatherFlag": 1,
+      "speed": 42,
+      "gear": "D",
+      "frames": 5
+    },
+    {
+      "id": "weather_3",
+      "group": "weather",
+      "title": "天气类型 3",
+      "weatherType": 3,
+      "weatherValid": true,
+      "weatherFlag": 1,
+      "speed": 42,
+      "gear": "D",
+      "frames": 5
+    },
+    {
+      "id": "weather_4",
+      "group": "weather",
+      "title": "天气类型 4",
+      "weatherType": 4,
+      "weatherValid": true,
+      "weatherFlag": 1,
+      "speed": 42,
+      "gear": "D",
+      "frames": 5
+    },
+    {
+      "id": "weather_5",
+      "group": "weather",
+      "title": "天气类型 5",
+      "weatherType": 5,
+      "weatherValid": true,
+      "weatherFlag": 1,
+      "speed": 42,
+      "gear": "D",
+      "frames": 5
+    },
+    {
+      "id": "weather_6",
+      "group": "weather",
+      "title": "天气类型 6",
+      "weatherType": 6,
+      "weatherValid": true,
+      "weatherFlag": 1,
+      "speed": 42,
+      "gear": "D",
+      "frames": 5
+    },
+    {
+      "id": "weather_7",
+      "group": "weather",
+      "title": "天气类型 7",
+      "weatherType": 7,
+      "weatherValid": true,
+      "weatherFlag": 1,
+      "speed": 42,
+      "gear": "D",
+      "frames": 5
+    },
+    {
+      "id": "weather_8",
+      "group": "weather",
+      "title": "天气类型 8",
+      "weatherType": 8,
+      "weatherValid": true,
+      "weatherFlag": 1,
+      "speed": 42,
+      "gear": "D",
+      "frames": 5
+    },
+    {
+      "id": "weather_9",
+      "group": "weather",
+      "title": "天气类型 9",
+      "weatherType": 9,
+      "weatherValid": true,
+      "weatherFlag": 1,
+      "speed": 42,
+      "gear": "D",
+      "frames": 5
+    },
+    {
+      "id": "weather_10",
+      "group": "weather",
+      "title": "天气类型 10",
+      "weatherType": 10,
+      "weatherValid": true,
+      "weatherFlag": 1,
+      "speed": 42,
+      "gear": "D",
+      "frames": 5
+    },
+    {
+      "id": "weather_11",
+      "group": "weather",
+      "title": "天气类型 11",
+      "weatherType": 11,
+      "weatherValid": true,
+      "weatherFlag": 1,
+      "speed": 42,
+      "gear": "D",
+      "frames": 5
+    },
+    {
+      "id": "weather_12",
+      "group": "weather",
+      "title": "天气类型 12",
+      "weatherType": 12,
+      "weatherValid": true,
+      "weatherFlag": 1,
+      "speed": 42,
+      "gear": "D",
+      "frames": 5
+    },
+    {
+      "id": "weather_13",
+      "group": "weather",
+      "title": "天气类型 13",
+      "weatherType": 13,
+      "weatherValid": true,
+      "weatherFlag": 1,
+      "speed": 42,
+      "gear": "D",
+      "frames": 5
+    },
+    {
+      "id": "weather_14",
+      "group": "weather",
+      "title": "天气类型 14",
+      "weatherType": 14,
+      "weatherValid": true,
+      "weatherFlag": 1,
+      "speed": 42,
+      "gear": "D",
+      "frames": 5
+    },
+    {
+      "id": "weather_15",
+      "group": "weather",
+      "title": "天气类型 15",
+      "weatherType": 15,
+      "weatherValid": true,
+      "weatherFlag": 1,
+      "speed": 42,
+      "gear": "D",
+      "frames": 5
+    },
+    {
+      "id": "weather_16",
+      "group": "weather",
+      "title": "天气类型 16",
+      "weatherType": 16,
+      "weatherValid": true,
+      "weatherFlag": 1,
+      "speed": 42,
+      "gear": "D",
+      "frames": 5
+    },
+    {
+      "id": "weather_17",
+      "group": "weather",
+      "title": "天气类型 17",
+      "weatherType": 17,
+      "weatherValid": true,
+      "weatherFlag": 1,
+      "speed": 42,
+      "gear": "D",
+      "frames": 5
+    },
+    {
+      "id": "weather_18",
+      "group": "weather",
+      "title": "天气类型 18",
+      "weatherType": 18,
+      "weatherValid": true,
+      "weatherFlag": 1,
+      "speed": 42,
+      "gear": "D",
+      "frames": 5
+    },
+    {
+      "id": "weather_invalid_0",
+      "group": "weather",
+      "title": "天气无效值 0",
+      "weatherType": 0,
+      "weatherValid": false,
+      "weatherFlag": 1,
+      "speed": 42,
+      "gear": "D",
+      "frames": 5
+    },
+    {
+      "id": "weather_invalid_19",
+      "group": "weather",
+      "title": "天气无效值 19",
+      "weatherType": 19,
+      "weatherValid": false,
+      "weatherFlag": 1,
+      "speed": 42,
+      "gear": "D",
+      "frames": 5
+    },
+    {
+      "id": "weather_invalid_255",
+      "group": "weather",
+      "title": "天气无效值 255",
+      "weatherType": 255,
+      "weatherValid": false,
+      "weatherFlag": 1,
+      "speed": 42,
+      "gear": "D",
+      "frames": 5
+    },
+    {
+      "id": "day_flag_1",
+      "group": "dayNight",
+      "title": "EXT281 白天",
+      "weatherType": 1,
+      "weatherValid": true,
+      "weatherFlag": 1,
+      "speed": 42,
+      "gear": "D",
+      "frames": 5
+    },
+    {
+      "id": "night_flag_0",
+      "group": "dayNight",
+      "title": "EXT281 夜间",
+      "weatherType": 1,
+      "weatherValid": true,
+      "weatherFlag": 0,
+      "speed": 42,
+      "gear": "D",
+      "frames": 5
+    },
+    {
+      "id": "signal_left",
+      "group": "signal",
+      "title": "左转灯",
+      "turnLeft": true,
+      "speed": 42,
+      "gear": "D",
+      "frames": 5
+    },
+    {
+      "id": "signal_right",
+      "group": "signal",
+      "title": "右转灯",
+      "turnRight": true,
+      "speed": 42,
+      "gear": "D",
+      "frames": 5
+    },
+    {
+      "id": "signal_hazard",
+      "group": "signal",
+      "title": "双闪",
+      "hazard": true,
+      "speed": 42,
+      "gear": "D",
+      "frames": 5
+    },
+    {
+      "id": "signal_beam",
+      "group": "signal",
+      "title": "远光灯",
+      "beamOn": true,
+      "speed": 42,
+      "gear": "D",
+      "frames": 5
+    },
+    {
+      "id": "signal_abs",
+      "group": "signal",
+      "title": "ABS 指示灯",
+      "absOn": true,
+      "speed": 42,
+      "gear": "D",
+      "frames": 5
+    },
+    {
+      "id": "signal_lowbattery",
+      "group": "signal",
+      "title": "低电量提示（电量 12%）",
+      "lowBattery": true,
+      "battery": 12,
+      "speed": 42,
+      "gear": "D",
+      "frames": 5
+    },
+    {
+      "id": "charging_on",
+      "group": "charging",
+      "title": "充电中",
+      "charging": true,
+      "gear": "P",
+      "speed": 0,
+      "battery": 40,
+      "frames": 6
+    },
+    {
+      "id": "charging_off",
+      "group": "charging",
+      "title": "未充电",
+      "charging": false,
+      "gear": "D",
+      "speed": 42,
+      "battery": 80,
+      "frames": 5
+    },
+    {
+      "id": "call_ringing",
+      "group": "call",
+      "title": "来电响铃 (EXT285=1)",
+      "callState": 1,
+      "callElapsed": 0,
+      "callContact": "驾驶员 (138****8888)",
+      "speed": 42,
+      "gear": "D",
+      "frames": 5
+    },
+    {
+      "id": "call_incall",
+      "group": "call",
+      "title": "通话中 (EXT285=2)",
+      "callState": 2,
+      "callElapsed": 65,
+      "callContact": "驾驶员 (138****8888)",
+      "speed": 42,
+      "gear": "D",
+      "frames": 5
+    },
+    {
+      "id": "call_long_contact",
+      "group": "contact",
+      "title": "长联系人名",
+      "callState": 2,
+      "callElapsed": 125,
+      "callContact": "阿斯加·兰格雷·测试用超长联系人名字 (138****8888)",
+      "speed": 42,
+      "gear": "D",
+      "frames": 5
+    },
+    {
+      "id": "dock_home",
+      "group": "dock",
+      "title": "底栏 · 仪表",
+      "dockPage": "home",
+      "speed": 42,
+      "gear": "D",
+      "frames": 6
+    },
+    {
+      "id": "dock_navi",
+      "group": "dock",
+      "title": "底栏 · 导航",
+      "dockPage": "navigation",
+      "speed": 42,
+      "gear": "D",
+      "expectedModalProgram": 7,
+      "frames": 6
+    },
+    {
+      "id": "dock_music",
+      "group": "dock",
+      "title": "底栏 · 音乐",
+      "dockPage": "music",
+      "speed": 42,
+      "gear": "D",
+      "expectedModalProgram": 4,
+      "frames": 6
+    },
+    {
+      "id": "dock_settings",
+      "group": "dock",
+      "title": "底栏 · 设置",
+      "dockPage": "settings",
+      "speed": 42,
+      "gear": "D",
+      "expectedModalProgram": 9,
+      "frames": 8
+    },
+    {
+      "id": "dock_battery",
+      "group": "dock",
+      "title": "底栏 · 电量",
+      "dockPage": "battery",
+      "speed": 42,
+      "gear": "D",
+      "expectedModalProgram": 3,
+      "frames": 6
+    },
+    {
+      "id": "dock_phone",
+      "group": "dock",
+      "title": "底栏 · 电话",
+      "dockPage": "phone",
+      "callState": 1,
+      "callContact": "驾驶员 (138****8888)",
+      "speed": 42,
+      "gear": "D",
+      "frames": 6
+    }
+  ]
+}

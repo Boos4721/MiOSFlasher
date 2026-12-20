@@ -83,6 +83,56 @@ enum UIDemo {
         #endif
     }
 
+    /// 体检报告截图演示数据：用简单的色块 PNG 充当缩略帧。
+    static var healthCheckDemoReport: HealthCheckReport? {
+        #if DEBUG
+        guard ProcessInfo.processInfo.environment["MIOS_UI_DEMO_STATE"] == "health_check" else { return nil }
+        let pngURL = UIDemo.healthDemoThumbnailURL()
+        let dataURL = pngURL.flatMap { try? Data(contentsOf: $0) }.map { "data:image/png;base64," + $0.base64EncodedString() }
+        let vectors = HealthMatrixCatalog.loadBundled()
+        let findings = [
+            HealthCheckFinding(vectorID: "dock_music", vectorTitle: "底栏 · 音乐",
+                               issue: .missingModal,
+                               detail: "该主题缺少 PROG 4，底栏页面无法显示（模拟器会回退到驾驶舱）。",
+                               frameDataURL: dataURL, durationMs: 182),
+            HealthCheckFinding(vectorID: "call_long_contact", vectorTitle: "长联系人名",
+                               issue: .frameTimeOutlier,
+                               detail: "渲染耗时 512 ms，超过阈值 400 ms（仅警告，可能是低端设备或复杂特效）。",
+                               frameDataURL: dataURL, durationMs: 512),
+            HealthCheckFinding(vectorID: "weather_12", vectorTitle: "天气类型 12",
+                               issue: .blankFrame,
+                               detail: "画面接近纯色（亮度偏差 0.42 / 颜色占比 0.4%）",
+                               frameDataURL: dataURL, durationMs: 96)
+        ]
+        return HealthCheckReport(total: vectors.count,
+                                 passed: vectors.count - Set(findings.map(\.vectorID)).count,
+                                 findings: findings,
+                                 durationMs: 8420)
+        #else
+        return nil
+        #endif
+    }
+
+    #if DEBUG
+    private static func healthDemoThumbnailURL() -> URL? {
+        guard let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first else { return nil }
+        let url = docs.appendingPathComponent("demo_health_thumb.png")
+        if !FileManager.default.fileExists(atPath: url.path) {
+            let renderer = UIGraphicsImageRenderer(size: CGSize(width: 854, height: 480))
+            let image = renderer.image { ctx in
+                UIColor(red: 0.07, green: 0.06, blue: 0.09, alpha: 1).setFill()
+                ctx.fill(CGRect(x: 0, y: 0, width: 854, height: 480))
+                UIColor(red: 1.0, green: 0.48, blue: 0.1, alpha: 1).setFill()
+                ctx.fill(CGRect(x: 60, y: 190, width: 420, height: 120))
+                UIColor(red: 0.13, green: 0.83, blue: 0.93, alpha: 1).setFill()
+                ctx.fill(CGRect(x: 520, y: 120, width: 260, height: 240))
+            }
+            try? image.pngData()?.write(to: url)
+        }
+        return url
+    }
+    #endif
+
     /// 模拟器初始状态（截图用），仅 DEBUG 生效。
     static var simulatorInitialState: ThemeSimulatorState {
         var state = ThemeSimulatorState.cockpitDefault
@@ -347,6 +397,10 @@ enum UIDemo {
             model.watchState = WatchedFolderState(folderName: "MiOSBuild", entries: [eva, ktm, broken])
             model.watchLastScanAt = now
             model.demoPinsWatchedThemes = true
+        case "health_check":
+            model.healthCheckRequest = ThemeHealthCheckRequest(themeName: "EVA 战术蜂窝",
+                                                               data: nil,
+                                                               failureMessage: nil)
         case "devices":
             model.rememberedVehicleSerial = "2PDE1234567890"
             model.autoConnectRememberedVehicle = false
