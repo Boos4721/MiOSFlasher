@@ -306,6 +306,34 @@ final class TelemetryRecordingTests: XCTestCase {
         XCTAssertEqual(state.batteryPercent, 62, accuracy: 0.001)
     }
 
+    func testReplayStateKeepsManualDefaultsForClockOdoTripVoltage() {
+        // A sample without odo/trip/voltage/clock must leave the manual state's
+        // defaults untouched (clock 15:07, odo 23720, trip 25.5, batVoltV nil).
+        let manual = ThemeSimulatorState(speedKmh: 12, gear: .a, batteryPercent: 55)
+        XCTAssertEqual(manual.clockHour, 15)
+        XCTAssertEqual(manual.clockMinute, 7)
+        XCTAssertEqual(manual.odoKm, 23_720, accuracy: 0.001)
+        XCTAssertEqual(manual.tripKm, 25.5, accuracy: 0.001)
+        XCTAssertNil(manual.batVoltV)
+
+        let mapped = TelemetryReplayInterpolator.state(from: TelemetrySample(t: 1, speedKmh: 30), base: manual)
+        XCTAssertEqual(mapped.speedKmh, 30, accuracy: 0.001)
+        XCTAssertEqual(mapped.clockHour, 15, "clock stays manual unless the caller sets it")
+        XCTAssertEqual(mapped.clockMinute, 7)
+        XCTAssertEqual(mapped.odoKm, 23_720, accuracy: 0.001)
+        XCTAssertEqual(mapped.tripKm, 25.5, accuracy: 0.001)
+        XCTAssertNil(mapped.batVoltV)
+
+        // Recorded values do map through, clock still untouched by the pure mapper.
+        let full = TelemetrySample(t: 2, voltageV: 50.4, odometerKm: 24_000.5, tripKm: 30.25)
+        let fullState = TelemetryReplayInterpolator.state(from: full, base: manual)
+        XCTAssertEqual(fullState.odoKm, 24_000.5, accuracy: 0.001)
+        XCTAssertEqual(fullState.tripKm, 30.25, accuracy: 0.001)
+        XCTAssertEqual(fullState.batVoltV ?? -1, 50.4, accuracy: 0.001)
+        XCTAssertEqual(fullState.clockHour, 15)
+        XCTAssertEqual(fullState.clockMinute, 7)
+    }
+
     func testReplayClockSpeedScrubLoopAndStopAtEnd() {
         var clock = TelemetryReplayClock(duration: 10)
         XCTAssertEqual(clock.progress, 0)
