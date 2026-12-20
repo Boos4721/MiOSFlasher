@@ -170,10 +170,17 @@ struct StatusHeaderView: View {
     }
 
     private var buildLabel: some View {
-        Text("v1.6.1 · \(model.buildLabel)")
-            .font(.caption2)
-            .foregroundColor(Palette.muted)
-            .lineLimit(1)
-            .minimumScaleFactor(0.85)
+        VStack(alignment: .trailing, spacing: 1) {
+            Text("v1.6.1 · \(model.buildLabel)")
+                .font(.caption2)
+                .foregroundColor(Palette.muted)
+                .lineLimit(1)
+                .minimumScaleFactor(0.85)
+            Text("MIOS Flasher · by boos4721")
+                .font(.caption2)
+                .foregroundColor(Palette.muted.opacity(0.85))
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
+        }
     }
 }
