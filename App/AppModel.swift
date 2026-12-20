@@ -38,6 +38,27 @@ final class ProgressThrottle: @unchecked Sendable {
     }
 }
 
+/// 本机主题文件列表发布节流：后台逐项校验，主线程最多每 0.2 秒收到一次中间快照，最终结果强制发布。
+final class ListPublishThrottle: @unchecked Sendable {
+    private let lock = NSLock()
+    private var lastAt = Date.distantPast
+    private let interval: TimeInterval
+
+    init(interval: TimeInterval = 0.2) {
+        self.interval = interval
+    }
+
+    func shouldPublish(force: Bool) -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        let now = Date()
+        if force || now.timeIntervalSince(lastAt) >= interval {
+            lastAt = now
+            return true
+        }
+        return false
+    }
+}
+
 enum FirmwareChoice: String, CaseIterable, Identifiable, Sendable {
     case mios
     case stock
@@ -104,10 +125,43 @@ private struct FailureMessage: Error, Sendable {
 private struct ImportedFile: Sendable {
     let data: [UInt8]
     let stamp: String
+    let modifiedAt: Date
 }
 
 private enum ImportOutcome: Sendable {
     case success(ImportedFile)
+    case tooLarge(Int)
+    case failure(String)
+}
+
+private enum ThemeUploadSource: Sendable {
+    case builtin(BuiltinTheme)
+    case imported
+    case file(ThemeFileEntry)
+}
+
+private struct LoadedTheme: Sendable {
+    let data: [UInt8]
+    let label: String
+    let info: ThemePackageInfo
+}
+
+private enum ThemeLoadOutcome: Sendable {
+    case success(LoadedTheme)
+    case failure(String)
+}
+
+private struct ThemeImportResult: Sendable {
+    let entry: ThemeFileEntry?
+    let name: String
+    let data: [UInt8]
+    let validation: NtmValidation
+    let renamedFrom: String?
+    let copiedToDocuments: Bool
+}
+
+private enum ThemeImportOutcome: Sendable {
+    case success(ThemeImportResult)
     case tooLarge(Int)
     case failure(String)
 }
@@ -207,6 +261,9 @@ final class AppModel: ObservableObject {
     // MARK: Local import
     /// App 沙盒 Documents 里的 .bin / .ntm（免选择器直接导入用）。
     @Published var localFiles: [LocalFile] = []
+    /// App 沙盒 Documents（含 Inbox）里的 .ntm 主题文件（后台校验后发布）。
+    @Published var localThemeFiles: [ThemeFileEntry] = []
+    @Published var localThemeFilesLoading = false
     /// 导入结果提示：非 nil 时界面上弹窗，避免「点了没反应」看不出失败原因。
     @Published var notice: String?
 
@@ -218,8 +275,14 @@ final class AppModel: ObservableObject {
     private var cooldownTask: Task<Void, Never>?
     private var validatedFirmwareCache: ValidatedFirmware?
     private var importedFirmwareStamp: String?
+    private var importedThemePath: String?
     private var firmwareValidationGeneration = 0
     private var hotspotJoiner: HotspotJoiner?
+    private var localThemeFileGeneration = 0
+    private var localThemeFilePublishStep = 0
+    #if DEBUG
+    var demoPinsLocalThemeFiles = false
+    #endif
 
     nonisolated static let postFlashCooldownSeconds: TimeInterval = 45
     nonisolated static let maxLogLines = 600
@@ -386,6 +449,280 @@ final class AppModel: ObservableObject {
             pickThemeFile(url: file.url)
         } else {
             pickFirmwareFile(url: file.url)
+        }
+    }
+
+    // MARK: - Local theme files
+
+    /// 后台扫描 Documents（含 Inbox）中的 .ntm，逐项校验并按 0.2 s 节流发布。
+    func refreshLocalThemeFiles() {
+        localThemeFileGeneration += 1
+        let generation = localThemeFileGeneration
+        localThemeFilePublishStep = 0
+        localThemeFilesLoading = true
+        let throttle = ListPublishThrottle()
+        Task {
+            let found = await Task.detached(priority: .utility) { () -> [ThemeFileEntry] in
+                let urls = AppModel.themeFileURLs()
+                var entries: [ThemeFileEntry] = []
+                entries.reserveCapacity(urls.count)
+                for (index, url) in urls.enumerated() {
+                    entries.append(AppModel.probeThemeFile(url: url))
+                    if throttle.shouldPublish(force: false) {
+                        let snapshot = entries
+                        let step = index + 1
+                        Task { @MainActor [weak self] in
+                            self?.applyThemeFileSnapshot(snapshot, generation: generation, step: step, final: false)
+                        }
+                    }
+                }
+                return entries
+            }.value
+            #if DEBUG
+            if self.demoPinsLocalThemeFiles { return }
+            #endif
+            guard generation == self.localThemeFileGeneration else { return }
+            self.applyThemeFileSnapshot(found, generation: generation, step: Int.max, final: true)
+            self.log("本机主题文件已刷新: \(found.count) 个 .ntm")
+        }
+    }
+
+    private func applyThemeFileSnapshot(_ entries: [ThemeFileEntry],
+                                        generation: Int,
+                                        step: Int,
+                                        final: Bool) {
+        #if DEBUG
+        if demoPinsLocalThemeFiles { return }
+        #endif
+        guard generation == localThemeFileGeneration else { return }
+        if !final && step < localThemeFilePublishStep { return }
+        localThemeFilePublishStep = max(step, localThemeFilePublishStep)
+        localThemeFiles = entries
+        localThemeFilesLoading = !final
+    }
+
+    private func replaceLocalThemeFile(_ entry: ThemeFileEntry, removing oldPath: String? = nil) {
+        var updated = localThemeFiles
+        if let oldPath = oldPath {
+            updated.removeAll { $0.path == oldPath }
+        }
+        updated.removeAll { $0.path == entry.path }
+        updated.append(entry)
+        localThemeFiles = updated
+    }
+
+    nonisolated private static func themeFileRoots() -> [URL] {
+        let fm = FileManager.default
+        var roots: [URL] = []
+        if let docs = fm.urls(for: .documentDirectory, in: .userDomainMask).first {
+            roots.append(docs)
+            let inbox = docs.appendingPathComponent("Inbox", isDirectory: true)
+            if fm.fileExists(atPath: inbox.path) { roots.append(inbox) }
+        }
+        return roots
+    }
+
+    nonisolated private static func themeFileURLs() -> [URL] {
+        let fm = FileManager.default
+        var found: [URL] = []
+        let keys: [URLResourceKey] = [.isRegularFileKey, .fileSizeKey, .contentModificationDateKey, .creationDateKey]
+        for root in themeFileRoots() {
+            guard let items = try? fm.contentsOfDirectory(at: root,
+                                                          includingPropertiesForKeys: keys,
+                                                          options: [.skipsHiddenFiles]) else { continue }
+            for url in items where url.pathExtension.lowercased() == "ntm" {
+                guard let values = try? url.resourceValues(forKeys: [.isRegularFileKey]),
+                      values.isRegularFile == true else { continue }
+                found.append(url.standardizedFileURL)
+            }
+        }
+        found.sort { $0.lastPathComponent.lowercased() < $1.lastPathComponent.lowercased() }
+        return found
+    }
+
+    nonisolated private static func isManagedThemeURL(_ url: URL) -> Bool {
+        let parent = url.standardizedFileURL.resolvingSymlinksInPath().deletingLastPathComponent().path
+        return themeFileRoots().contains { root in
+            root.standardizedFileURL.resolvingSymlinksInPath().path == parent
+        }
+    }
+
+    /// 任意线程可调用：读取文件元信息与内容并在后台完成 `NtmPackage.validate`。
+    nonisolated static func probeThemeFile(url: URL) -> ThemeFileEntry {
+        let name = url.lastPathComponent
+        let values = try? url.resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey, .creationDateKey])
+        let size = values?.fileSize ?? 0
+        let modifiedAt = values?.contentModificationDate ?? values?.creationDate ?? .distantPast
+        let validation: NtmValidation
+        if size > NtmPackage.maxBytes {
+            validation = .invalid(reason: NtmValidation.oversizeReason)
+        } else {
+            do {
+                let data = try Data(contentsOf: url)
+                validation = NtmValidation.evaluate([UInt8](data))
+            } catch {
+                validation = .invalid(reason: "读取失败: \(error.localizedDescription)")
+            }
+        }
+        return ThemeFileEntry(path: url.standardizedFileURL.path,
+                              fileName: name,
+                              size: size,
+                              modifiedAt: modifiedAt,
+                              validation: validation)
+    }
+
+    /// 后台执行：选择器/分享/AirDrop 传入的 .ntm 复制进 Documents（重名加时间戳后缀）；
+    /// 已在 Documents/Inbox 里的文件原地载入，不重复复制。
+    nonisolated private static func importThemeFile(from url: URL) -> ThemeImportOutcome {
+        let originalName = url.lastPathComponent
+        let isNtm = url.pathExtension.lowercased() == "ntm"
+        switch readImportedFile(url: url, maxBytes: maxThemeImportBytes) {
+        case .tooLarge(let size):
+            return .tooLarge(size)
+        case .failure(let detail):
+            return .failure(detail)
+        case .success(let file):
+            let validation = NtmValidation.evaluate(file.data)
+            guard isNtm else {
+                return .success(ThemeImportResult(entry: nil,
+                                                  name: originalName,
+                                                  data: file.data,
+                                                  validation: validation,
+                                                  renamedFrom: nil,
+                                                  copiedToDocuments: false))
+            }
+            if isManagedThemeURL(url) {
+                let normalized = url.standardizedFileURL
+                let entry = ThemeFileEntry(path: normalized.path,
+                                           fileName: originalName,
+                                           size: file.data.count,
+                                           modifiedAt: file.modifiedAt,
+                                           validation: validation)
+                return .success(ThemeImportResult(entry: entry,
+                                                  name: originalName,
+                                                  data: file.data,
+                                                  validation: validation,
+                                                  renamedFrom: nil,
+                                                  copiedToDocuments: false))
+            }
+            let fm = FileManager.default
+            guard let docs = fm.urls(for: .documentDirectory, in: .userDomainMask).first else {
+                return .failure("无法定位 App Documents 目录")
+            }
+            var existing = Set(themeFileURLs().map { $0.lastPathComponent })
+            var destName = ThemeFileNaming.uniqueImportFileName(original: originalName,
+                                                                existing: existing,
+                                                                date: Date())
+            var destURL = docs.appendingPathComponent(destName)
+            while fm.fileExists(atPath: destURL.path) {
+                existing.insert(destName)
+                destName = ThemeFileNaming.uniqueImportFileName(original: originalName,
+                                                                existing: existing,
+                                                                date: Date())
+                destURL = docs.appendingPathComponent(destName)
+            }
+            do {
+                try Data(file.data).write(to: destURL, options: .atomic)
+                let modified = (try? destURL.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate ?? Date()
+                let entry = ThemeFileEntry(path: destURL.standardizedFileURL.path,
+                                           fileName: destName,
+                                           size: file.data.count,
+                                           modifiedAt: modified,
+                                           validation: validation)
+                return .success(ThemeImportResult(entry: entry,
+                                                  name: destName,
+                                                  data: file.data,
+                                                  validation: validation,
+                                                  renamedFrom: destName == originalName ? nil : originalName,
+                                                  copiedToDocuments: true))
+            } catch {
+                return .failure(error.localizedDescription)
+            }
+        }
+    }
+
+    /// 重新在后台校验并更新列表中的条目。
+    func revalidateThemeFile(_ entry: ThemeFileEntry) async -> ThemeFileEntry {
+        let updated = await Task.detached(priority: .userInitiated) {
+            AppModel.probeThemeFile(url: entry.url)
+        }.value
+        replaceLocalThemeFile(updated)
+        if updated.isValid, let info = updated.packageInfo {
+            log("重新校验主题文件: \(updated.fileName) 有效 · \(info.displayLabel) · CRC \(info.crcLabel)")
+        } else {
+            log("[WARN] 重新校验主题文件: \(updated.fileName) 无效 · \(updated.failureReason ?? "未知原因")")
+        }
+        return updated
+    }
+
+    /// 重命名本机主题文件：纯校验在 Core 完成，文件系统改名为后台 I/O。
+    func renameThemeFile(_ entry: ThemeFileEntry, to newName: String) {
+        let existing = Set(localThemeFiles.map { $0.fileName })
+        let validation = ThemeFileNaming.validateRename(newName,
+                                                        currentFileName: entry.fileName,
+                                                        existing: existing)
+        guard let validName = validation.validName else {
+            let message = validation.errorMessage ?? "文件名不合法"
+            log("[ERR] 重命名失败: \(message)")
+            notice = "重命名失败: \(message)"
+            return
+        }
+        Task {
+            let outcome: Result<ThemeFileEntry, FailureMessage> = await Task.detached(priority: .userInitiated) {
+                let destURL = entry.url.deletingLastPathComponent().appendingPathComponent(validName)
+                do {
+                    let caseOnlyRename = validName.lowercased() == entry.fileName.lowercased()
+                    guard caseOnlyRename || !FileManager.default.fileExists(atPath: destURL.path) else {
+                        return .failure(FailureMessage(message: "已存在同名主题文件: \(validName)"))
+                    }
+                    try FileManager.default.moveItem(at: entry.url, to: destURL)
+                    let renamed = ThemeFileEntry(path: destURL.standardizedFileURL.path,
+                                                 fileName: validName,
+                                                 size: entry.size,
+                                                 modifiedAt: entry.modifiedAt,
+                                                 validation: entry.validation)
+                    return .success(renamed)
+                } catch {
+                    return .failure(FailureMessage(message: error.localizedDescription))
+                }
+            }.value
+            switch outcome {
+            case .success(let renamed):
+                if self.importedThemePath == entry.path {
+                    self.importedThemePath = renamed.path
+                    self.importedThemeName = renamed.fileName
+                }
+                self.replaceLocalThemeFile(renamed, removing: entry.path)
+                self.log("本机主题文件已重命名: \(entry.fileName) -> \(renamed.fileName)")
+            case .failure(let failure):
+                self.log("[ERR] 重命名失败: \(failure.message)")
+                self.notice = "重命名失败: \(failure.message)"
+            }
+        }
+    }
+
+    func deleteThemeFile(_ entry: ThemeFileEntry) {
+        Task {
+            let failure: FailureMessage? = await Task.detached(priority: .userInitiated) {
+                do {
+                    try FileManager.default.removeItem(atPath: entry.path)
+                    return nil
+                } catch {
+                    return FailureMessage(message: error.localizedDescription)
+                }
+            }.value
+            if let failure = failure {
+                self.log("[ERR] 删除本机主题文件失败: \(failure.message)")
+                self.notice = "删除失败: \(failure.message)"
+                return
+            }
+            if self.importedThemePath == entry.path {
+                self.importedThemeData = nil
+                self.importedThemeName = nil
+                self.importedThemePath = nil
+            }
+            self.localThemeFiles.removeAll { $0.path == entry.path }
+            self.log("已删除本机主题文件: \(entry.fileName)")
         }
     }
 
@@ -748,7 +1085,7 @@ final class AppModel: ObservableObject {
         let accessing = url.startAccessingSecurityScopedResource()
         defer { if accessing { url.stopAccessingSecurityScopedResource() } }
         do {
-            let values = try url.resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey])
+            let values = try url.resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey, .creationDateKey])
             if let size = values.fileSize, size > maxBytes {
                 return .tooLarge(size)
             }
@@ -756,9 +1093,10 @@ final class AppModel: ObservableObject {
             guard data.count <= maxBytes else {
                 return .tooLarge(data.count)
             }
+            let modified = values.contentModificationDate ?? values.creationDate ?? Date.distantPast
             let mtime = values.contentModificationDate?.timeIntervalSince1970 ?? 0
             let stamp = "\(url.standardizedFileURL.path)|\(data.count)|\(mtime)"
-            return .success(ImportedFile(data: data, stamp: stamp))
+            return .success(ImportedFile(data: data, stamp: stamp, modifiedAt: modified))
         } catch {
             return .failure(error.localizedDescription)
         }
@@ -1232,24 +1570,40 @@ final class AppModel: ObservableObject {
             notice = message
             return
         }
-        let name = url.lastPathComponent
         let maxBytes = AppModel.maxThemeImportBytes
         Task {
             let outcome = await Task.detached(priority: .userInitiated) {
-                AppModel.readImportedFile(url: url, maxBytes: maxBytes)
+                AppModel.importThemeFile(from: url)
             }.value
             switch outcome {
-            case .success(let file):
-                self.importedThemeData = file.data
-                self.importedThemeName = name
-                if file.data.count >= 4, Array(file.data[0..<4]) == Array("NTM1".utf8) {
-                    let message = "已载入本地主题 \(name) (\(file.data.count) B)"
-                    self.log(message)
-                    self.notice = message
+            case .success(let result):
+                self.importedThemeData = result.data
+                self.importedThemeName = result.name
+                self.importedThemePath = result.entry?.path
+                if let entry = result.entry {
+                    self.replaceLocalThemeFile(entry)
+                }
+                let validationText: String
+                if let info = result.validation.packageInfo {
+                    validationText = "校验通过 · \(info.displayLabel)"
                 } else {
-                    let message = "已载入 \(name) (\(file.data.count) B)，但不是 NTM1 主题包，无法上传"
-                    self.log(message)
-                    self.notice = message
+                    validationText = "校验无效: \(result.validation.failureReason ?? "未知原因")"
+                }
+                let prefix: String
+                if let original = result.renamedFrom {
+                    prefix = "已导入为 \(result.name)（与 \(original) 重名，保留两份并追加时间戳后缀）"
+                } else if result.copiedToDocuments {
+                    prefix = "已导入到 Documents: \(result.name)"
+                } else if result.entry != nil {
+                    prefix = "已载入本机主题 \(result.name)"
+                } else {
+                    prefix = "已载入 \(result.name)"
+                }
+                let message = "\(prefix) (\(result.data.count) B)，\(validationText)"
+                self.log(message)
+                self.notice = message
+                if result.entry != nil {
+                    self.refreshLocalThemeFiles()
                 }
             case .tooLarge(let size):
                 let message = "主题包过大 (\(size) B)，上限 \(maxBytes) B"
@@ -1264,6 +1618,57 @@ final class AppModel: ObservableObject {
     }
 
     func uploadTheme(builtinTheme: BuiltinTheme? = nil) {
+        let source: ThemeUploadSource = builtinTheme.map { .builtin($0) } ?? .imported
+        startThemeUpload(source: source)
+    }
+
+    /// 本机主题文件「上传并启用」：先载入该文件到内存，再走现有 uploadTheme 流程。
+    func uploadThemeFile(_ entry: ThemeFileEntry) {
+        startThemeUpload(source: .file(entry))
+    }
+
+    nonisolated private static func loadThemeSource(_ source: ThemeUploadSource,
+                                                    importedData: [UInt8]?,
+                                                    importedName: String?) -> ThemeLoadOutcome {
+        do {
+            let data: [UInt8]
+            let label: String
+            switch source {
+            case .builtin(let theme):
+                guard let url = bundledURL(theme.rawValue, "ntm") else {
+                    throw NinebotError.validation("内置 \(theme.title) 主题缺失，请改用本地主题导入")
+                }
+                data = [UInt8](try Data(contentsOf: url))
+                label = theme.fileLabel
+            case .imported:
+                guard let data0 = importedData, let name = importedName else {
+                    throw NinebotError.validation("请先选择本地 .ntm 主题包")
+                }
+                data = data0
+                label = name
+            case .file(let entry):
+                guard FileManager.default.fileExists(atPath: entry.path) else {
+                    throw NinebotError.validation("本机主题文件不存在: \(entry.fileName)")
+                }
+                if let values = try? entry.url.resourceValues(forKeys: [.fileSizeKey]),
+                   let size = values.fileSize, size > maxThemeImportBytes {
+                    throw NinebotError.validation("主题包超过 1024 KB (1 MB) 上限")
+                }
+                let bytes = [UInt8](try Data(contentsOf: entry.url))
+                guard bytes.count <= maxThemeImportBytes else {
+                    throw NinebotError.validation("主题包超过 1024 KB (1 MB) 上限")
+                }
+                data = bytes
+                label = entry.fileName
+            }
+            let package = try NtmPackage.validate(data)
+            return .success(LoadedTheme(data: data, label: label, info: ThemePackageInfo(package: package)))
+        } catch {
+            return .failure(error.localizedDescription)
+        }
+    }
+
+    private func startThemeUpload(source: ThemeUploadSource) {
         let host = tftIP.trimmingCharacters(in: .whitespaces)
         guard !host.isEmpty, !themeBusy else { return }
         guard beginOperation(.theme) else {
@@ -1280,27 +1685,33 @@ final class AppModel: ObservableObject {
         themeProgress = 0
         themeStage = "正在准备主题包..."
         Task {
+            let loadOutcome = await Task.detached(priority: .userInitiated) {
+                AppModel.loadThemeSource(source, importedData: importedData, importedName: importedName)
+            }.value
+            let loaded: LoadedTheme
+            switch loadOutcome {
+            case .success(let value):
+                loaded = value
+            case .failure(let message):
+                self.themeBusy = false
+                self.endOperation(.theme)
+                self.themeFailed = true
+                self.themeProgress = 0
+                self.themeStage = "主题上传失败: \(message)"
+                self.log("[ERR] 主题上传失败: \(message)")
+                return
+            }
+            if case .file(let entry) = source {
+                self.importedThemeData = loaded.data
+                self.importedThemeName = entry.fileName
+                self.importedThemePath = entry.path
+            }
+            self.log("主题包校验通过: \(loaded.info.displayLabel) | \(loaded.info.size) B | CRC \(loaded.info.crcLabel)")
+            let data = loaded.data
+            let label = loaded.label
             let outcome = await Task.detached(priority: .userInitiated) { () -> ThemeUploadOutcome in
                 do {
-                    let data: [UInt8]
-                    let label: String
-                    if let theme = builtinTheme {
-                        guard let url = AppModel.bundledURL(theme.rawValue, "ntm") else {
-                            throw NinebotError.validation("内置 \(theme.title) 主题缺失，请改用本地主题导入")
-                        }
-                        data = [UInt8](try Data(contentsOf: url))
-                        label = theme.fileLabel
-                    } else {
-                        guard let data0 = importedData, let name = importedName else {
-                            throw NinebotError.validation("请先选择本地 .ntm 主题包")
-                        }
-                        data = data0
-                        label = name
-                    }
                     let package = try NtmPackage.validate(data)
-                    Task { @MainActor [weak self] in
-                        self?.log("主题包校验通过: \(package.displayLabel) | \(package.totalBytes) B | CRC 0x\(String(format: "%08X", package.fullCrc32))")
-                    }
                     let client = try self.makeThemeClient(host: host)
                     let throttle = ProgressThrottle()
                     let slot = try client.upload(package, data: data, autoActivate: true) { offset, total, message in

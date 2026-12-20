@@ -35,6 +35,16 @@ enum UIDemo {
         #endif
     }
 
+    /// 演示用：自动弹出校验详情（"valid" / "invalid"），仅 DEBUG 生效。
+    static var initialValidationDetail: String? {
+        #if DEBUG
+        let mode = ProcessInfo.processInfo.environment["MIOS_UI_DEMO_VALIDATION_DETAIL"]
+        return (mode?.isEmpty ?? true) ? nil : mode
+        #else
+        return nil
+        #endif
+    }
+
     @MainActor
     static func applyIfNeeded(to model: AppModel) {
         #if DEBUG
@@ -66,6 +76,14 @@ enum UIDemo {
         model.importedThemeName = "cloud_break_01.ntm"
         model.importedThemeData = [UInt8](repeating: 0x4E, count: 424_346)
 
+        model.demoPinsLocalThemeFiles = true
+        model.localThemeFilesLoading = false
+        if ProcessInfo.processInfo.environment["MIOS_UI_DEMO_LOCAL_FILES"] == "empty" {
+            model.localThemeFiles = []
+        } else {
+            model.localThemeFiles = demoLocalThemeFiles()
+        }
+
         switch ProcessInfo.processInfo.environment["MIOS_UI_DEMO_STATE"] {
         case "flashing":
             model.flashing = true
@@ -91,6 +109,47 @@ enum UIDemo {
 
     #if DEBUG
     @MainActor private static var applied = false
+
+    private static func demoLocalThemeFiles() -> [ThemeFileEntry] {
+        let now = Date()
+        let eva = ThemeFileEntry(
+            path: "/demo/Documents/eva_system01.ntm",
+            fileName: "eva_system01.ntm",
+            size: 440_768,
+            modifiedAt: now.addingTimeInterval(-600),
+            validation: .valid(ThemePackageInfo(title: "EVA 战术蜂窝",
+                                                slug: "eva_system01",
+                                                size: 440_768,
+                                                fullCrc32: 0x0BEB_8964,
+                                                flags: NtmFlags(0x15FF))))
+        let ktm = ThemeFileEntry(
+            path: "/demo/Documents/ktm_track_big.ntm",
+            fileName: "ktm_track_big.ntm",
+            size: 482_000,
+            modifiedAt: now.addingTimeInterval(-18_000),
+            validation: .valid(ThemePackageInfo(title: "KTM 赛道 · 大数字",
+                                                slug: "ktm_track_big",
+                                                size: 482_000,
+                                                fullCrc32: 0x1227_00B0,
+                                                flags: NtmFlags(0x1FF))))
+        let broken = ThemeFileEntry(
+            path: "/demo/Documents/cloud_break_01.ntm",
+            fileName: "cloud_break_01.ntm",
+            size: 2_048,
+            modifiedAt: now.addingTimeInterval(-86_400),
+            validation: .invalid(reason: "校验失败: 魔数不匹配 (非 NTM1 主题包)"))
+        let bmw = ThemeFileEntry(
+            path: "/demo/Documents/bmw_id8.ntm",
+            fileName: "bmw_id8.ntm",
+            size: 950_664,
+            modifiedAt: now.addingTimeInterval(-172_800),
+            validation: .valid(ThemePackageInfo(title: "BMW iDrive 8",
+                                                slug: "bmw_id8",
+                                                size: 950_664,
+                                                fullCrc32: 0xD1DD_E60E,
+                                                flags: NtmFlags(0xCC88_87FF))))
+        return [eva, ktm, broken, bmw]
+    }
     #endif
 }
 
