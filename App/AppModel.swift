@@ -312,7 +312,7 @@ final class AppModel: ObservableObject {
     @Published var liveCoPilotActive = false
     /// 录制/回放/副仪表管理页显示开关。
     @Published var showTelemetryCenter = false
-    /// F7 巡览视频导出请求（非 nil 时弹出导出面板）。
+    /// F7 演示视频导出请求（非 nil 时弹出导出面板）。
     @Published var tourExportRequest: TourExportRequest?
     /// W3 主题分享状态：下载中 / 预览（校验后待确认导入）/ 错误与提示。
     @Published var shareDownloading = false
@@ -2241,12 +2241,12 @@ final class AppModel: ObservableObject {
     }
 
     /// 离线模拟预览本机 .ntm 文件：原样读取字节，由内置 VM 解析；无效包显示明确错误。
-    /// autoPlayTour 为 true 时在加载成功后自动播放「一键预览」场景巡览。
+    /// autoPlayTour 为 true 时在加载成功后自动播放「演示视频」场景演示。
     func openSimulator(file entry: ThemeFileEntry, autoPlayTour: Bool = false) {
         let url = entry.url
         let name = entry.displayName
         let fileName = entry.fileName
-        log("打开主题模拟器: \(fileName)（\(autoPlayTour ? "一键预览" : "离线预览")）")
+        log("打开主题模拟器: \(fileName)（\(autoPlayTour ? "演示视频" : "离线预览")）")
         Task {
             let outcome = await Task.detached(priority: .userInitiated) { () -> (Data?, String?) in
                 do {
@@ -2266,7 +2266,7 @@ final class AppModel: ObservableObject {
 
     /// 离线模拟预览内置主题：从 App 包读取 .ntm 资源。
     func openSimulator(builtinTheme theme: BuiltinTheme, autoPlayTour: Bool = false) {
-        log("打开主题模拟器: \(theme.fileLabel)（\(autoPlayTour ? "一键预览" : "离线预览")）")
+        log("打开主题模拟器: \(theme.fileLabel)（\(autoPlayTour ? "演示视频" : "离线预览")）")
         guard let url = AppModel.bundledURL(theme.rawValue, "ntm") else {
             simulatorRequest = ThemeSimulatorRequest(
                 themeName: theme.title,
@@ -2335,7 +2335,7 @@ final class AppModel: ObservableObject {
 
     func exportTourVideo(builtinTheme theme: BuiltinTheme) {
         guard let url = AppModel.bundledURL(theme.rawValue, "ntm") else {
-            notice = "内置 \(theme.title) 主题缺失，无法导出巡览视频。"
+            notice = "内置 \(theme.title) 主题缺失，无法导出演示视频。"
             return
         }
         Task {

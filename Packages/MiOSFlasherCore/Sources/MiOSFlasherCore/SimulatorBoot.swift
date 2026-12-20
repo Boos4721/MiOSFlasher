@@ -97,4 +97,21 @@ public extension ThemeSimulatorState {
     mutating func sendSettingsEditPulse() {
         settingsEditPulse += 1
     }
+
+    /// 设置页数值调整（芯片点选）：改值的同时发送确认脉冲，与固件
+    /// 「确认进入编辑」语义一致——主题靠 EXT_SET_EDIT 上升沿触发
+    /// 搭载行动作（如简约主题的主/副色调切换），只改值不发脉冲
+    /// 会让色调类调整在模拟器里看起来无效。
+    mutating func setCurrentSettingsValue(_ value: Int) {
+        guard settings.hasRow else { return }
+        settings.setCurrentValue(value)
+        sendSettingsEditPulse()
+    }
+
+    /// 设置页数值步进（上一值/下一值/编辑中滚轮）：同上，改值+脉冲。
+    mutating func cycleCurrentSettingsValue(by delta: Int) {
+        guard settings.hasRow else { return }
+        settings.cycleCurrentValue(by: delta)
+        sendSettingsEditPulse()
+    }
 }

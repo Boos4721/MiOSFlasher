@@ -278,11 +278,11 @@ struct LocalThemeFileCard: View {
                 }
             }
 
-            AppButton(title: "一键预览",
+            AppButton(title: "演示视频",
                       icon: "play.fill",
                       tone: .accent,
                       filled: true,
-                      accessibilityLabel: "一键预览 \(entry.displayName) 并自动播放场景") {
+                      accessibilityLabel: "演示视频 \(entry.displayName) 并自动播放场景") {
                 onPreview()
             }
             AdaptiveActionRow {
@@ -323,12 +323,12 @@ struct LocalThemeFileCard: View {
                           accessibilityLabel: "对 \(entry.displayName) 运行主题体检矩阵") {
                     onHealthCheck()
                 }
-                AppButton(title: "导出巡览视频",
+                AppButton(title: "导出演示视频",
                           icon: "video.fill",
                           tone: .secondary,
                           compact: true,
                           expand: false,
-                          accessibilityLabel: "导出 \(entry.displayName) 预览巡览 MP4") {
+                          accessibilityLabel: "导出 \(entry.displayName) 演示视频 MP4") {
                     onExportVideo()
                 }
             }
@@ -421,7 +421,7 @@ struct LocalThemeFileCard: View {
             Button {
                 onPreview()
             } label: {
-                Label("一键预览", systemImage: "play.fill")
+                Label("演示视频", systemImage: "play.fill")
             }
 
             Button {
@@ -451,7 +451,7 @@ struct LocalThemeFileCard: View {
             Button {
                 onExportVideo()
             } label: {
-                Label("导出巡览视频", systemImage: "video.fill")
+                Label("导出演示视频", systemImage: "video.fill")
             }
 
             Button {

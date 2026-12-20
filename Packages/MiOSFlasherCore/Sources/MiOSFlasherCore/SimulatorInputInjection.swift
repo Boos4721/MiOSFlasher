@@ -138,10 +138,20 @@ public enum SimulatorInputInjector {
         if page == .settings {
             switch event {
             case .wheelUp:
+                if state.settings.editing {
+                    state.cycleCurrentSettingsValue(by: -1)
+                    return SimulatorInputOutcome(state: state, handled: true,
+                                                 actionSummary: "编辑中滚轮上：上一值")
+                }
                 state.settings.moveRow(by: -1)
                 return SimulatorInputOutcome(state: state, handled: true,
                                              actionSummary: "设置行上移 → 第 \(state.settings.globalRow + 1) 行")
             case .wheelDown:
+                if state.settings.editing {
+                    state.cycleCurrentSettingsValue(by: 1)
+                    return SimulatorInputOutcome(state: state, handled: true,
+                                                 actionSummary: "编辑中滚轮下：下一值")
+                }
                 state.settings.moveRow(by: 1)
                 return SimulatorInputOutcome(state: state, handled: true,
                                              actionSummary: "设置行下移 → 第 \(state.settings.globalRow + 1) 行")
@@ -154,10 +164,13 @@ public enum SimulatorInputInjector {
                 let title = state.settings.currentDefinition?.title ?? "第 \(row + 1) 行"
                 if state.settings.currentOptionCount > 1 {
                     state.settings.toggleEditing()
+                    // Confirm entering edit is the EXT_SET_EDIT rising edge
+                    // themes piggyback on (e.g. accent stepping).
+                    state.sendSettingsEditPulse()
                     return SimulatorInputOutcome(state: state, handled: true, actionSummary: "进入编辑：\(title)")
                 }
                 // Single-option action row: pulse one cycle.
-                state.settings.cycleCurrentValue(by: 1)
+                state.cycleCurrentSettingsValue(by: 1)
                 return SimulatorInputOutcome(state: state, handled: true, actionSummary: "执行：\(title)")
             case .back:
                 if state.settings.editing {

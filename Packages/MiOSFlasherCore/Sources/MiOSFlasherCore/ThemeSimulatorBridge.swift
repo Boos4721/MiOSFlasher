@@ -1,15 +1,17 @@
 import Foundation
 
 /// 固件 ABI NR_GEAR_ID：0=P/H、1=A、2=E、3=D、4=S、5=X1、6=X2；R 走 EXT198。
-/// 档位选择器顺序固定为 P R H A E D S X1 X2。
-/// 注：ABI 目前没有 C/F 档（0..6 已占满），代码在 `ThemeSimulatorGear`
-/// 与 `ThemeSimulatorBridge.telemetry` 预留扩展点，等待 Pure 确认映射后再接入。
+/// MMAX2/M5 等车型的 C（滑行）/F（激烈）档在固件里映射到 GEAR_ID 3/4，
+/// 选择器单列 C/F 发送 3/4，主题按其档位字母档位显示 C/F 或 D/S。
+/// 档位选择器顺序固定为 P R H A E C F D S X1 X2。
 public enum ThemeSimulatorGear: String, CaseIterable, Identifiable, Codable, Sendable {
     case p = "P"
     case r = "R"
     case h = "H"
     case a = "A"
     case e = "E"
+    case c = "C"
+    case f = "F"
     case d = "D"
     case s = "S"
     case x1 = "X1"
@@ -18,8 +20,17 @@ public enum ThemeSimulatorGear: String, CaseIterable, Identifiable, Codable, Sen
     public var id: String { rawValue }
     public var title: String { rawValue }
 
-    /// 档位选择器顺序：P R H A E D S X1 X2。
-    public static let pickerOrder: [ThemeSimulatorGear] = [.p, .r, .h, .a, .e, .d, .s, .x1, .x2]
+    /// 档位选择器顺序：P R H A E C F D S X1 X2。
+    public static let pickerOrder: [ThemeSimulatorGear] = [.p, .r, .h, .a, .e, .c, .f, .d, .s, .x1, .x2]
+
+    /// 选择器副标注（固件映射说明）；无标注返回 nil。
+    public var pickerNote: String? {
+        switch self {
+        case .c: return "固件3·滑行"
+        case .f: return "固件4·激烈"
+        default: return nil
+        }
+    }
 
     /// 固件 NR_GEAR_ID（R 仍返回 D=3，EXT198 由 reverse_state 表示）。
     public var gearId: Int {
@@ -27,8 +38,8 @@ public enum ThemeSimulatorGear: String, CaseIterable, Identifiable, Codable, Sen
         case .p, .h: return 0
         case .a: return 1
         case .e: return 2
-        case .d, .r: return 3
-        case .s: return 4
+        case .d, .r, .c: return 3
+        case .s, .f: return 4
         case .x1: return 5
         case .x2: return 6
         }
@@ -487,7 +498,7 @@ public enum ThemeSimulatorBridge {
         case .r:
             // Reverse via EXT198: GEAR_ID stays D (3), READY=1, EXT198=1.
             ready = 1; hill = 0; reverseState = 1
-        case .a, .e, .d, .s, .x1, .x2:
+        case .a, .e, .c, .f, .d, .s, .x1, .x2:
             ready = 1; hill = 0; reverseState = 0
         }
         let speed: Double
@@ -499,15 +510,15 @@ public enum ThemeSimulatorBridge {
         default:
             speed = Swift.max(0, state.speedKmh)
         }
-        // Per-gear power semantics: A neutral (0), E low power, D normal,
-        // S high power, X1/X2 nitro (extra boost); R is a low-speed crawl.
+        // Per-gear power semantics: A neutral (0), E low power, C/D normal,
+        // F/S high power, X1/X2 nitro (extra boost); R is a low-speed crawl.
         let powerFactor: Double
         switch state.gear {
         case .p, .h, .a: powerFactor = 0
         case .e: powerFactor = 0.55
         case .r: powerFactor = 0.5
-        case .d: powerFactor = 1.0
-        case .s: powerFactor = 1.35
+        case .c, .d: powerFactor = 1.0
+        case .f, .s: powerFactor = 1.35
         case .x1: powerFactor = 1.10
         case .x2: powerFactor = 1.25
         }

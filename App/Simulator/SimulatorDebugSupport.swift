@@ -115,6 +115,10 @@ final class SimulatorDebugCapture {
         gearE.gear = .e
         var gearS = ThemeSimulatorState.cockpitDefault
         gearS.gear = .s
+        var gearC = ThemeSimulatorState.cockpitDefault
+        gearC.gear = .c
+        var gearF = ThemeSimulatorState.cockpitDefault
+        gearF.gear = .f
         var powerOff = ThemeSimulatorState.cockpitDefault
         powerOff.powerState = .off
         var standbyCharge = ThemeSimulatorState.cockpitDefault
@@ -141,6 +145,8 @@ final class SimulatorDebugCapture {
             Scene(name: "gear_A", state: gearA, frames: 6),
             Scene(name: "gear_E", state: gearE, frames: 6),
             Scene(name: "gear_S", state: gearS, frames: 6),
+            Scene(name: "gear_C", state: gearC, frames: 6),
+            Scene(name: "gear_F", state: gearF, frames: 6),
             Scene(name: "power_off", state: powerOff, frames: 4),
             Scene(name: "standby_charge", state: standbyCharge, frames: 8),
             Scene(name: "charging_on", state: chargingOn, frames: 8)

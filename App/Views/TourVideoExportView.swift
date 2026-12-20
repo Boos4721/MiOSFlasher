@@ -6,7 +6,7 @@ private struct TourExportShareItem: Identifiable {
     let url: URL
 }
 
-/// F7 一键巡览导出 MP4 面板：字幕开关、进度、取消、完成后分享。
+/// F7 演示视频导出 MP4 面板：字幕开关、进度、取消、完成后分享。
 struct TourVideoExportView: View {
     let themeName: String
     let themeData: Data
@@ -83,7 +83,7 @@ struct TourVideoExportView: View {
     private var header: some View {
         HStack(alignment: .top, spacing: 10) {
             VStack(alignment: .leading, spacing: 2) {
-                Text("导出巡览视频 · \(themeName)")
+                Text("导出演示视频 · \(themeName)")
                     .font(.headline)
                     .foregroundColor(Palette.text)
                     .lineLimit(2)
@@ -170,7 +170,7 @@ struct TourVideoExportView: View {
 
     private func doneCard(_ url: URL) -> some View {
         VStack(alignment: .leading, spacing: 10) {
-            MessageBanner(tone: .success, message: "导出完成：\(url.lastPathComponent)", title: "巡览视频已生成")
+            MessageBanner(tone: .success, message: "导出完成：\(url.lastPathComponent)", title: "演示视频已生成")
             AdaptiveActionRow {
                 AppButton(title: savedToPhotos ? "已保存到相册" : "保存到相册",
                           icon: savedToPhotos ? "checkmark.circle.fill" : "photo.badge.arrow.down",

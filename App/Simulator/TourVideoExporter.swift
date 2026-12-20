@@ -3,7 +3,7 @@ import AVFoundation
 import UIKit
 import MiOSFlasherCore
 
-/// F7 一键巡览 MP4 导出：固定 dt 步进（与 captureFrame 同一确定性路径），
+/// F7 演示视频 MP4 导出：固定 dt 步进（与 captureFrame 同一确定性路径），
 /// AVAssetWriter H.264 854×480 @ 30fps，可选烧录场景字幕，支持取消与临时文件清理。
 @MainActor
 final class TourVideoExporter: ObservableObject {

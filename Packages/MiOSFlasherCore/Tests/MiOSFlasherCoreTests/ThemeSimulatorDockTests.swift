@@ -215,7 +215,7 @@ final class ThemeSimulatorDockTests: XCTestCase {
             "开机动画", "驾驶舱巡航", "全屏加速", "换挡", "倒车", "充电",
             "来电响铃", "通话中", "音量 HUD", "转向/双闪",
             "消息页", "导航投屏", "同步率页", "音乐页", "行程页", "设置页",
-            "电话页", "夜间模式", "回到驾驶舱"
+            "夜间模式", "回到驾驶舱"
         ])
         let dockEntries = tour.steps.compactMap(\.dockEntry)
         XCTAssertEqual(dockEntries.map(\.program), [6, 7, 3, 4, 5, 9])
@@ -246,7 +246,7 @@ final class ThemeSimulatorDockTests: XCTestCase {
             "开机动画", "驾驶舱巡航", "全屏加速", "换挡", "倒车", "充电",
             "来电响铃", "通话中", "音量 HUD", "转向/双闪",
             "消息页", "导航投屏", "音乐页", "设置页", "电量页",
-            "电话页", "夜间模式", "回到驾驶舱"
+            "夜间模式", "回到驾驶舱"
         ])
 
         // A theme without PROG_POPUP/FLAG_HAS_POPUP has no call/phone scenes.
@@ -262,7 +262,8 @@ final class ThemeSimulatorDockTests: XCTestCase {
 
     func testLegacyTourWithoutProbeKeepsFixedSceneSequence() {
         let tour = PreviewTour(baseState: .cockpitDefault)
-        XCTAssertEqual(tour.sceneCount, PreviewTourScene.allCases.count)
-        XCTAssertEqual(tour.steps.map(\.title), PreviewTourScene.allCases.map(\.title))
+        let expected = PreviewTourScene.allCases.filter { $0 != .phonePage }
+        XCTAssertEqual(tour.sceneCount, expected.count)
+        XCTAssertEqual(tour.steps.map(\.title), expected.map(\.title))
     }
 }

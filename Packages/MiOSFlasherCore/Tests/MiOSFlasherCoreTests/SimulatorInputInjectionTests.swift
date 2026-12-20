@@ -124,6 +124,53 @@ final class SimulatorInputInjectionTests: XCTestCase {
         XCTAssertFalse(back.state.naviMode)
     }
 
+    func testSettingsConfirmEnterFiresEditPulseAndWheelCyclesValueInEdit() {
+        var state = ThemeSimulatorState.cockpitDefault
+        state.dockPage = .settings
+        state.settings = ThemeSimulatorSettingsState(category: 3, rowInCategory: 3) // 背景风格
+        XCTAssertEqual(state.settingsEditPulse, 0)
+        let edit = SimulatorInputInjector.inject(.confirm, into: state)
+        XCTAssertTrue(edit.state.settings.editing)
+        XCTAssertEqual(edit.state.settingsEditPulse, 1, "confirm entering edit must fire the EXT_SET_EDIT pulse themes piggyback on")
+        let before = edit.state.settings.currentValue
+        let cycled = SimulatorInputInjector.inject(.wheelDown, into: edit.state)
+        XCTAssertEqual(cycled.state.settings.globalRow, 17, "wheel in edit must not move the row")
+        XCTAssertNotEqual(cycled.state.settings.currentValue, before, "wheel in edit cycles the value")
+        XCTAssertEqual(cycled.state.settingsEditPulse, 2, "value change in edit also pulses")
+        let exit = SimulatorInputInjector.inject(.confirm, into: cycled.state)
+        XCTAssertFalse(exit.state.settings.editing)
+        XCTAssertEqual(exit.state.settingsEditPulse, 2, "exiting edit does not pulse again")
+    }
+
+    func testSettingsValueHelpersPulseForAccentPiggybackRows() {
+        var state = ThemeSimulatorState.cockpitDefault
+        state.dockPage = .settings
+        state.settings = ThemeSimulatorSettingsState(category: 3, rowInCategory: 3) // 背景风格 -> 主色调
+        state.setCurrentSettingsValue(1)
+        XCTAssertEqual(state.settings.currentValue, 1)
+        XCTAssertEqual(state.settingsEditPulse, 1, "chip value change must pulse so accent steps")
+        state.cycleCurrentSettingsValue(by: 1)
+        XCTAssertEqual(state.settingsEditPulse, 2)
+        let encoded = ThemeSimulatorBridge.encodeState(state)
+        XCTAssertTrue(encoded.optionsJSON.contains("\"setEditPulse\":2"))
+    }
+
+    func testGearCFMapToFirmwareIDsThreeAndFour() {
+        XCTAssertEqual(ThemeSimulatorGear.c.gearId, 3)
+        XCTAssertEqual(ThemeSimulatorGear.f.gearId, 4)
+        XCTAssertEqual(ThemeSimulatorGear.pickerOrder, [.p, .r, .h, .a, .e, .c, .f, .d, .s, .x1, .x2])
+        var state = ThemeSimulatorState.cockpitDefault
+        state.gear = .c
+        let cTelem = ThemeSimulatorBridge.telemetry(for: state)
+        XCTAssertEqual(cTelem.gearId, 3)
+        XCTAssertEqual(cTelem.ready, 1)
+        state.gear = .f
+        let fTelem = ThemeSimulatorBridge.telemetry(for: state)
+        XCTAssertEqual(fTelem.gearId, 4)
+        XCTAssertEqual(fTelem.ready, 1)
+        XCTAssertGreaterThan(fTelem.powerW, cTelem.powerW, "F （激烈） out-powers C （滑行） at same speed")
+    }
+
     func testStateRoundTripsThroughCoreStateEquality() {
         // Ensure injected outcomes remain valid ThemeSimulatorState values that
         // the bridge can encode for the VM (no hidden state).

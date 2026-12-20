@@ -274,7 +274,11 @@ public struct PreviewTour: Equatable, Sendable {
 
     public static func buildSteps(baseState: ThemeSimulatorState) -> [PreviewTourStep] {
         guard !baseState.dockEntries.isEmpty else {
-            return PreviewTourScene.allCases.map {
+            // Legacy fixed sequence without a probed dock. The standalone
+            // phone page is intentionally absent: incoming-call + in-call
+            // scenes already cover the call UI, so a separate phone page
+            // would repeat the same content.
+            return PreviewTourScene.allCases.filter { $0 != .phonePage }.map {
                 PreviewTourStep(kind: .fixed($0), title: $0.title, duration: $0.duration)
             }
         }
@@ -291,13 +295,15 @@ public struct PreviewTour: Equatable, Sendable {
         }
         steps.append(fixed(.volumeHUD))
         steps.append(fixed(.signals))
+        // Dock pages come from the probed theme entries (navigation,
+        // messages, music, settings, battery, trip, custom) — each page
+        // appears exactly once here; the fixed narrative scenes above do
+        // not repeat them, and there is no separate phone page (the
+        // ringing + in-call scenes already cover the call UI).
         for entry in baseState.dockEntries where !entry.isHome && entry.kind != .phone {
             steps.append(PreviewTourStep(kind: .dock(entry),
                                          title: dockStepTitle(entry),
                                          duration: PreviewTourScene.settingsPage.duration))
-        }
-        if baseState.hasCallPopupPage {
-            steps.append(fixed(.phonePage))
         }
         steps.append(fixed(.nightMode))
         steps.append(fixed(.returnCruise))
@@ -544,22 +550,31 @@ public struct PreviewTour: Equatable, Sendable {
         88 + 6 * Swift.min(1, t / 2.5)
     }
 
-    /// 换挡幕：A → E → D → S → X1 → X2，速度 94 → 104，尾部 1s 减速到 0 并回到 D。
+    /// 换挡幕：A → E → C → F → D → S → X1 → X2，速度 94 → 104，尾部 1s 减速到 0 并回到 D。
     private func gearScene(_ t: Double) -> (gear: ThemeSimulatorGear, speed: Double) {
-        let aEnd = 0.35, eEnd = 0.70, dEnd = 1.05, sEnd = 1.40, x1End = 1.70, x2End = 2.00
-        if t < aEnd {
-            return (.a, 94 + 1.0 * (t / aEnd))
-        } else if t < eEnd {
-            return (.e, 95 + 2.0 * ((t - aEnd) / (eEnd - aEnd)))
-        } else if t < dEnd {
-            return (.d, 97 + 3.0 * ((t - eEnd) / (dEnd - eEnd)))
-        } else if t < sEnd {
-            return (.s, 100 + 4.0 * ((t - dEnd) / (sEnd - dEnd)))
-        } else if t < x1End {
-            return (.x1, 104)
-        } else if t < x2End {
-            return (.x2, 104)
-        } else {
+        // Gear progression A→E→C→F→D→S→X1→X2 (C/F are the MMAX2
+        // coast/furious gears on firmware IDs 3/4), then decelerate in D
+        // so the reverse scene starts from a standstill.
+        let bounds: [(end: Double, gear: ThemeSimulatorGear, from: Double, to: Double)] = [
+            (0.25, .a, 94, 95),
+            (0.50, .e, 95, 97),
+            (0.75, .c, 97, 99),
+            (1.00, .f, 99, 101),
+            (1.25, .d, 101, 102),
+            (1.50, .s, 102, 104),
+            (1.75, .x1, 104, 104),
+            (2.00, .x2, 104, 104),
+        ]
+        var start = 0.0
+        for bound in bounds {
+            if t < bound.end {
+                let k = (t - start) / (bound.end - start)
+                return (bound.gear, bound.from + (bound.to - bound.from) * k)
+            }
+            start = bound.end
+        }
+        let x2End = 2.00
+        if true {
             let duration = PreviewTourScene.shift.duration
             let k = Swift.min(1, Swift.max(0, (t - x2End) / (duration - x2End)))
             return (.d, 104 * (1 - k))

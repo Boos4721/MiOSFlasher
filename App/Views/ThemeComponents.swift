@@ -309,11 +309,11 @@ struct BuiltinThemeCard: View {
                 }
                 .accessibilityLabel("\(theme.title) 主题操作菜单")
             }
-            AppButton(title: "一键预览",
+            AppButton(title: "演示视频",
                       icon: "play.fill",
                       tone: .accent,
                       filled: true,
-                      accessibilityLabel: "一键预览 \(theme.title) 内置主题并自动播放场景") {
+                      accessibilityLabel: "演示视频 \(theme.title) 内置主题并自动播放场景") {
                 model.openSimulator(builtinTheme: theme, autoPlayTour: true)
             }
             AdaptiveActionRow {
@@ -352,12 +352,12 @@ struct BuiltinThemeCard: View {
                           accessibilityLabel: "对 \(theme.title) 运行主题体检矩阵") {
                     model.runHealthCheck(builtinTheme: theme)
                 }
-                AppButton(title: "导出巡览视频",
+                AppButton(title: "导出演示视频",
                           icon: "video.fill",
                           tone: .secondary,
                           compact: true,
                           expand: false,
-                          accessibilityLabel: "导出 \(theme.title) 预览巡览 MP4") {
+                          accessibilityLabel: "导出 \(theme.title) 演示视频 MP4") {
                     model.exportTourVideo(builtinTheme: theme)
                 }
             }

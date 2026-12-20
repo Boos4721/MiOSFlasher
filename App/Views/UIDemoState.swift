@@ -45,7 +45,7 @@ enum UIDemo {
         #endif
     }
 
-    /// 巡览导出完成页截图演示（"done" / "saved"），仅 DEBUG。
+    /// 演示导出完成页截图演示（"done" / "saved"），仅 DEBUG。
     static var tourExportDemo: String? {
         #if DEBUG
         let value = ProcessInfo.processInfo.environment["MIOS_UI_DEMO_TOUR_STATE"]
@@ -83,7 +83,7 @@ enum UIDemo {
         #endif
     }
 
-    /// 模拟器一键预览巡览的截图/演示注入（仅 DEBUG 生效）。
+    /// 模拟器一键演示视频的截图/演示注入（仅 DEBUG 生效）。
     struct SimulatorTourDemo: Equatable {
         let scene: PreviewTourScene?
         let elapsed: Double

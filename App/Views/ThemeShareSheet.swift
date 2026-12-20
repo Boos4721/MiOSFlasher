@@ -1,5 +1,6 @@
 import SwiftUI
 import AVFoundation
+import PhotosUI
 import MiOSFlasherCore
 
 /// W3 / build32 主题分享面板：
@@ -49,6 +50,8 @@ struct ThemeShareSheet: View {
     @State private var historyCard: ThemeShareCardModel?
     @State private var scanInputText = ""
     @State private var showScanner = false
+    @State private var showPhotoPicker = false
+    @State private var photoDecodeBusy = false
     @State private var scrollProxy: ScrollViewProxy?
 
     var body: some View {
@@ -80,6 +83,14 @@ struct ThemeShareSheet: View {
                 model.handleIncomingThemeLink(code)
             } onCancel: {
                 showScanner = false
+            }
+        }
+        .sheet(isPresented: $showPhotoPicker) {
+            ThemeQRPhotoPickerView { data in
+                showPhotoPicker = false
+                handlePickedPhoto(data)
+            } onCancel: {
+                showPhotoPicker = false
             }
         }
         .onAppear {
@@ -613,6 +624,17 @@ struct ThemeShareSheet: View {
                 model.shareIncomingName = nil
                 showScanner = true
             }
+            AppButton(title: photoDecodeBusy ? "正在识别图片中的二维码…" : "从相册选择二维码图片",
+                      icon: "photo.on.rectangle",
+                      tone: .secondary,
+                      disabled: photoDecodeBusy) {
+                if model.sharePreview != nil { model.dismissSharePreview() }
+                model.shareError = nil
+                model.shareNotice = nil
+                model.shareIncomingName = nil
+                showPhotoPicker = true
+            }
+            .accessibilityIdentifier("share-photo-picker-button")
             HStack(spacing: 8) {
                 TextField("或粘贴 miosflasher://theme?url=https://…", text: $scanInputText)
                     .font(.system(.caption, design: .monospaced))
@@ -719,6 +741,74 @@ struct ThemeShareSheet: View {
             .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Palette.surfaceInset))
             .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(Palette.border, lineWidth: 1))
             .accessibilityLabel(label)
+    }
+    /// 相册选图导入：Vision 解码二维码后走与相机扫码相同的导入流程
+    /// （深链解析 → HTTPS 下载 → SHA-256 校验 → 预览确认）。
+    private func handlePickedPhoto(_ data: Data?) {
+        guard let data else {
+            model.shareError = "无法读取所选图片，请换一张二维码图片重试。"
+            return
+        }
+        photoDecodeBusy = true
+        DispatchQueue.global(qos: .userInitiated).async {
+            let outcome = ThemeQRCodeDecoder.decodePhoto(imageData: data)
+            DispatchQueue.main.async {
+                photoDecodeBusy = false
+                switch outcome {
+                case .themeLink(let payload):
+                    model.handleIncomingThemeLink(payload)
+                case .notThemeLink:
+                    model.shareError = "图片中的二维码不是主题分享链接（需要 miosflasher://theme?…），已忽略。"
+                case .noQRCode:
+                    model.shareError = "未在图片中识别到二维码，请选择保存的主题分享二维码图片。"
+                }
+            }
+        }
+    }
+
+}
+
+
+/// 相册图片选择器（PHPicker，iOS 15 可用）：只读取所选图片数据做本地
+/// 二维码解码，不上传任何图片。
+struct ThemeQRPhotoPickerView: UIViewControllerRepresentable {
+    var onPick: (Data?) -> Void
+    var onCancel: () -> Void
+
+    func makeUIViewController(context: Context) -> PHPickerViewController {
+        var config = PHPickerConfiguration()
+        config.filter = .images
+        config.selectionLimit = 1
+        let picker = PHPickerViewController(configuration: config)
+        picker.delegate = context.coordinator
+        return picker
+    }
+
+    func updateUIViewController(_ uiViewController: PHPickerViewController, context: Context) {}
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(onPick: onPick, onCancel: onCancel)
+    }
+
+    final class Coordinator: NSObject, PHPickerViewControllerDelegate {
+        private let onPick: (Data?) -> Void
+        private let onCancel: () -> Void
+
+        init(onPick: @escaping (Data?) -> Void, onCancel: @escaping () -> Void) {
+            self.onPick = onPick
+            self.onCancel = onCancel
+        }
+
+        func picker(_ picker: PHPickerViewController, didFinishPicking results: [PHPickerResult]) {
+            guard let provider = results.first?.itemProvider else {
+                onCancel()
+                return
+            }
+            let type = provider.registeredTypeIdentifiers.first ?? "public.image"
+            provider.loadDataRepresentation(forTypeIdentifier: type) { [onPick] data, _ in
+                DispatchQueue.main.async { onPick(data) }
+            }
+        }
     }
 }
 

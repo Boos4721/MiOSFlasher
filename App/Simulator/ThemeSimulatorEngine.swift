@@ -280,7 +280,7 @@ final class ThemeSimulatorEngine: NSObject, ObservableObject {
         evaluate("NTMSim.skipBoot()", label: "跳过开机动画")
     }
 
-    /// 有状态帧捕获会话（保留同一 VM 的 state bank / 开机计时等），用于巡览导出与调试序列。
+    /// 有状态帧捕获会话（保留同一 VM 的 state bank / 开机计时等），用于演示导出与调试序列。
     func resetCaptureSession(completion: @escaping (Bool) -> Void) {
         guard isReady else {
             completion(false)

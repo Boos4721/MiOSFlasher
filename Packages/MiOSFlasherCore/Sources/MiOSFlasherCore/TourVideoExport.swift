@@ -12,7 +12,7 @@ public struct TourVideoPlan: Equatable, Sendable {
 
     /// 每一幕的时长（与 `PreviewTourScene.duration` 一致，倒车幕 4s）。
     public let sceneDurations: [Double]
-    /// 每一幕的标题（动态巡览按主题探测底栏顺序生成）。
+    /// 每一幕的标题（动态演示按主题探测底栏顺序生成）。
     public let sceneTitles: [String]
     public let sceneCount: Int
     /// 平均幕时长（兼容旧调用；统一时长计划下即每幕时长）。
@@ -22,7 +22,7 @@ public struct TourVideoPlan: Equatable, Sendable {
     public let fps: Int
     public let includeCaptions: Bool
 
-    /// 默认计划：使用巡览各幕真实时长（含开机动画 3s 与倒车 4s）。
+    /// 默认计划：使用演示各幕真实时长（含开机动画 3s 与倒车 4s）。
     public init(fps: Int = TourVideoPlan.fps, includeCaptions: Bool = true) {
         self.init(sceneDurations: PreviewTourScene.allCases.map(\.duration),
                   sceneTitles: PreviewTourScene.allCases.map(\.title),
@@ -30,7 +30,7 @@ public struct TourVideoPlan: Equatable, Sendable {
                   includeCaptions: includeCaptions)
     }
 
-    /// 动态巡览计划：按当前主题的 `PreviewTour.steps` 生成。
+    /// 动态演示计划：按当前主题的 `PreviewTour.steps` 生成。
     public init(steps: [PreviewTourStep], fps: Int = TourVideoPlan.fps, includeCaptions: Bool = true) {
         self.init(sceneDurations: steps.map(\.duration),
                   sceneTitles: steps.map(\.title),

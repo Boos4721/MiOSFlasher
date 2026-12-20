@@ -27,12 +27,12 @@ final class ThemeSimulatorBridgeTests: XCTestCase {
         XCTAssertGreaterThan(telemetry.powerW, 0)
     }
 
-    func testGearMappingAllNineGears() {
+    func testGearMappingAllElevenGears() {
         func make(_ gear: ThemeSimulatorGear, speed: Double = 30) -> ThemeSimulatorState {
             ThemeSimulatorState(speedKmh: speed, gear: gear)
         }
         XCTAssertEqual(ThemeSimulatorGear.pickerOrder.map(\.rawValue),
-                       ["P", "R", "H", "A", "E", "D", "S", "X1", "X2"])
+                       ["P", "R", "H", "A", "E", "C", "F", "D", "S", "X1", "X2"])
         XCTAssertEqual(ThemeSimulatorGear.allCases, ThemeSimulatorGear.pickerOrder)
 
         let p = ThemeSimulatorBridge.telemetry(for: make(.p))
@@ -45,6 +45,15 @@ final class ThemeSimulatorBridgeTests: XCTestCase {
 
         let e = ThemeSimulatorBridge.telemetry(for: make(.e))
         XCTAssertEqual(e.gearId, 2); XCTAssertEqual(e.ready, 1); XCTAssertEqual(e.reverseState, 0)
+
+        let c = ThemeSimulatorBridge.telemetry(for: make(.c))
+        XCTAssertEqual(c.gearId, 3, "MMAX2 C （滑行） maps to firmware GEAR_ID 3")
+        XCTAssertEqual(c.ready, 1); XCTAssertEqual(c.reverseState, 0); XCTAssertEqual(c.nitroAct, 0)
+
+        let f = ThemeSimulatorBridge.telemetry(for: make(.f))
+        XCTAssertEqual(f.gearId, 4, "MMAX2 F （激烈） maps to firmware GEAR_ID 4")
+        XCTAssertEqual(f.ready, 1); XCTAssertEqual(f.reverseState, 0); XCTAssertEqual(f.nitroAct, 0)
+        XCTAssertGreaterThan(f.powerW, c.powerW, "F out-powers C at same speed")
 
         let d = ThemeSimulatorBridge.telemetry(for: make(.d))
         XCTAssertEqual(d.gearId, 3); XCTAssertEqual(d.ready, 1); XCTAssertEqual(d.reverseState, 0)

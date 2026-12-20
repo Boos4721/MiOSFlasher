@@ -122,6 +122,7 @@ struct ThemeSimulatorScreen: View {
                 state.bootRequest += 1
             }
             engine.apply(state)
+
             loadRequestTheme()
             applyCompareRequest()
             startReplayOrLive()
@@ -560,13 +561,13 @@ struct ThemeSimulatorScreen: View {
                 }
 
                 if !tour.status.isActive, engine.errorMessage == nil, !engine.isLoading {
-                    AppButton(title: "一键预览",
+                    AppButton(title: "演示视频",
                               icon: "play.rectangle.fill",
                               tone: .accent,
                               filled: true,
                               compact: true,
                               expand: false,
-                              accessibilityLabel: "一键预览：自动播放场景巡览") {
+                              accessibilityLabel: "演示视频：自动播放场景演示") {
                         startTour()
                     }
                 }
@@ -797,7 +798,7 @@ struct ThemeSimulatorScreen: View {
             }
         }
         .accessibilityElement(children: .contain)
-        .accessibilityLabel("一键预览控制")
+        .accessibilityLabel("演示视频控制")
     }
 
     private var tourHeader: some View {
@@ -817,7 +818,7 @@ struct ThemeSimulatorScreen: View {
 
             VStack(alignment: .leading, spacing: 4) {
                 HStack(spacing: 6) {
-                    Text("一键预览")
+                    Text("演示视频")
                         .font(.system(size: 10, weight: .bold))
                         .foregroundColor(Palette.textSecondary)
                     Text(tour.currentScene?.title ?? "")
@@ -1452,6 +1453,10 @@ struct ThemeSimulatorScreen: View {
                         }
                     }
                 }
+                Text("C/F 为 MMAX2 等车型的滑行/激烈档，固件映射 GEAR_ID 3/4（与 D/S 同值）；主题按其档位字母设置显示 C/F 或 D/S。")
+                    .font(.caption2)
+                    .foregroundColor(Palette.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
 
                 HStack {
                     Text("电量")
@@ -1889,7 +1894,7 @@ struct ThemeSimulatorScreen: View {
 
     private func settingsEditHint(for definition: ThemeSimulatorSettingDefinition) -> String {
         let semantic = definition.semantic.isEmpty ? definition.title : definition.semantic
-        return "编辑将向主题发送确认脉冲 · \(semantic)"
+        return "点编辑或调整数值都会向主题发送确认脉冲 · \(semantic)"
     }
 
     /// 设置页编辑动作：向 VM 发送真实的 0→1（至少一帧）→0 确认脉冲（对应固件 EXT_SET_EDIT 上升沿）。
@@ -1909,11 +1914,27 @@ struct ThemeSimulatorScreen: View {
     }
 
     private func setSettingValue(_ value: Int) {
-        updateSettings { $0.setCurrentValue(value) }
+        // 改值同时发送确认脉冲：主题靠 EXT_SET_EDIT 上升沿触发搭载行
+        // 动作（主/副色调、外观、胎压），只改固件值色调不会动。
+        var next = state
+        next.setCurrentSettingsValue(value)
+        state = next
+        showEditPulseFeedback()
     }
 
     private func cycleSettingValue(by delta: Int) {
-        updateSettings { $0.cycleCurrentValue(by: delta) }
+        var next = state
+        next.cycleCurrentSettingsValue(by: delta)
+        state = next
+        showEditPulseFeedback()
+    }
+
+    private func showEditPulseFeedback() {
+        let row = state.settings.globalRow
+        editPulseFeedback = "已发送编辑脉冲 · 第 \(row + 1) 行"
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) {
+            if editPulseFeedback != nil { editPulseFeedback = nil }
+        }
     }
 
     private func formattedMusicTime(_ seconds: Double) -> String {
@@ -2027,7 +2048,7 @@ struct ThemeSimulatorScreen: View {
         state.weatherFlag = isDay ? 1 : 0
     }
 
-    /// 未手动切换且不在巡览/回放/暂停场景中时，随时间窗口刷新默认值。
+    /// 未手动切换且不在演示/回放/暂停场景中时，随时间窗口刷新默认值。
     private func tickDayNight() {
         guard !dayNight.userOverrode, tour.status == .inactive, !replayActive else { return }
         var next = dayNight
@@ -2194,7 +2215,7 @@ struct ThemeSimulatorScreen: View {
                         KeyValueRow(key: "右侧 B", value: compareThemeNameB ?? "载入中…")
                         Text(compareMonitor.isFallbackEngaged
                              ? "性能降级：B 侧以 15fps 固定步长帧捕获，A 侧继续实时渲染。"
-                             : "双引擎锁定步进：遥测 / 巡览 / 底栏 / 输入注入同步驱动两侧。拖动中间分隔线查看差异。")
+                             : "双引擎锁定步进：遥测 / 演示 / 底栏 / 输入注入同步驱动两侧。拖动中间分隔线查看差异。")
                             .font(.caption2)
                             .foregroundColor(Palette.textSecondary)
                             .fixedSize(horizontal: false, vertical: true)

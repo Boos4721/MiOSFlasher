@@ -12,13 +12,13 @@ final class PreviewTourTests: XCTestCase {
     }
 
     func testSceneOrderAndDurationsMatchScript() {
-        let scenes = PreviewTourScene.allCases
+        // Demo sequence: every scene once, no standalone phone page.
+        let scenes = PreviewTourScene.allCases.filter { $0 != .phonePage }
         XCTAssertEqual(scenes.map(\.title), [
             "开机动画", "驾驶舱巡航", "全屏加速", "换挡", "倒车", "充电",
             "来电响铃", "通话中", "音量 HUD", "转向/双闪", "导航投屏",
-            "设置页", "音乐页", "电量页", "电话页", "夜间模式", "回到驾驶舱"
+            "设置页", "音乐页", "电量页", "夜间模式", "回到驾驶舱"
         ])
-        XCTAssertEqual(scenes.map(\.rawValue), Array(0..<17))
         XCTAssertEqual(scenes.first, .boot)
         for scene in scenes {
             let expected = scene == .reverse ? 4.0 : 3.0
@@ -89,7 +89,7 @@ final class PreviewTourTests: XCTestCase {
         XCTAssertEqual(ThemeSimulatorBridge.telemetry(for: shiftStart).gearId, 1)
     }
 
-    func testGearSceneShowsAESDX1X2ProgressionThenDecelToD() {
+    func testGearSceneShowsAECFDSX1X2ProgressionThenDecelToD() {
         var tour = PreviewTour(baseState: base)
         tour.start(at: .shift)
         let a = tour.currentState!
@@ -98,27 +98,35 @@ final class PreviewTourTests: XCTestCase {
         XCTAssertEqual(ThemeSimulatorBridge.telemetry(for: a).ready, 1)
         XCTAssertEqual(ThemeSimulatorBridge.telemetry(for: a).powerW, 0, "A neutral has no drive power")
 
-        let e = sample(.shift, elapsed: 0.5)
+        let e = sample(.shift, elapsed: 0.3)
         XCTAssertEqual(e.gear, .e)
         XCTAssertEqual(ThemeSimulatorBridge.telemetry(for: e).gearId, 2)
         XCTAssertEqual(ThemeSimulatorBridge.telemetry(for: e).ready, 1)
 
-        let d = sample(.shift, elapsed: 0.85)
+        let c = sample(.shift, elapsed: 0.6)
+        XCTAssertEqual(c.gear, .c)
+        XCTAssertEqual(ThemeSimulatorBridge.telemetry(for: c).gearId, 3, "C maps to firmware GEAR_ID 3")
+
+        let f = sample(.shift, elapsed: 0.9)
+        XCTAssertEqual(f.gear, .f)
+        XCTAssertEqual(ThemeSimulatorBridge.telemetry(for: f).gearId, 4, "F maps to firmware GEAR_ID 4")
+
+        let d = sample(.shift, elapsed: 1.1)
         XCTAssertEqual(d.gear, .d)
         XCTAssertEqual(ThemeSimulatorBridge.telemetry(for: d).gearId, 3)
 
-        let s = sample(.shift, elapsed: 1.2)
+        let s = sample(.shift, elapsed: 1.4)
         XCTAssertEqual(s.gear, .s)
         XCTAssertEqual(ThemeSimulatorBridge.telemetry(for: s).gearId, 4)
 
-        let x1 = sample(.shift, elapsed: 1.55)
+        let x1 = sample(.shift, elapsed: 1.6)
         XCTAssertEqual(x1.gear, .x1)
         let x1Telemetry = ThemeSimulatorBridge.telemetry(for: x1)
         XCTAssertEqual(x1Telemetry.gearId, 5)
         XCTAssertEqual(x1Telemetry.nosPct, 100)
         XCTAssertEqual(x1Telemetry.nitroAct, 0, "X1 is nitro-ready, not firing")
 
-        let x2 = sample(.shift, elapsed: 1.85)
+        let x2 = sample(.shift, elapsed: 1.9)
         XCTAssertEqual(x2.gear, .x2)
         let x2Telemetry = ThemeSimulatorBridge.telemetry(for: x2)
         XCTAssertEqual(x2Telemetry.gearId, 6)
@@ -126,9 +134,9 @@ final class PreviewTourTests: XCTestCase {
         XCTAssertEqual(x2.speedKmh, 104, accuracy: 0.01)
 
         // Power semantics: E low, S high, X2 nitro above D at the same speed.
-        let eState = sample(.shift, elapsed: 0.5)
-        let dState = sample(.shift, elapsed: 0.85)
-        let sState = sample(.shift, elapsed: 1.2)
+        let eState = sample(.shift, elapsed: 0.3)
+        let dState = sample(.shift, elapsed: 1.1)
+        let sState = sample(.shift, elapsed: 1.4)
         let ePower = ThemeSimulatorBridge.telemetry(for: eState).powerW
         let dPower = ThemeSimulatorBridge.telemetry(for: dState).powerW
         let sPower = ThemeSimulatorBridge.telemetry(for: sState).powerW
@@ -297,7 +305,7 @@ final class PreviewTourTests: XCTestCase {
         var secondLoop = PreviewTour(baseState: base)
         secondLoop.start(at: .volumeHUD)
         let firstTrigger = secondLoop.currentState!.volumeTrigger
-        secondLoop.tick(dt: 52.0)
+        secondLoop.tick(dt: secondLoop.steps.reduce(0) { $0 + $1.duration })
         XCTAssertEqual(secondLoop.currentScene, .volumeHUD)
         XCTAssertGreaterThan(secondLoop.currentState!.volumeTrigger, firstTrigger + 3)
     }
@@ -373,12 +381,13 @@ final class PreviewTourTests: XCTestCase {
         var tour = PreviewTour(baseState: base)
         tour.start()
         var visited: [PreviewTourScene] = [tour.currentScene!]
-        for _ in 0..<(PreviewTourScene.allCases.count - 1) {
+        for _ in 0..<(tour.steps.count - 1) {
             let scene = tour.currentScene!
             tour.tick(dt: scene.duration)
             visited.append(tour.currentScene!)
         }
-        XCTAssertEqual(visited, PreviewTourScene.allCases)
+        XCTAssertEqual(visited, PreviewTourScene.allCases.filter { $0 != .phonePage },
+                       "demo walks every scene once; the duplicate phone page is gone")
         XCTAssertEqual(tour.completedLoops, 0)
 
         let lastScene = tour.currentScene!
@@ -474,7 +483,7 @@ final class PreviewTourTests: XCTestCase {
         tour.start(at: .navigation)
         XCTAssertEqual(tour.currentScene, .navigation)
         XCTAssertEqual(tour.currentState?.dockPage, .navigation)
-        let expected: [PreviewTourScene] = [.settingsPage, .musicPage, .batteryPage, .phonePage, .nightMode, .returnCruise]
+        let expected: [PreviewTourScene] = [.settingsPage, .musicPage, .batteryPage, .nightMode, .returnCruise]
         for scene in expected {
             tour.tick(dt: 3.0)
             XCTAssertEqual(tour.currentScene, scene)
@@ -526,7 +535,7 @@ final class PreviewTourTests: XCTestCase {
         XCTAssertEqual(ThemeSimulatorBridge.renderOptions(for: confirmed).setEdit, 0)
     }
 
-    func testMusicBatteryPhoneDockScenes() {
+    func testMusicBatteryAndCallDockScenes() {
         var music = PreviewTour(baseState: base)
         music.start(at: .musicPage)
         let musicStart = music.currentState!
@@ -557,22 +566,22 @@ final class PreviewTourTests: XCTestCase {
         XCTAssertEqual(ThemeSimulatorBridge.telemetry(for: batteryLater).charging, 0)
         XCTAssertGreaterThan(batteryLater.batteryPercent, batteryStart.batteryPercent)
 
-        var phone = PreviewTour(baseState: base)
-        phone.start(at: .phonePage)
-        let ringing = phone.currentState!
-        XCTAssertEqual(ringing.dockPage, .phone)
+        // Call coverage now lives in the ringing + in-call scenes; there
+        // is no standalone phone page in the demo sequence.
+        var ringingTour = PreviewTour(baseState: base)
+        ringingTour.start(at: .incomingCall)
+        let ringing = ringingTour.currentState!
         XCTAssertEqual(ringing.callState, 1)
         XCTAssertTrue(ringing.incomingCall)
-        let phoneOptions = ThemeSimulatorBridge.renderOptions(for: ringing)
-        XCTAssertNil(phoneOptions.modal)
-        XCTAssertEqual(phoneOptions.dock, 4)
         let ringingTelemetry = ThemeSimulatorBridge.telemetry(for: ringing)
         XCTAssertEqual(ringingTelemetry.popupActive, 1)
         XCTAssertEqual(ringingTelemetry.popupSrc, 6)
         XCTAssertEqual(ringingTelemetry.callState, 1)
         XCTAssertFalse(ringingTelemetry.callContact.isEmpty)
 
-        let inCall = phone.tick(dt: 1.7)!
+        var inCallTour = PreviewTour(baseState: base)
+        inCallTour.start(at: .inCall)
+        let inCall = inCallTour.tick(dt: 1.7)!
         XCTAssertEqual(inCall.callState, 2)
         XCTAssertGreaterThan(inCall.callElapsedSeconds, 0)
         let inCallTelemetry = ThemeSimulatorBridge.telemetry(for: inCall)
@@ -688,4 +697,76 @@ final class PreviewTourTests: XCTestCase {
         XCTAssertTrue(stationaryBeforeReverseSeen, "reverse scene must have a stationary D frame")
         XCTAssertGreaterThanOrEqual(volumeTriggerIncrements, 3, "volume scene must pulse at least 3 times")
     }
+    func testDemoStepsHaveNoPhonePageAndNoDuplicateDockPages() {
+        var state = ThemeSimulatorState.cockpitDefault
+        state.dockEntries = [
+            ThemeSimulatorDockEntry(id: "home", kind: .home, title: "仪表", program: nil, slot: 2),
+            ThemeSimulatorDockEntry(id: "program:6", kind: .messages, title: "消息", program: 6, slot: 0),
+            ThemeSimulatorDockEntry(id: "program:7", kind: .navigation, title: "导航", program: 7, slot: 1),
+            ThemeSimulatorDockEntry(id: "program:4", kind: .music, title: "音乐", program: 4, slot: 2),
+            ThemeSimulatorDockEntry(id: "program:9", kind: .settings, title: "设置", program: 9, slot: 3),
+            ThemeSimulatorDockEntry(id: "program:3", kind: .battery, title: "电量", program: 3, slot: 4),
+        ]
+        state.hasCallPopupPage = true
+        let steps = PreviewTour.buildSteps(baseState: state)
+        XCTAssertFalse(steps.contains { $0.scene == .phonePage }, "standalone phone page must be gone (call scenes cover it)")
+        XCTAssertEqual(steps.filter { $0.scene == .incomingCall }.count, 1)
+        XCTAssertEqual(steps.filter { $0.scene == .inCall }.count, 1)
+        let dockPrograms = steps.compactMap { $0.dockEntry?.program }
+        XCTAssertEqual(Set(dockPrograms).count, dockPrograms.count, "each dock page appears exactly once")
+        XCTAssertEqual(Set(dockPrograms), [6, 7, 4, 9, 3])
+        let fixedScenes = steps.compactMap { step -> PreviewTourScene? in
+            if case .fixed(let scene) = step.kind { return scene }
+            return nil
+        }
+        XCTAssertEqual(Set(fixedScenes).count, fixedScenes.count, "no duplicate fixed scenes")
+        XCTAssertEqual(steps.first?.scene, .boot)
+        XCTAssertEqual(steps.last?.scene, .returnCruise)
+        let total = steps.reduce(0) { $0 + $1.duration }
+        XCTAssertGreaterThan(total, 30)
+        XCTAssertLessThan(total, 75, "demo total duration stays reasonable")
+    }
+
+    func testLegacyStepsExcludePhonePage() {
+        let steps = PreviewTour.buildSteps(baseState: .cockpitDefault)
+        XCTAssertFalse(steps.contains { $0.scene == .phonePage })
+    }
+
+    func testShiftProgressionIncludesCF() {
+        var tour = PreviewTour(baseState: .cockpitDefault)
+        tour.start(at: .shift)
+        var gears: [ThemeSimulatorGear] = []
+        for _ in 0..<30 {
+            if let state = tour.tick(dt: 0.1) { gears.append(state.gear) }
+        }
+        XCTAssertTrue(gears.contains(.c), "shift progression includes C")
+        XCTAssertTrue(gears.contains(.f), "shift progression includes F")
+        XCTAssertEqual(gears.last, .d, "shift ends decelerating in D")
+    }
+
+    func testNoLegacyTourWordingInSources() throws {
+        let sourceRoot = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+        let roots = [
+            sourceRoot.appendingPathComponent("App"),
+            sourceRoot.appendingPathComponent("Packages/MiOSFlasherCore/Sources"),
+        ]
+        var offenders: [String] = []
+        for root in roots {
+            let enumerator = FileManager.default.enumerator(at: root, includingPropertiesForKeys: nil)
+            while let url = enumerator?.nextObject() as? URL {
+                guard url.pathExtension == "swift" else { continue }
+                let text = try String(contentsOf: url, encoding: .utf8)
+                if text.contains("巡览") || text.contains("巡演") {
+                    offenders.append(url.lastPathComponent)
+                }
+            }
+        }
+        XCTAssertTrue(offenders.isEmpty, "legacy tour wording remains in: \(offenders)")
+    }
+
 }
