@@ -73,12 +73,35 @@ final class SimulatorDebugCapture {
         volume.volumeTrigger = 3
         volume.volumeDirection = 1
 
+        var settings = ThemeSimulatorState.cockpitDefault
+        settings.dockPage = .settings
+        var settingsEdit = settings
+        settingsEdit.settings.moveRow(by: 2)
+        settingsEdit.settings.setEditing(true)
+        settingsEdit.settings.cycleCurrentValue(by: 1)
+        var music = ThemeSimulatorState.cockpitDefault
+        music.dockPage = .music
+        var battery = ThemeSimulatorState.cockpitDefault
+        battery.dockPage = .battery
+        battery.charging = true
+        var phone = ThemeSimulatorState.cockpitDefault
+        phone.dockPage = .phone
+        phone.callState = 2
+        phone.callElapsedSeconds = 65
+        phone.incomingCall = true
+        phone.callContact = PreviewTour.callContact
+
         let scenes = [
             Scene(name: "cockpit_day", state: .cockpitDefault, frames: 6),
             Scene(name: "cockpit_night_rain", state: night, frames: 6),
             Scene(name: "navi_day", state: navi, frames: 6),
             Scene(name: "call_day", state: call, frames: 6),
-            Scene(name: "volume_day", state: volume, frames: 6)
+            Scene(name: "volume_day", state: volume, frames: 6),
+            Scene(name: "settings_day", state: settings, frames: 8),
+            Scene(name: "settings_edit", state: settingsEdit, frames: 8),
+            Scene(name: "music_day", state: music, frames: 8),
+            Scene(name: "battery_day", state: battery, frames: 8),
+            Scene(name: "phone_incall", state: phone, frames: 8)
         ]
         capture(index: 0, scenes: scenes, engine: engine, outDir: outDir, doneURL: doneURL, theme: theme, manifest: [])
     }
