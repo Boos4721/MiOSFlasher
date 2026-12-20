@@ -1,0 +1,178 @@
+import SwiftUI
+import MiOSFlasherCore
+
+private struct TourExportShareItem: Identifiable {
+    let id = UUID()
+    let url: URL
+}
+
+/// F7 一键巡览导出 MP4 面板：字幕开关、进度、取消、完成后分享。
+struct TourVideoExportView: View {
+    let themeName: String
+    let themeData: Data
+    let onCancel: () -> Void
+
+    @StateObject private var exporter = TourVideoExporter()
+    @State private var includeCaptions = true
+    @State private var shareItem: TourExportShareItem?
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        ZStack {
+            Palette.bg.ignoresSafeArea()
+            ScrollView {
+                VStack(alignment: .leading, spacing: 12) {
+                    header
+                    if exporter.isExporting, let progress = exporter.progress {
+                        exportingCard(progress)
+                    } else if let url = exporter.outputURL {
+                        doneCard(url)
+                    } else if let error = exporter.errorMessage {
+                        MessageBanner(tone: .error, message: error, title: "导出失败")
+                    } else {
+                        optionsCard
+                    }
+                    if !exporter.isExporting && exporter.outputURL == nil {
+                        AppButton(title: "开始导出", icon: "square.and.arrow.up.on.square",
+                                  tone: .accent, filled: true, disabled: !includeCaptions && false) {
+                            exporter.export(themeData: themeData,
+                                            themeTitle: themeName,
+                                            includeCaptions: includeCaptions)
+                        }
+                    }
+                    AppButton(title: "关闭", icon: "xmark", tone: .neutral) {
+                        close()
+                    }
+                }
+                .padding(Layout.screenPadding)
+                .padding(.bottom, 12)
+            }
+        }
+        .onDisappear {
+            if exporter.isExporting { exporter.cancel() }
+        }
+        .sheet(item: $shareItem) { item in
+            ShareSheet(items: [item.url])
+        }
+    }
+
+    private var header: some View {
+        HStack(alignment: .top, spacing: 10) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("导出巡览视频 · \(themeName)")
+                    .font(.headline)
+                    .foregroundColor(Palette.text)
+                    .lineLimit(2)
+                Text("固定 dt 步进 · H.264 854×480 @ 30fps · 约 45 秒")
+                    .font(.caption)
+                    .foregroundColor(Palette.textSecondary)
+            }
+            Spacer(minLength: 0)
+            Button {
+                close()
+            } label: {
+                Image(systemName: "xmark.circle.fill")
+                    .font(.title3)
+                    .foregroundColor(Palette.textSecondary)
+                    .frame(width: 40, height: 40)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(PressableButtonStyle())
+            .accessibilityLabel("关闭导出面板")
+        }
+    }
+
+    private var optionsCard: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Toggle(isOn: $includeCaptions) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("烧录场景字幕")
+                        .font(.footnote.weight(.semibold))
+                        .foregroundColor(Palette.text)
+                    Text("在视频左下角叠加当前场景名称（如「全屏加速」）")
+                        .font(.caption2)
+                        .foregroundColor(Palette.textSecondary)
+                }
+            }
+            .tint(Palette.toneA)
+            let plan = TourVideoPlan(includeCaptions: includeCaptions)
+            InsetPanel {
+                VStack(alignment: .leading, spacing: 4) {
+                    KeyValueRow(key: "帧数", value: "\(plan.frameCount) 帧")
+                    KeyValueRow(key: "时长", value: String(format: "%.2f 秒", plan.duration))
+                    KeyValueRow(key: "分辨率", value: "\(TourVideoPlan.width) × \(TourVideoPlan.height) @ \(plan.fps) fps")
+                    KeyValueRow(key: "场景", value: "\(plan.sceneCount) 幕 × \(String(format: "%.0f", plan.sceneDuration)) 秒")
+                }
+            }
+            Text("导出在本地离线完成，不会连接车辆或网络；完成前可随时取消并清理临时文件。")
+                .font(.caption2)
+                .foregroundColor(Palette.muted)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(Layout.cardPadding)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: Layout.cardRadius, style: .continuous).fill(Palette.surface))
+        .overlay(RoundedRectangle(cornerRadius: Layout.cardRadius, style: .continuous).stroke(Palette.border, lineWidth: 1))
+    }
+
+    private func exportingCard(_ progress: TourExportProgress) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 8) {
+                ProgressView()
+                    .progressViewStyle(CircularProgressViewStyle(tint: Palette.toneA))
+                Text("正在导出 \(progress.completedFrames) / \(progress.plan.frameCount) 帧")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundColor(Palette.text)
+                Spacer(minLength: 0)
+                Text("\(Int((progress.fraction * 100).rounded()))%")
+                    .font(.system(.footnote, design: .monospaced).weight(.bold))
+                    .foregroundColor(Palette.toneA)
+            }
+            ProgressView(value: progress.fraction)
+                .tint(Palette.toneA)
+            Text("当前场景：\(progress.currentSceneTitle)")
+                .font(.caption)
+                .foregroundColor(Palette.textSecondary)
+            AppButton(title: "取消导出", icon: "stop.circle", tone: .danger, compact: true, expand: false) {
+                exporter.cancel()
+            }
+        }
+        .padding(Layout.cardPadding)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: Layout.cardRadius, style: .continuous).fill(Palette.surface))
+        .overlay(RoundedRectangle(cornerRadius: Layout.cardRadius, style: .continuous).stroke(Palette.border, lineWidth: 1))
+        .accessibilityIdentifier("tour-export-progress")
+    }
+
+    private func doneCard(_ url: URL) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            MessageBanner(tone: .success, message: "导出完成：\(url.lastPathComponent)", title: "巡览视频已生成")
+            AdaptiveActionRow {
+                AppButton(title: "分享 / 保存", icon: "square.and.arrow.up", tone: .accent, filled: true, compact: true, expand: true) {
+                    shareItem = TourExportShareItem(url: url)
+                }
+                AppButton(title: "重新导出", icon: "arrow.clockwise", tone: .secondary, compact: true, expand: false) {
+                    exporter.cleanupTempFile()
+                    exporter.export(themeData: themeData,
+                                    themeTitle: themeName,
+                                    includeCaptions: includeCaptions)
+                }
+            }
+            Text("临时文件在关闭面板或开始下一次导出时自动清理；请先通过分享面板保存到「文件」或相册。")
+                .font(.caption2)
+                .foregroundColor(Palette.muted)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(Layout.cardPadding)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: Layout.cardRadius, style: .continuous).fill(Palette.surface))
+        .overlay(RoundedRectangle(cornerRadius: Layout.cardRadius, style: .continuous).stroke(Palette.border, lineWidth: 1))
+    }
+
+    private func close() {
+        if exporter.isExporting { exporter.cancel() }
+        exporter.cleanupTempFile()
+        onCancel()
+        dismiss()
+    }
+}

@@ -181,6 +181,7 @@ struct LocalThemeFileCard: View {
     let onSimulate: () -> Void
     let onValidate: () -> Void
     let onHealthCheck: () -> Void
+    let onExportVideo: () -> Void
     let onRename: () -> Void
     let onShare: () -> Void
     let onDelete: () -> Void
@@ -311,12 +312,23 @@ struct LocalThemeFileCard: View {
                     onSimulate()
                 }
             }
-            AppButton(title: "主题体检",
-                      icon: "stethoscope",
-                      tone: .secondary,
-                      compact: true,
-                      accessibilityLabel: "对 \(entry.displayName) 运行主题体检矩阵") {
-                onHealthCheck()
+            AdaptiveActionRow {
+                AppButton(title: "主题体检",
+                          icon: "stethoscope",
+                          tone: .secondary,
+                          compact: true,
+                          expand: true,
+                          accessibilityLabel: "对 \(entry.displayName) 运行主题体检矩阵") {
+                    onHealthCheck()
+                }
+                AppButton(title: "导出巡览视频",
+                          icon: "video.fill",
+                          tone: .secondary,
+                          compact: true,
+                          expand: false,
+                          accessibilityLabel: "导出 \(entry.displayName) 预览巡览 MP4") {
+                    onExportVideo()
+                }
             }
             Text("一键启用：切回内置槽位 → 上传 → 激活新槽位 → 刷新目录确认。模拟预览完全离线，不会连接车辆。")
                 .font(.caption2)
@@ -426,6 +438,12 @@ struct LocalThemeFileCard: View {
                 onHealthCheck()
             } label: {
                 Label("主题体检", systemImage: "stethoscope")
+            }
+
+            Button {
+                onExportVideo()
+            } label: {
+                Label("导出巡览视频", systemImage: "video.fill")
             }
 
             Button {

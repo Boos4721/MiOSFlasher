@@ -86,6 +86,11 @@ struct ContentView: View {
             ThemeHealthCheckView(request: request)
                 .onDisappear { model.closeHealthCheck() }
         }
+        .sheet(item: $model.tourExportRequest) { request in
+            TourVideoExportView(themeName: request.themeName,
+                                themeData: request.data,
+                                onCancel: { model.closeTourExport() })
+        }
     }
 
     /// Tab selection that asks for confirmation while a guarded flash/upload runs.

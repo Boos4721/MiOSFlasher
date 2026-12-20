@@ -323,12 +323,23 @@ struct BuiltinThemeCard: View {
                     model.openSimulator(builtinTheme: theme)
                 }
             }
-            AppButton(title: "主题体检",
-                      icon: "stethoscope",
-                      tone: .secondary,
-                      compact: true,
-                      accessibilityLabel: "对 \(theme.title) 运行主题体检矩阵") {
-                model.runHealthCheck(builtinTheme: theme)
+            AdaptiveActionRow {
+                AppButton(title: "主题体检",
+                          icon: "stethoscope",
+                          tone: .secondary,
+                          compact: true,
+                          expand: true,
+                          accessibilityLabel: "对 \(theme.title) 运行主题体检矩阵") {
+                    model.runHealthCheck(builtinTheme: theme)
+                }
+                AppButton(title: "导出巡览视频",
+                          icon: "video.fill",
+                          tone: .secondary,
+                          compact: true,
+                          expand: false,
+                          accessibilityLabel: "导出 \(theme.title) 预览巡览 MP4") {
+                    model.exportTourVideo(builtinTheme: theme)
+                }
             }
         }
         .padding(14)

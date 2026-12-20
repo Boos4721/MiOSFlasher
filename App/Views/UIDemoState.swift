@@ -397,6 +397,12 @@ enum UIDemo {
             model.watchState = WatchedFolderState(folderName: "MiOSBuild", entries: [eva, ktm, broken])
             model.watchLastScanAt = now
             model.demoPinsWatchedThemes = true
+        case "tour_export":
+            if let theme = AppModel.availableBuiltinThemes.first,
+               let url = AppModel.bundledURL(theme.rawValue, "ntm"),
+               let data = try? Data(contentsOf: url) {
+                model.tourExportRequest = TourExportRequest(themeName: theme.title, data: data)
+            }
         case "telemetry":
             model.refreshTelemetryRecordings()
             model.showTelemetryCenter = true

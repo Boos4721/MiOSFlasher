@@ -312,6 +312,8 @@ final class AppModel: ObservableObject {
     @Published var liveCoPilotActive = false
     /// 录制/回放/副仪表管理页显示开关。
     @Published var showTelemetryCenter = false
+    /// F7 巡览视频导出请求（非 nil 时弹出导出面板）。
+    @Published var tourExportRequest: TourExportRequest?
     /// 导入结果提示：非 nil 时界面上弹窗，避免「点了没反应」看不出失败原因。
     @Published var notice: String?
 
@@ -2303,6 +2305,40 @@ final class AppModel: ObservableObject {
 
     func closeHealthCheck() {
         healthCheckRequest = nil
+    }
+
+    // MARK: - Tour MP4 export (F7)
+
+    func exportTourVideo(builtinTheme theme: BuiltinTheme) {
+        guard let url = AppModel.bundledURL(theme.rawValue, "ntm") else {
+            notice = "内置 \(theme.title) 主题缺失，无法导出巡览视频。"
+            return
+        }
+        Task {
+            let data = await Task.detached(priority: .userInitiated) { try? Data(contentsOf: url) }.value
+            guard let data = data else {
+                self.notice = "无法读取主题文件。"
+                return
+            }
+            self.tourExportRequest = TourExportRequest(themeName: theme.title, data: data)
+        }
+    }
+
+    func exportTourVideo(file entry: ThemeFileEntry) {
+        let url = entry.url
+        let name = entry.displayName
+        Task {
+            let data = await Task.detached(priority: .userInitiated) { try? Data(contentsOf: url) }.value
+            guard let data = data else {
+                self.notice = "无法读取主题文件。"
+                return
+            }
+            self.tourExportRequest = TourExportRequest(themeName: name, data: data)
+        }
+    }
+
+    func closeTourExport() {
+        tourExportRequest = nil
     }
 
     private func startThemeOneTap(source: ThemeUploadSource) {

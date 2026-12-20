@@ -399,6 +399,7 @@ struct ThemeManagerView: View {
                                            onSimulate: { model.openSimulator(file: entry) },
                                            onValidate: { validateThemeFile(entry) },
                                            onHealthCheck: { model.runHealthCheck(file: entry) },
+                                           onExportVideo: { model.exportTourVideo(file: entry) },
                                            onRename: { renameTarget = entry },
                                            onShare: { fileSheet = .share(entry) },
                                            onDelete: { pendingDeletion = .file(entry) })
