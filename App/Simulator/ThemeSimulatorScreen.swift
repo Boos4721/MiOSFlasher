@@ -31,6 +31,9 @@ struct ThemeSimulatorScreen: View {
                             VStack(spacing: 6) {
                                 canvasPane
                                     .frame(maxWidth: .infinity, maxHeight: .infinity)
+                                if tour.status.isActive {
+                                    tourControlBar
+                                }
                                 dockBar
                             }
                             .padding(.horizontal, 10)
@@ -46,6 +49,11 @@ struct ThemeSimulatorScreen: View {
                             canvasPane
                                 .padding(.horizontal, Layout.screenPadding)
                                 .padding(.top, 8)
+                            if tour.status.isActive {
+                                tourControlBar
+                                    .padding(.horizontal, Layout.screenPadding)
+                                    .padding(.top, 8)
+                            }
                             dockBar
                                 .padding(.horizontal, Layout.screenPadding)
                                 .padding(.top, 8)
@@ -229,9 +237,6 @@ struct ThemeSimulatorScreen: View {
                 SimulatorWebView(engine: engine)
                     .frame(width: proxy.size.width, height: proxy.size.height)
             }
-            if tour.status.isActive {
-                tourCanvasOverlay
-            }
             if engine.isLoading {
                 VStack(spacing: 8) {
                     ProgressView()
@@ -362,20 +367,17 @@ struct ThemeSimulatorScreen: View {
         return nil
     }
 
-    // MARK: Tour overlay
+    // MARK: Tour control bar (below canvas; canvas stays unobstructed)
 
-    private var tourCanvasOverlay: some View {
-        VStack(spacing: 0) {
+    private var tourControlBar: some View {
+        VStack(spacing: 6) {
             tourHeader
-            Spacer(minLength: 0)
             if tour.status.isPaused {
                 tourPausedBanner
-                    .padding(.top, 8)
             }
         }
-        .padding(.horizontal, 10)
-        .padding(.top, 10)
-        .padding(.bottom, 10)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("一键预览控制")
     }
 
     private var tourHeader: some View {
@@ -385,10 +387,10 @@ struct ThemeSimulatorScreen: View {
             } label: {
                 Image(systemName: tour.status.isPlaying ? "pause.fill" : "play.fill")
                     .font(.system(size: 12, weight: .bold))
-                    .foregroundColor(.white)
+                    .foregroundColor(Palette.toneA)
                     .frame(width: 30, height: 30)
-                    .background(Circle().fill(Color.white.opacity(0.18)))
-                    .overlay(Circle().stroke(Color.white.opacity(0.30), lineWidth: 1))
+                    .background(Circle().fill(Palette.toneA.opacity(0.14)))
+                    .overlay(Circle().stroke(Palette.toneA.opacity(0.35), lineWidth: 1))
             }
             .buttonStyle(PressableButtonStyle())
             .accessibilityLabel(tour.status.isPlaying ? "暂停预览" : "继续预览")
@@ -397,10 +399,10 @@ struct ThemeSimulatorScreen: View {
                 HStack(spacing: 6) {
                     Text("一键预览")
                         .font(.system(size: 10, weight: .bold))
-                        .foregroundColor(.white.opacity(0.72))
+                        .foregroundColor(Palette.textSecondary)
                     Text(tour.currentScene?.title ?? "")
                         .font(.caption.weight(.bold))
-                        .foregroundColor(.white)
+                        .foregroundColor(Palette.text)
                         .lineLimit(1)
                         .minimumScaleFactor(0.8)
                 }
@@ -418,11 +420,11 @@ struct ThemeSimulatorScreen: View {
                     Text("停止预览")
                         .font(.caption2.weight(.semibold))
                 }
-                .foregroundColor(.white)
+                .foregroundColor(Palette.textSecondary)
                 .padding(.horizontal, 9)
                 .padding(.vertical, 6)
-                .background(Capsule().fill(Color.white.opacity(0.16)))
-                .overlay(Capsule().stroke(Color.white.opacity(0.28), lineWidth: 1))
+                .background(Capsule().fill(Palette.surfaceInset))
+                .overlay(Capsule().stroke(Palette.border, lineWidth: 1))
             }
             .buttonStyle(PressableButtonStyle())
             .accessibilityLabel("停止预览并返回手动控制")
@@ -431,11 +433,11 @@ struct ThemeSimulatorScreen: View {
         .padding(.vertical, 8)
         .background(
             RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .fill(Color.black.opacity(0.62))
+                .fill(Palette.surface)
         )
         .overlay(
             RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .stroke(Color.white.opacity(0.16), lineWidth: 1)
+                .stroke(Palette.border, lineWidth: 1)
         )
         .accessibilityElement(children: .contain)
     }
@@ -448,7 +450,7 @@ struct ThemeSimulatorScreen: View {
                 Capsule()
                     .fill(isCurrent
                           ? Color(red: 1.0, green: 0.52, blue: 0.12)
-                          : Color.white.opacity(isDone ? 0.62 : 0.28))
+                          : Palette.textSecondary.opacity(isDone ? 0.55 : 0.25))
                     .frame(width: isCurrent ? 16 : 6, height: 5)
             }
         }
@@ -461,10 +463,10 @@ struct ThemeSimulatorScreen: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text("预览已暂停")
                     .font(.caption.weight(.bold))
-                    .foregroundColor(.white)
+                    .foregroundColor(Palette.text)
                 Text(tour.status == .pausedByInteraction ? "已切换为手动控制，可自由调节参数" : "点击继续预览回到当前场景")
                     .font(.caption2)
-                    .foregroundColor(.white.opacity(0.72))
+                    .foregroundColor(Palette.textSecondary)
                     .lineLimit(2)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -483,11 +485,11 @@ struct ThemeSimulatorScreen: View {
         .padding(.vertical, 8)
         .background(
             RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .fill(Color.black.opacity(0.72))
+                .fill(Palette.surfaceInset)
         )
         .overlay(
             RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .stroke(Color.white.opacity(0.20), lineWidth: 1)
+                .stroke(Palette.border, lineWidth: 1)
         )
     }
 
