@@ -350,6 +350,9 @@ final class AppModel: ObservableObject {
     /// 市场竞速下载进度（0...1）与速度文案（build47）。
     @Published var marketDownloadProgress: Double?
     @Published var marketDownloadSpeedLabel: String?
+    /// 打开自动刷新后相对旧索引的新增/更新条目标记（build47）。
+    @Published var marketNewEntryIDs: Set<String> = []
+    @Published var marketUpdatedEntryIDs: Set<String> = []
     /// 导入结果提示：非 nil 时界面上弹窗，避免「点了没反应」看不出失败原因。
     @Published var notice: String?
 

@@ -26,14 +26,13 @@ extension AppModel {
 
     private var marketFetchedAtKey: String { "themeMarket.fetchedAt" }
 
-    /// 打开市场：先展示缓存（秒开），过期或无缓存时竞速刷新。
+    /// 打开市场（build47）：先展示缓存（秒开），每次打开都强制竞速
+    /// 拉取最新索引（绕缓存新鲜度判断），列表更新到最新并标记
+    /// 新增/新版本条目；刷新失败保留旧列表并提示离线。
     func openThemeMarket() {
         loadMarketCacheIfNeeded()
-        let fetchedAt = UserDefaults.standard.object(forKey: marketFetchedAtKey) as? Date
-        marketFetchedAt = fetchedAt
-        if ThemeMarketCachePolicy.shouldRefresh(fetchedAt: fetchedAt, now: Date(), force: false) {
-            refreshThemeMarketIndex()
-        }
+        marketFetchedAt = UserDefaults.standard.object(forKey: marketFetchedAtKey) as? Date
+        refreshThemeMarketIndex(force: true)
     }
 
     private func loadMarketCacheIfNeeded() {
@@ -56,6 +55,12 @@ extension AppModel {
             self.marketLoading = false
             switch outcome {
             case .success(let (index, data, source)):
+                let diff = ThemeMarketIndexDiff.diff(old: self.marketIndex, new: index)
+                self.marketNewEntryIDs = diff.newIDs
+                self.marketUpdatedEntryIDs = diff.updatedIDs
+                if let notice = ThemeMarketIndexDiff.noticeText(for: diff) {
+                    self.marketNotice = notice
+                }
                 self.marketIndex = index
                 self.marketOffline = false
                 self.marketFetchedAt = Date()

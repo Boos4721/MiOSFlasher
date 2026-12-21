@@ -89,6 +89,17 @@ struct ThemeMarketView: View {
             submitCard
                 .cardRow(top: 10, bottom: 5)
 
+            if model.marketLoading && model.marketIndex != nil {
+                HStack(spacing: 8) {
+                    ProgressView()
+                        .controlSize(.small)
+                    Text("正在刷新市场索引…")
+                        .font(.caption)
+                        .foregroundColor(Palette.textSecondary)
+                    Spacer()
+                }
+                .cardRow()
+            }
             if model.marketOffline {
                 MessageBanner(tone: .warning,
                               message: "当前离线或刷新失败，显示的是缓存索引\(fetchedAtSuffix)。联网后点右上角刷新。")
@@ -131,6 +142,8 @@ struct ThemeMarketView: View {
                     ThemeMarketCard(entry: entry,
                                     installed: model.marketEntryInstalled(entry) != nil,
                                     downloading: model.marketDownloadingID == entry.id,
+                                    badge: model.marketNewEntryIDs.contains(entry.id) ? "新"
+                                        : (model.marketUpdatedEntryIDs.contains(entry.id) ? "已更新" : nil),
                                     onOpen: { selectedEntry = entry })
                         .cardRow()
                 }
@@ -186,6 +199,7 @@ private struct ThemeMarketCard: View {
     let entry: ThemeMarketEntry
     let installed: Bool
     let downloading: Bool
+    var badge: String? = nil
     var onOpen: () -> Void
     @StateObject private var previewLoader = MarketPreviewImageLoader()
 
@@ -205,6 +219,14 @@ private struct ThemeMarketCard: View {
                             .lineLimit(1)
                     }
                     Spacer(minLength: 4)
+                    if let badge {
+                        Text(badge)
+                            .font(.caption2.weight(.semibold))
+                            .foregroundColor(Palette.toneA)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 3)
+                            .background(Capsule().fill(Palette.toneA.opacity(0.14)))
+                    }
                     if downloading {
                         ProgressView()
                             .controlSize(.small)

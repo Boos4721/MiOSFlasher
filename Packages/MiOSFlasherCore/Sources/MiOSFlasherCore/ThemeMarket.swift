@@ -387,3 +387,40 @@ public enum MarketDownloadRacePolicy {
         return String(format: "%.0f B/s", max(0, bytesPerSecond))
     }
 }
+
+/// 市场索引新旧对比（build47 打开自动刷新）：新条目与版本变化条目标记，
+/// 供列表「新 / 已更新」徽标与刷新完成提示。无旧索引（首次加载）时
+/// 不标记，避免首开满屏「新」。
+public enum ThemeMarketIndexDiff {
+    public struct Result: Equatable, Sendable {
+        public let newIDs: Set<String>
+        public let updatedIDs: Set<String>
+        public var isEmpty: Bool { newIDs.isEmpty && updatedIDs.isEmpty }
+    }
+
+    public static func diff(old: ThemeMarketIndex?, new: ThemeMarketIndex) -> Result {
+        guard let old else { return Result(newIDs: [], updatedIDs: []) }
+        let oldByID = Dictionary(uniqueKeysWithValues: old.themes.map { ($0.id, $0) })
+        var newIDs = Set<String>()
+        var updatedIDs = Set<String>()
+        for entry in new.themes {
+            guard let previous = oldByID[entry.id] else {
+                newIDs.insert(entry.id)
+                continue
+            }
+            if previous.version != entry.version || previous.sha256 != entry.sha256 {
+                updatedIDs.insert(entry.id)
+            }
+        }
+        return Result(newIDs: newIDs, updatedIDs: updatedIDs)
+    }
+
+    /// 刷新完成提示文案；无变化返回 nil。
+    public static func noticeText(for diff: Result) -> String? {
+        guard !diff.isEmpty else { return nil }
+        var parts: [String] = []
+        if !diff.newIDs.isEmpty { parts.append("新增 \(diff.newIDs.count) 个主题") }
+        if !diff.updatedIDs.isEmpty { parts.append("\(diff.updatedIDs.count) 个主题有新版本") }
+        return "市场已更新：" + parts.joined(separator: "，")
+    }
+}

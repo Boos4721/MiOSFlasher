@@ -272,4 +272,54 @@ final class ThemeMarketTests: XCTestCase {
         XCTAssertEqual(MarketDownloadRacePolicy.speedLabel(bytesPerSecond: 1_572_864), "1.5 MB/s")
     }
 
+    // MARK: - build47 打开自动刷新
+
+    private func diffEntry(id: String, version: String, sha: String) -> ThemeMarketEntry {
+        ThemeMarketEntry(id: id, name: id, author: "a", description: "d",
+                         version: version, size: 100, sha256: sha, crc32: "0x00000000",
+                         previewPath: "\(id)/preview.png", downloadPath: "\(id)/\(id).ntm",
+                         firmware: "1.6.2", license: "MIT")
+    }
+
+    func testIndexDiffMarksNewAndUpdated() {
+        let shaA = String(repeating: "a", count: 64)
+        let shaB = String(repeating: "b", count: 64)
+        let old = ThemeMarketIndex(version: 1, updatedAt: nil, themes: [
+            diffEntry(id: "keep", version: "1", sha: shaA),
+            diffEntry(id: "bump", version: "1", sha: shaA),
+            diffEntry(id: "repack", version: "1", sha: shaA),
+        ])
+        let new = ThemeMarketIndex(version: 1, updatedAt: nil, themes: [
+            diffEntry(id: "keep", version: "1", sha: shaA),
+            diffEntry(id: "bump", version: "2", sha: shaA),
+            diffEntry(id: "repack", version: "1", sha: shaB),
+            diffEntry(id: "fresh", version: "1", sha: shaA),
+        ])
+        let diff = ThemeMarketIndexDiff.diff(old: old, new: new)
+        XCTAssertEqual(diff.newIDs, ["fresh"])
+        XCTAssertEqual(diff.updatedIDs, ["bump", "repack"])
+        XCTAssertEqual(ThemeMarketIndexDiff.noticeText(for: diff),
+                       "市场已更新：新增 1 个主题，2 个主题有新版本")
+    }
+
+    func testIndexDiffFirstLoadAndNoChange() {
+        let shaA = String(repeating: "a", count: 64)
+        let index = ThemeMarketIndex(version: 1, updatedAt: nil, themes: [
+            diffEntry(id: "only", version: "1", sha: shaA),
+        ])
+        // 首次加载无旧索引：不标记
+        XCTAssertTrue(ThemeMarketIndexDiff.diff(old: nil, new: index).isEmpty)
+        // 无变化：不标记、无提示
+        let same = ThemeMarketIndexDiff.diff(old: index, new: index)
+        XCTAssertTrue(same.isEmpty)
+        XCTAssertNil(ThemeMarketIndexDiff.noticeText(for: same))
+    }
+
+    func testOpenAlwaysRefreshes() {
+        // 打开自动刷新走 force 路径：缓存再新也刷新
+        let now = Date()
+        XCTAssertTrue(ThemeMarketCachePolicy.shouldRefresh(fetchedAt: now, now: now, force: true))
+        XCTAssertFalse(ThemeMarketCachePolicy.shouldRefresh(fetchedAt: now, now: now, force: false))
+    }
+
 }
