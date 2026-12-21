@@ -11,6 +11,7 @@ struct VehicleStatusView: View {
     var body: some View {
         ZStack {
             Palette.bg.ignoresSafeArea()
+            ScrollViewReader { proxy in
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
                     header
@@ -23,7 +24,10 @@ struct VehicleStatusView: View {
                     } else if let snapshot = model.vehicleStatusSnapshot {
                         summaryCard(snapshot)
                         ForEach(snapshot.sections) { section in
-                            sectionCard(section)
+                            sectionCard(section).id(section.id)
+                        }
+                        if snapshot.history.count >= 2 {
+                            historyCard(snapshot).id("history")
                         }
                         footerNote
                     } else if !model.authenticated {
@@ -53,6 +57,17 @@ struct VehicleStatusView: View {
             }
             .refreshable {
                 await model.refreshVehicleStatusAndWait()
+            }
+            .onAppear {
+                #if DEBUG
+                // 截图用：MIOS_UI_DEMO_VEHICLE_ANCHOR=battery/history 时滚到对应分区。
+                if let anchor = ProcessInfo.processInfo.environment["MIOS_UI_DEMO_VEHICLE_ANCHOR"], !anchor.isEmpty {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
+                        withAnimation(.none) { proxy.scrollTo(anchor, anchor: .top) }
+                    }
+                }
+                #endif
+            }
             }
         }
         .onAppear {
@@ -224,8 +239,75 @@ struct VehicleStatusView: View {
         .accessibilityLabel("\(row.title)：\(row.value)\(row.detail.map { "，\($0)" } ?? "")")
     }
 
+    private func historyCard(_ snapshot: VehicleStatusSnapshot) -> some View {
+        let soc = VehicleInfoHistory.series(snapshot.history) { $0.socPercent }
+        let voltage = VehicleInfoHistory.series(snapshot.history) { $0.voltageV }
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 6) {
+                Image(systemName: "chart.xyaxis.line")
+                    .font(.caption.weight(.semibold))
+                    .foregroundColor(Palette.toneB)
+                Text("历史读数")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundColor(Palette.text)
+                Spacer(minLength: 0)
+                Text("最近 \(snapshot.history.count) 次刷新")
+                    .font(.caption2)
+                    .foregroundColor(Palette.muted)
+            }
+            if soc.count >= 2 {
+                sparkline(title: "电量", values: soc, unit: "%", color: Palette.toneA)
+            }
+            if voltage.count >= 2 {
+                sparkline(title: "电池电压", values: voltage, unit: "V", color: Palette.toneB)
+            }
+            Text("每次只读刷新追加一条（最多保留 200 条）；曲线只连接真实读数，缺测不补点。")
+                .font(.caption2)
+                .foregroundColor(Palette.muted)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: Layout.innerRadius + 2, style: .continuous).fill(Palette.surface))
+        .overlay(RoundedRectangle(cornerRadius: Layout.innerRadius + 2, style: .continuous).stroke(Palette.border, lineWidth: 1))
+        .accessibilityIdentifier("vehicle-status-history")
+    }
+
+    private func sparkline(title: String, values: [Double], unit: String, color: Color) -> some View {
+        let minValue = values.min() ?? 0
+        let maxValue = values.max() ?? 0
+        let span = max(maxValue - minValue, 0.0001)
+        return VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 6) {
+                Text(title)
+                    .font(.caption.weight(.semibold))
+                    .foregroundColor(Palette.text)
+                Spacer(minLength: 0)
+                Text(String(format: "%.1f–%.1f %@", minValue, maxValue, unit))
+                    .font(.caption2)
+                    .foregroundColor(Palette.muted)
+            }
+            GeometryReader { geo in
+                Path { path in
+                    for (index, value) in values.enumerated() {
+                        let x = geo.size.width * CGFloat(index) / CGFloat(max(values.count - 1, 1))
+                        let y = geo.size.height * (1 - CGFloat((value - minValue) / span))
+                        if index == 0 {
+                            path.move(to: CGPoint(x: x, y: y))
+                        } else {
+                            path.addLine(to: CGPoint(x: x, y: y))
+                        }
+                    }
+                }
+                .stroke(color, style: StrokeStyle(lineWidth: 2, lineJoin: .round))
+            }
+            .frame(height: 44)
+            .accessibilityLabel("\(title)历史曲线，\(values.count) 个读数")
+        }
+    }
+
     private var footerNote: some View {
-        Text("说明：电量只用 BMS/BFG 只读寄存器（哨兵值显示未读取）；速度/档位/里程等来自已验证候选寄存器。录制或实时副仪表进行中时直接使用当前采样，不额外抢占 BLE 请求。当前主题只读目录，Wi-Fi 未就绪时显示未读取。")
+        Text("说明：电量只用 BMS/BFG 只读寄存器（哨兵值显示未读取）；总容量/剩余容量/电池电压/仪表电量/表盘·彩屏·中控版本/骑行模式来自乐干面协议只读寄存器，读数不合理时显示未读取。录制或实时副仪表进行中时直接使用当前采样，不额外抢占 BLE 请求。当前主题只读目录，Wi-Fi 未就绪时显示未读取。")
             .font(.caption2)
             .foregroundColor(Palette.muted)
             .fixedSize(horizontal: false, vertical: true)

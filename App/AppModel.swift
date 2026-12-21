@@ -310,6 +310,9 @@ final class AppModel: ObservableObject {
     @Published var vehicleStatusRefreshing = false
     @Published var vehicleStatusError: String?
     var vehicleStatusRequestID: UUID?
+    /// 车况历史读数（电量/电压小曲线），落盘于 Documents/vehicle-info-history.json。
+    var vehicleInfoHistory: [VehicleInfoHistoryEntry] = []
+    var vehicleInfoHistoryLoaded = false
     /// F6/W1 只读遥测流水线（录制 / 副仪表）。
     let telemetryPipeline = TelemetryPipeline()
     let telemetryStore = TelemetryRecordingStore()

@@ -40,7 +40,10 @@ public enum VehicleModelCatalog {
     public static func displayName(serial: String?) -> String? {
         guard let serial = serial else { return nil }
         let normalized = serial.trimmingCharacters(in: .whitespaces).uppercased()
-        guard normalized.count >= 4 else { return nil }
+        // Only a bare 4-character catalog prefix or a full 14-character serial
+        // resolves; malformed shapes (13/15 chars, symbols, inner spaces) are
+        // rejected even when their first four characters hit the catalog.
+        guard normalized.count == 4 || isSerialShaped(normalized) else { return nil }
         let prefix = String(normalized.prefix(4))
         if let names = models[prefix], !names.isEmpty {
             var seen = [String]()
@@ -62,8 +65,10 @@ public enum VehicleModelCatalog {
         if isSerialShaped(upper) {
             return true
         }
-        guard upper.count >= 4 else { return false }
-        return models[String(upper.prefix(4))] != nil
+        // Bare catalog prefixes (exactly 4 chars) still count as Ninebot
+        // names; longer strings must be serial-shaped (handled above).
+        guard upper.count == 4 else { return false }
+        return models[upper] != nil
     }
 }
 

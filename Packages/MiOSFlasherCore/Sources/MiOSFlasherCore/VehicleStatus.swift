@@ -63,6 +63,8 @@ public struct VehicleStatusSnapshot: Equatable, Sendable {
     public let missingFieldCount: Int
     public let isStale: Bool
     public let sourceLabel: String
+    /// 本车历史读数（升序），供电池小曲线绘制；不足 2 点时为空。
+    public let history: [VehicleInfoHistoryEntry]
 
     public init(capturedAt: Date,
                 headline: String,
@@ -71,7 +73,8 @@ public struct VehicleStatusSnapshot: Equatable, Sendable {
                 verifiedFieldCount: Int,
                 missingFieldCount: Int,
                 isStale: Bool,
-                sourceLabel: String) {
+                sourceLabel: String,
+                history: [VehicleInfoHistoryEntry] = []) {
         self.capturedAt = capturedAt
         self.headline = headline
         self.subheadline = subheadline
@@ -80,6 +83,7 @@ public struct VehicleStatusSnapshot: Equatable, Sendable {
         self.missingFieldCount = missingFieldCount
         self.isStale = isStale
         self.sourceLabel = sourceLabel
+        self.history = history
     }
 
     public func row(id: String) -> VehicleStatusRow? {
@@ -118,6 +122,10 @@ public struct VehicleStatusInput: Equatable, Sendable {
     public var wifiPort: Int?
     public var wifiStatus: String?
     public var sourceLabel: String
+    /// 乐干面协议只读寄存器读数（容量/电池电压/仪表电量/版本/骑行模式）。
+    public var infoReadings: VehicleInfoReadings?
+    /// 本车历史读数（电量/电压小曲线用），按时间升序。
+    public var history: [VehicleInfoHistoryEntry]
 
     public init(capturedAt: Date = Date(),
                 authenticated: Bool = false,
@@ -142,7 +150,9 @@ public struct VehicleStatusInput: Equatable, Sendable {
                 wifiIP: String? = nil,
                 wifiPort: Int? = nil,
                 wifiStatus: String? = nil,
-                sourceLabel: String = "本次只读探测") {
+                sourceLabel: String = "本次只读探测",
+                infoReadings: VehicleInfoReadings? = nil,
+                history: [VehicleInfoHistoryEntry] = []) {
         self.capturedAt = capturedAt
         self.authenticated = authenticated
         self.hasIdentity = hasIdentity
@@ -167,6 +177,8 @@ public struct VehicleStatusInput: Equatable, Sendable {
         self.wifiPort = wifiPort
         self.wifiStatus = wifiStatus
         self.sourceLabel = sourceLabel
+        self.infoReadings = infoReadings
+        self.history = history
     }
 }
 
@@ -218,6 +230,15 @@ public enum VehicleStatusBuilder {
                                  rows: [
                                     tftRow(input.tftVersionRaw),
                                     disRow(input.disVersionRaw),
+                                    versionRow(id: "dashVersion", title: "表盘版本",
+                                               raw: input.infoReadings?.dashVersionRaw,
+                                               detail: "DIS 只读寄存器 0x3D", icon: "dial.medium"),
+                                    versionRow(id: "colorScreenVersion", title: "彩屏版本",
+                                               raw: input.infoReadings?.colorScreenVersionRaw,
+                                               detail: "DIS 只读寄存器 0xD1", icon: "rectangle.inset.filled"),
+                                    versionRow(id: "centralVersion", title: "中控版本",
+                                               raw: input.infoReadings?.centralVersionRaw,
+                                               detail: "中控只读寄存器 0x09/0x02", icon: "cpu.fill"),
                                     rssiRow(input.rssi),
                                     headroomRow(input.encryptionHeadroom),
                                     wifiRow(input),
@@ -228,10 +249,13 @@ public enum VehicleStatusBuilder {
                                  icon: "battery.100",
                                  rows: [
                                     battery,
+                                    dashBatteryRow(input.infoReadings),
+                                    voltageRow(sample, readings: input.infoReadings),
+                                    totalCapacityRow(input.infoReadings),
+                                    remainingCapacityRow(input.infoReadings),
                                     boolRow(id: "charging", title: "充电状态", value: sample?.charging,
                                             onText: "充电中", offText: "未充电", icon: "bolt.fill",
                                             onTone: .info, offTone: .neutral),
-                                    voltageRow(sample),
                                     motorTempRow(sample),
                                  ]),
             VehicleStatusSection(id: "drive",
@@ -241,6 +265,7 @@ public enum VehicleStatusBuilder {
                                  rows: [
                                     speed,
                                     gearRow(sample),
+                                    profileRow(input.infoReadings),
                                     odometerRow(sample),
                                     tripRow(sample),
                                     boolRow(id: "turnLeft", title: "左转向", value: sample?.turnLeft,
@@ -270,7 +295,8 @@ public enum VehicleStatusBuilder {
                                      verifiedFieldCount: fields.verified.count,
                                      missingFieldCount: fields.missing.count,
                                      isStale: isStale,
-                                     sourceLabel: input.sourceLabel)
+                                     sourceLabel: input.sourceLabel,
+                                     history: VehicleInfoHistory.entries(for: input.serial, in: input.history))
     }
 
     /// 脱敏 SN：保留前 4 位与后 4 位，中间隐藏。短于 8 位时整体隐藏。
@@ -438,13 +464,68 @@ public enum VehicleStatusBuilder {
                                 detail: "BMS/BFG 只读寄存器", icon: "battery.100", tone: tone)
     }
 
-    private static func voltageRow(_ sample: TelemetrySample?) -> VehicleStatusRow {
+    private static func voltageRow(_ sample: TelemetrySample?, readings: VehicleInfoReadings?) -> VehicleStatusRow {
+        if let voltage = readings?.batteryVoltageV {
+            return VehicleStatusRow(id: "voltage", title: "电池电压", value: String(format: "%.1f V", voltage),
+                                    detail: "DIS 电池电压寄存器 0xB1（0.01 V 单位）", icon: "bolt", tone: .info)
+        }
         guard let voltage = sample?.voltageV, voltage >= 0, voltage <= 150 else {
-            return VehicleStatusRow(id: "voltage", title: "电压", value: "未读取",
+            return VehicleStatusRow(id: "voltage", title: "电池电压", value: "未读取",
                                     detail: "电压寄存器未应答", icon: "bolt")
         }
-        return VehicleStatusRow(id: "voltage", title: "电压", value: String(format: "%.1f V", voltage),
+        return VehicleStatusRow(id: "voltage", title: "电池电压", value: String(format: "%.1f V", voltage),
                                 detail: "只读采样", icon: "bolt", tone: .info)
+    }
+
+    private static func dashBatteryRow(_ readings: VehicleInfoReadings?) -> VehicleStatusRow {
+        guard let percent = readings?.dashBatteryPercent else {
+            return VehicleStatusRow(id: "dashBattery", title: "仪表电量", value: "未读取",
+                                    detail: "DIS 仪表电量寄存器 0xB5 未应答", icon: "battery.50")
+        }
+        let tone: VehicleStatusTone = percent >= 50 ? .good : (percent >= 20 ? .warning : .bad)
+        return VehicleStatusRow(id: "dashBattery", title: "仪表电量", value: "\(Int(percent.rounded()))%",
+                                detail: "DIS 仪表电量寄存器 0xB5", icon: "battery.50", tone: tone)
+    }
+
+    private static func totalCapacityRow(_ readings: VehicleInfoReadings?) -> VehicleStatusRow {
+        guard let ah = readings?.totalCapacityAh else {
+            return VehicleStatusRow(id: "totalCapacity", title: "总容量", value: "未读取",
+                                    detail: "BMS 总容量寄存器 0x1C 未应答", icon: "battery.100percent")
+        }
+        return VehicleStatusRow(id: "totalCapacity", title: "总容量", value: String(format: "%.2f Ah", ah),
+                                detail: "BMS 总容量寄存器 0x1C", icon: "battery.100percent", tone: .info)
+    }
+
+    private static func remainingCapacityRow(_ readings: VehicleInfoReadings?) -> VehicleStatusRow {
+        guard let ah = readings?.remainingCapacityAh else {
+            return VehicleStatusRow(id: "remainingCapacity", title: "剩余容量", value: "未读取",
+                                    detail: "DIS 剩余容量寄存器 0x44 未应答或读数不合理", icon: "battery.25percent")
+        }
+        var detail = "DIS 剩余容量寄存器 0x44"
+        if let percent = readings?.remainingPercent {
+            detail += " · 约占总容量 \(Int(percent.rounded()))%"
+        }
+        return VehicleStatusRow(id: "remainingCapacity", title: "剩余容量", value: String(format: "%.2f Ah", ah),
+                                detail: detail, icon: "battery.25percent", tone: .info)
+    }
+
+    private static func profileRow(_ readings: VehicleInfoReadings?) -> VehicleStatusRow {
+        guard let raw = readings?.profileRaw else {
+            return VehicleStatusRow(id: "profile", title: "骑行模式", value: "未读取",
+                                    detail: "BMS 骑行档位寄存器 0x00 未应答", icon: "slider.horizontal.3")
+        }
+        return VehicleStatusRow(id: "profile", title: "骑行模式", value: "模式 \(raw)",
+                                detail: "BMS PROFILE 原始值（寄存器 0x00）", icon: "slider.horizontal.3", tone: .info)
+    }
+
+    private static func versionRow(id: String, title: String, raw: Int?, detail: String, icon: String) -> VehicleStatusRow {
+        guard let raw else {
+            return VehicleStatusRow(id: id, title: title, value: "未读取",
+                                    detail: "认证后只读版本寄存器", icon: icon)
+        }
+        return VehicleStatusRow(id: id, title: title,
+                                value: NinebotVersion.format(raw),
+                                detail: "\(detail) · 0x\(String(format: "%04X", raw))", icon: icon, tone: .info)
     }
 
     private static func motorTempRow(_ sample: TelemetrySample?) -> VehicleStatusRow {

@@ -114,6 +114,123 @@ final class VehicleStatusTests: XCTestCase {
         XCTAssertEqual(snapshot.missingFieldCount, TelemetryRegisterCandidate.Field.allCases.count)
     }
 
+    // MARK: - 乐干面只读寄存器解码
+
+    func testCapacityDecodeU16AndU32() {
+        // 20000 mAh (u16) -> 20.0 Ah
+        XCTAssertEqual(VehicleInfoRegisterDecoder.capacityAh(bytes: [0x20, 0x4E]), 20.0)
+        // 100000 mAh (u32) -> 100.0 Ah
+        XCTAssertEqual(VehicleInfoRegisterDecoder.capacityAh(bytes: [0xA0, 0x86, 0x01, 0x00]), 100.0)
+        XCTAssertNil(VehicleInfoRegisterDecoder.capacityAh(bytes: [0x00, 0x00]))
+        XCTAssertNil(VehicleInfoRegisterDecoder.capacityAh(bytes: [0x01]))
+        XCTAssertNil(VehicleInfoRegisterDecoder.capacityAh(bytes: []))
+    }
+
+    func testBatteryVoltageAndDashBatteryGuards() {
+        // 5420 * 0.01 = 54.2 V
+        XCTAssertEqual(VehicleInfoRegisterDecoder.batteryVoltageV(bytes: [0x2C, 0x15]), 54.2)
+        XCTAssertNil(VehicleInfoRegisterDecoder.batteryVoltageV(bytes: [0x00, 0x00]))
+        // 25000 * 0.01 = 250 V > 200 -> 不合理
+        XCTAssertNil(VehicleInfoRegisterDecoder.batteryVoltageV(bytes: [0xA8, 0x61]))
+        XCTAssertEqual(VehicleInfoRegisterDecoder.dashBatteryPercent(bytes: [86, 0]), 86)
+        XCTAssertNil(VehicleInfoRegisterDecoder.dashBatteryPercent(bytes: [101, 0]))
+    }
+
+    func testVersionAndProfileDecode() {
+        XCTAssertEqual(VehicleInfoRegisterDecoder.versionRaw(bytes: [0x46, 0x02]), 0x0246)
+        XCTAssertNil(VehicleInfoRegisterDecoder.versionRaw(bytes: [0, 0]))
+        XCTAssertEqual(VehicleInfoRegisterDecoder.profileRaw(bytes: [2]), 2)
+        XCTAssertNil(VehicleInfoRegisterDecoder.profileRaw(bytes: []))
+        // DIS 2.4.6 的 nibble 打包形态
+        XCTAssertEqual(NinebotVersion.format(0x0246), "2.4.6")
+    }
+
+    func testAssembleRemainingCapacityCrossGuard() {
+        // 总容量 20.0 Ah，剩余 17.8 Ah -> 有效，剩余百分比 89%
+        let ok = VehicleInfoRegisterDecoder.assemble(responses: [
+            .totalCapacity: [0x20, 0x4E],
+            .remainingCapacity: [0x88, 0x45],
+            .batteryVoltage: [0x2C, 0x15],
+            .dashBattery: [89, 0],
+            .profile: [2],
+            .dashVersion: [0x05, 0x01],
+            .colorScreenVersion: [0x01, 0x02],
+            .centralVersion: [0x02, 0x03],
+        ])
+        XCTAssertEqual(ok.totalCapacityAh, 20.0)
+        XCTAssertEqual(ok.remainingCapacityAh, 17.8)
+        XCTAssertEqual(ok.remainingPercent ?? 0, 89.0, accuracy: 0.001)
+        XCTAssertEqual(ok.batteryVoltageV, 54.2)
+        XCTAssertEqual(ok.dashBatteryPercent, 89)
+        XCTAssertEqual(ok.profileRaw, 2)
+        XCTAssertEqual(ok.dashVersionRaw, 0x0105)
+        XCTAssertEqual(ok.answeredFields.count, VehicleInfoField.allCases.count)
+
+        // 剩余 25.0 Ah > 总容量 20.0 * 1.05 -> 语义不符，作废
+        let bad = VehicleInfoRegisterDecoder.assemble(responses: [
+            .totalCapacity: [0x20, 0x4E],
+            .remainingCapacity: [0xA8, 0x61],
+        ])
+        XCTAssertNil(bad.remainingCapacityAh)
+        XCTAssertFalse(bad.answeredFields.contains(.remainingCapacity))
+        XCTAssertNil(bad.remainingPercent)
+    }
+
+    func testBuilderInfoRows() throws {
+        let readings = VehicleInfoReadings(totalCapacityAh: 20.0,
+                                           remainingCapacityAh: 17.8,
+                                           batteryVoltageV: 54.2,
+                                           dashBatteryPercent: 89,
+                                           profileRaw: 2,
+                                           dashVersionRaw: 0x0105,
+                                           colorScreenVersionRaw: 0x0201,
+                                           centralVersionRaw: 0x0302,
+                                           answeredFields: VehicleInfoField.allCases)
+        let input = VehicleStatusInput(authenticated: true,
+                                       hasIdentity: true,
+                                       bluetoothReady: true,
+                                       serial: "23DG0000000001",
+                                       infoReadings: readings)
+        let snapshot = VehicleStatusBuilder.build(input)
+        XCTAssertEqual(try row(snapshot, "totalCapacity").value, "20.00 Ah")
+        XCTAssertEqual(try row(snapshot, "remainingCapacity").value, "17.80 Ah")
+        XCTAssertTrue(try row(snapshot, "remainingCapacity").detail?.contains("89%") == true)
+        XCTAssertEqual(try row(snapshot, "voltage").value, "54.2 V")
+        XCTAssertEqual(try row(snapshot, "dashBattery").value, "89%")
+        XCTAssertEqual(try row(snapshot, "profile").value, "模式 2")
+        XCTAssertEqual(try row(snapshot, "dashVersion").value, "1.0.5")
+        XCTAssertEqual(try row(snapshot, "colorScreenVersion").value, "2.0.1")
+        XCTAssertEqual(try row(snapshot, "centralVersion").value, "3.0.2")
+        XCTAssertTrue(try row(snapshot, "centralVersion").detail?.contains("0x0302") == true)
+    }
+
+    func testHistoryAppendTrimAndSeries() {
+        var entries: [VehicleInfoHistoryEntry] = []
+        for i in 0..<5 {
+            entries = VehicleInfoHistory.appending(
+                VehicleInfoHistoryEntry(at: Date(timeIntervalSince1970: Double(i)),
+                                        vehicleKey: "23DG******0001",
+                                        socPercent: Double(90 - i),
+                                        voltageV: i == 2 ? nil : 54.0,
+                                        remainingCapacityAh: nil),
+                to: entries, limit: 3)
+        }
+        XCTAssertEqual(entries.count, 3)
+        XCTAssertEqual(entries.first?.socPercent, 88)
+        XCTAssertEqual(VehicleInfoHistory.series(entries) { $0.socPercent }, [88, 87, 86])
+        XCTAssertEqual(VehicleInfoHistory.series(entries) { $0.voltageV }, [54.0, 54.0])
+        // 按车过滤
+        let other = VehicleInfoHistoryEntry(at: Date(timeIntervalSince1970: 99),
+                                            vehicleKey: "2PDE******7890",
+                                            socPercent: 50, voltageV: 60, remainingCapacityAh: nil)
+        let mixed = entries + [other]
+        XCTAssertEqual(VehicleInfoHistory.entries(for: "23DG0000000001", in: mixed).count, 3)
+        // Codable 往返
+        let data = try? JSONEncoder().encode(entries)
+        let decoded = data.flatMap { try? JSONDecoder().decode([VehicleInfoHistoryEntry].self, from: $0) }
+        XCTAssertEqual(decoded, entries)
+    }
+
     func testBuiltinActiveThemeAndWifiTarget() throws {
         let input = VehicleStatusInput(authenticated: true,
                                        hasIdentity: true,

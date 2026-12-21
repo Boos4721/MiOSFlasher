@@ -5,7 +5,7 @@ final class VehicleModelCatalogTests: XCTestCase {
 
     // MARK: - Length-based recognition
 
-    func testSynthetic23DGSerialResolvesToM3() {
+    func testM3SerialResolvesToM3() {
         let sn = "23DG0000000001"
         XCTAssertEqual(sn.count, 14)
         XCTAssertTrue(VehicleModelCatalog.looksLikeNinebotName(sn))
@@ -52,10 +52,10 @@ final class VehicleModelCatalogTests: XCTestCase {
 
     func testInvalidShapesAreRejected() {
         let samples = [
-            "23XG000000001",      // 13 chars (uncatalogued prefix)
-            "23XG00000000001",    // 15 chars
-            "23XG00000000_1",     // non-alphanumeric 14 chars
-            "23XG 000000001",     // whitespace inside 14 chars
+            "23DG000000001",      // 13 chars
+            "23DG00000000001",    // 15 chars
+            "23DG00000000_1",     // non-alphanumeric 14 chars
+            "23DG 000000001",     // whitespace inside 14 chars
             "",
             "   ",
             "AirPods",

@@ -7,6 +7,7 @@ import MiOSFlasherCore
 extension AppModel {
 
     func openVehicleStatus() {
+        loadVehicleInfoHistoryIfNeeded()
         showVehicleStatus = true
         refreshVehicleStatus()
     }
@@ -46,6 +47,7 @@ extension AppModel {
         var verified: [TelemetryRegisterCandidate.Field] = []
         var missing: [TelemetryRegisterCandidate.Field] = []
         var source = "本次只读探测"
+        var readings: VehicleInfoReadings?
 
         // 刷写/主题传输进行中不探测 BLE，避免与正在进行的操作抢占链路。
         let canProbe = authenticated && !flashing && !themeBusy && operation == .idle
@@ -76,6 +78,9 @@ extension AppModel {
                 missing = probe.result.missing
                 sampleAge = sample == nil ? nil : 0
                 source = "本次只读探测"
+                // 乐干面只读寄存器（容量/电池电压/仪表电量/版本/骑行模式）：
+                // 仅在无录制抢占时顺带读取，全部只读。
+                readings = await AppModel.probeVehicleInfoReadings(session: telemetryVehicleSession)
             }
         } else if authenticated {
             sample = telemetryPipeline.latestSample
@@ -113,8 +118,12 @@ extension AppModel {
                                        wifiIP: wifiInfo?.ip ?? (tftIP.trimmingCharacters(in: .whitespaces).isEmpty ? nil : tftIP),
                                        wifiPort: wifiInfo?.otaPort ?? Int(tftPort),
                                        wifiStatus: wifiStatus,
-                                       sourceLabel: source)
-        return VehicleStatusBuilder.build(input)
+                                       sourceLabel: source,
+                                       infoReadings: readings,
+                                       history: vehicleInfoHistory)
+        let snapshot = VehicleStatusBuilder.build(input)
+        recordVehicleInfoHistory(snapshot: snapshot, sample: sample, readings: readings, at: capturedAt)
+        return snapshot
     }
 
     /// 一次性只读探测：与遥测流水线同一候选表/分组读/解码规则，
@@ -161,6 +170,74 @@ extension AppModel {
             }
         }
         return nil
+    }
+
+    /// 乐干面只读寄存器探测：逐个只读（BMS 3 秒、其余 1.2 秒，失败重试一次），
+    /// 解码与合理性守卫在 Core（VehicleInfoRegisterDecoder）。
+    private nonisolated static func probeVehicleInfoReadings(session: VehicleSession) async -> VehicleInfoReadings {
+        var responses: [VehicleInfoField: [UInt8]?] = [:]
+        for field in VehicleInfoField.allCases {
+            let d = field.descriptor
+            var bytes: [UInt8]?
+            for attempt in 0..<2 {
+                do {
+                    let raw = try await session.readRegister(board: d.board,
+                                                             register: d.register,
+                                                             length: d.length,
+                                                             timeout: d.timeout)
+                    if !raw.isEmpty {
+                        bytes = raw
+                        break
+                    }
+                } catch {
+                    // 落到重试间隔后重试一次。
+                }
+                if attempt == 0 {
+                    try? await Task.sleep(nanoseconds: 120_000_000)
+                }
+            }
+            responses[field] = bytes
+        }
+        return VehicleInfoRegisterDecoder.assemble(responses: responses)
+    }
+
+    // MARK: - 车况历史（电量/电压小曲线）
+
+    private static var vehicleInfoHistoryURL: URL? {
+        FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first?
+            .appendingPathComponent("vehicle-info-history.json")
+    }
+
+    func loadVehicleInfoHistoryIfNeeded() {
+        guard !vehicleInfoHistoryLoaded else { return }
+        vehicleInfoHistoryLoaded = true
+        guard let url = AppModel.vehicleInfoHistoryURL,
+              let data = try? Data(contentsOf: url),
+              let decoded = try? JSONDecoder().decode([VehicleInfoHistoryEntry].self, from: data) else {
+            return
+        }
+        vehicleInfoHistory = decoded
+    }
+
+    /// 本次刷新有真实读数（SOC/电压/剩余容量任一）时追加一条历史并落盘。
+    private func recordVehicleInfoHistory(snapshot: VehicleStatusSnapshot,
+                                          sample: TelemetrySample?,
+                                          readings: VehicleInfoReadings?,
+                                          at: Date) {
+        let soc = sample?.batteryPercent.flatMap { (0...100).contains($0) ? $0 : nil }
+        let voltage = readings?.batteryVoltageV ?? sample?.voltageV
+        let remaining = readings?.remainingCapacityAh
+        guard soc != nil || voltage != nil || remaining != nil else { return }
+        let key = VehicleStatusBuilder.maskedSerial(identity?.serial) ?? "unknown"
+        let entry = VehicleInfoHistoryEntry(at: at,
+                                            vehicleKey: key,
+                                            socPercent: soc,
+                                            voltageV: voltage,
+                                            remainingCapacityAh: remaining)
+        vehicleInfoHistory = VehicleInfoHistory.appending(entry, to: vehicleInfoHistory)
+        guard let url = AppModel.vehicleInfoHistoryURL,
+              let data = try? JSONEncoder().encode(vehicleInfoHistory) else { return }
+        try? data.write(to: url, options: .atomic)
     }
 
     /// 当前激活主题：只读主题目录（缓存优先；Wi-Fi 已就绪时读取一次）。
@@ -238,7 +315,23 @@ extension AppModel {
                                        wifiIP: wifiInfo?.ip ?? tftIP,
                                        wifiPort: wifiInfo?.otaPort ?? Int(tftPort),
                                        wifiStatus: wifiStatus,
-                                       sourceLabel: "演示数据（DEBUG）")
+                                       sourceLabel: "演示数据（DEBUG）",
+                                       infoReadings: VehicleInfoReadings(totalCapacityAh: 20.0,
+                                                                         remainingCapacityAh: 17.8,
+                                                                         batteryVoltageV: 72.4,
+                                                                         dashBatteryPercent: 89,
+                                                                         profileRaw: 2,
+                                                                         dashVersionRaw: 0x0105,
+                                                                         colorScreenVersionRaw: 0x0201,
+                                                                         centralVersionRaw: 0x0302,
+                                                                         answeredFields: VehicleInfoField.allCases),
+                                       history: (0..<8).map { i in
+                                           VehicleInfoHistoryEntry(at: Date().addingTimeInterval(Double(i - 7) * 3600),
+                                                                   vehicleKey: VehicleStatusBuilder.maskedSerial(identity?.serial ?? "2PDE1234567890") ?? "demo",
+                                                                   socPercent: 96 - Double(i),
+                                                                   voltageV: 74.0 - Double(i) * 0.2,
+                                                                   remainingCapacityAh: 19.2 - Double(i) * 0.2)
+                                       })
         vehicleStatusSnapshot = VehicleStatusBuilder.build(input)
         vehicleStatusRefreshing = false
         vehicleStatusError = nil
