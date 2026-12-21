@@ -51,13 +51,13 @@ public struct ThemeMarketEntry: Equatable, Identifiable, Sendable {
     public var downloadURL: URL { ThemeMarketEndpoint.fileURL(path: downloadPath) }
     public var previewURL: URL { ThemeMarketEndpoint.fileURL(path: previewPath) }
 
-    /// 下载候选链：jsDelivr 镜像优先、GitHub raw 兜底（与分享链同一计划逻辑）。
+    /// 下载候选链（build47）：多镜像竞速候选（见 ThemeMarketMirror）。
     public var downloadCandidates: [URL] {
-        ShareDownloadChain.plan(primary: downloadURL, altURLs: [])
+        ThemeMarketMirror.candidates(path: downloadPath)
     }
 
     public var previewCandidates: [URL] {
-        ShareDownloadChain.plan(primary: previewURL, altURLs: [])
+        ThemeMarketMirror.candidates(path: previewPath)
     }
 }
 
@@ -91,10 +91,9 @@ public enum ThemeMarketEndpoint {
         baseURL.appendingPathComponent(path)
     }
 
-    /// 索引拉取候选：jsDelivr 镜像与 raw 并行竞速，任一成功即用；
-    /// 顺序仅作竞速失败后的串行兜底次序（镜像优先，国内更易达）。
+    /// 索引拉取候选（build47）：与主题文件同一组多镜像，并行竞速任一成功即用。
     public static var indexCandidates: [URL] {
-        ShareDownloadChain.plan(primary: indexURL, altURLs: [])
+        ThemeMarketMirror.candidates(path: "index.json")
     }
 }
 
@@ -322,5 +321,69 @@ public enum ThemeMarketSearch {
                 || entry.description.lowercased().contains(needle)
                 || entry.id.lowercased().contains(needle)
         }
+    }
+}
+
+/// 市场文件多镜像候选（build47）。2026-12-21 Mac/VM 实测（759,008 B 主题包）：
+/// jsDelivr 三节点、gh-proxy.org、gh-proxy.com、raw 均可用（Mac 0.4–2.8s）；
+/// mirror.ghproxy.com 与 ghfast.top 已失效（连接失败）、statically 限流（429），
+/// 不收录；ghproxy.net 可用但慢（Mac 约 2.6–3.0s），放最后兜底。
+/// 竞速下载先到先得，顺序仅作日志编号与失败汇总次序。
+public enum ThemeMarketMirror {
+    public static func candidates(path: String) -> [URL] {
+        let owner = ThemeMarketEndpoint.owner
+        let repo = ThemeMarketEndpoint.repo
+        let branch = ThemeMarketEndpoint.branch
+        let rel = "\(ThemeMarketEndpoint.directory)/\(path)"
+        let raw = "https://raw.githubusercontent.com/\(owner)/\(repo)/\(branch)/\(rel)"
+        let strings = [
+            "https://cdn.jsdelivr.net/gh/\(owner)/\(repo)@\(branch)/\(rel)",
+            "https://fastly.jsdelivr.net/gh/\(owner)/\(repo)@\(branch)/\(rel)",
+            "https://gcore.jsdelivr.net/gh/\(owner)/\(repo)@\(branch)/\(rel)",
+            "https://gh-proxy.org/\(raw)",
+            "https://gh-proxy.com/\(raw)",
+            raw,
+            "https://ghproxy.net/\(raw)",
+        ]
+        var seen = Set<String>()
+        return strings.compactMap { candidate in
+            guard seen.insert(candidate).inserted else { return nil }
+            return URL(string: candidate)
+        }
+    }
+}
+
+/// 竞速下载裁决（纯逻辑，可单测）：按完成先后逐个校验，第一个校验
+/// 通过者胜出并取消其余；校验失败者记入失败清单后继续等其余链；
+/// 全部完成仍无胜者则汇总失败。校验标准不变（SHA/CRC/size/NTM1）。
+public enum MarketDownloadRacePolicy {
+    public enum Verdict: Equatable, Sendable {
+        case winner(index: Int)
+        case keepWaiting
+        case allFailed
+    }
+
+    /// finishedValid：按完成先后排列的校验结果（true=校验通过）。
+    public static func verdict(finishedValid: [Bool], totalCandidates: Int) -> Verdict {
+        if let winner = finishedValid.firstIndex(of: true) {
+            return .winner(index: winner)
+        }
+        return finishedValid.count >= totalCandidates ? .allFailed : .keepWaiting
+    }
+
+    /// 聚合进度：各链已收字节的最大值 / 期望体积，钳制 0...1。
+    public static func progress(receivedBytes: [Int64], expectedBytes: Int64) -> Double {
+        guard expectedBytes > 0, let best = receivedBytes.max() else { return 0 }
+        return min(1, max(0, Double(best) / Double(expectedBytes)))
+    }
+
+    public static func speedLabel(bytesPerSecond: Double) -> String {
+        if bytesPerSecond >= 1_048_576 {
+            return String(format: "%.1f MB/s", bytesPerSecond / 1_048_576)
+        }
+        if bytesPerSecond >= 1024 {
+            return String(format: "%.0f KB/s", bytesPerSecond / 1024)
+        }
+        return String(format: "%.0f B/s", max(0, bytesPerSecond))
     }
 }

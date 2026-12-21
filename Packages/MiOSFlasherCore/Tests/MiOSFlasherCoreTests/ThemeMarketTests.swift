@@ -37,13 +37,19 @@ final class ThemeMarketTests: XCTestCase {
         XCTAssertEqual(entry.fileName, "pure_minimal.ntm")
         XCTAssertEqual(entry.downloadURL.absoluteString,
                        "https://raw.githubusercontent.com/Boos4721/MiOSFlasher/main/themes/pure_minimal/pure_minimal.ntm")
-        // 下载候选：jsDelivr 镜像优先，raw 兜底。
+        // 下载候选（build47）：多镜像竞速名单。
         XCTAssertEqual(entry.downloadCandidates.map(\.absoluteString), [
             "https://cdn.jsdelivr.net/gh/Boos4721/MiOSFlasher@main/themes/pure_minimal/pure_minimal.ntm",
-            "https://raw.githubusercontent.com/Boos4721/MiOSFlasher/main/themes/pure_minimal/pure_minimal.ntm"
+            "https://fastly.jsdelivr.net/gh/Boos4721/MiOSFlasher@main/themes/pure_minimal/pure_minimal.ntm",
+            "https://gcore.jsdelivr.net/gh/Boos4721/MiOSFlasher@main/themes/pure_minimal/pure_minimal.ntm",
+            "https://gh-proxy.org/https://raw.githubusercontent.com/Boos4721/MiOSFlasher/main/themes/pure_minimal/pure_minimal.ntm",
+            "https://gh-proxy.com/https://raw.githubusercontent.com/Boos4721/MiOSFlasher/main/themes/pure_minimal/pure_minimal.ntm",
+            "https://raw.githubusercontent.com/Boos4721/MiOSFlasher/main/themes/pure_minimal/pure_minimal.ntm",
+            "https://ghproxy.net/https://raw.githubusercontent.com/Boos4721/MiOSFlasher/main/themes/pure_minimal/pure_minimal.ntm"
         ])
         XCTAssertEqual(ThemeMarketEndpoint.indexCandidates.map(\.host),
-                       ["cdn.jsdelivr.net", "raw.githubusercontent.com"])
+                       ["cdn.jsdelivr.net", "fastly.jsdelivr.net", "gcore.jsdelivr.net",
+                        "gh-proxy.org", "gh-proxy.com", "raw.githubusercontent.com", "ghproxy.net"])
     }
 
     func testRealThemeJSONMatchesIndexEntry() throws {
@@ -199,4 +205,71 @@ final class ThemeMarketTests: XCTestCase {
         XCTAssertEqual(ThemeMarketSearch.filter(index.themes, query: "boos4721").count, 1)
         XCTAssertEqual(ThemeMarketSearch.filter(index.themes, query: "不存在").count, 0)
     }
+    // MARK: - build47 多镜像竞速
+
+    func testMirrorCandidatesCoverMeasuredMirrors() {
+        let candidates = ThemeMarketMirror.candidates(path: "pure_minimal/pure_minimal.ntm")
+        let hosts = candidates.map { $0.host ?? "" }
+        XCTAssertEqual(hosts, [
+            "cdn.jsdelivr.net",
+            "fastly.jsdelivr.net",
+            "gcore.jsdelivr.net",
+            "gh-proxy.org",
+            "gh-proxy.com",
+            "raw.githubusercontent.com",
+            "ghproxy.net",
+        ])
+        XCTAssertTrue(candidates.allSatisfy { $0.scheme == "https" })
+        XCTAssertTrue(candidates.allSatisfy { $0.absoluteString.hasSuffix("themes/pure_minimal/pure_minimal.ntm") })
+        // 已失效/限流线路不收录
+        XCTAssertFalse(hosts.contains("mirror.ghproxy.com"))
+        XCTAssertFalse(hosts.contains("ghfast.top"))
+        XCTAssertFalse(hosts.contains("cdn.statically.io"))
+        // 无重复
+        XCTAssertEqual(Set(candidates.map(\.absoluteString)).count, candidates.count)
+    }
+
+    func testEntryAndIndexUseMirrorCandidates() {
+        let entry = ThemeMarketEntry(
+            id: "pure_minimal", name: "n", author: "a", description: "d",
+            version: "1", size: 759_008,
+            sha256: String(repeating: "a", count: 64), crc32: "0x1025abc5",
+            previewPath: "pure_minimal/preview.png",
+            downloadPath: "pure_minimal/pure_minimal.ntm",
+            firmware: "1.6.2", license: "MIT")
+        XCTAssertEqual(entry.downloadCandidates,
+                       ThemeMarketMirror.candidates(path: "pure_minimal/pure_minimal.ntm"))
+        XCTAssertEqual(entry.previewCandidates,
+                       ThemeMarketMirror.candidates(path: "pure_minimal/preview.png"))
+        XCTAssertEqual(ThemeMarketEndpoint.indexCandidates,
+                       ThemeMarketMirror.candidates(path: "index.json"))
+        XCTAssertGreaterThan(entry.downloadCandidates.count, 2)
+    }
+
+    func testRaceVerdictFirstValidWins() {
+        XCTAssertEqual(MarketDownloadRacePolicy.verdict(finishedValid: [], totalCandidates: 7),
+                       .keepWaiting)
+        XCTAssertEqual(MarketDownloadRacePolicy.verdict(finishedValid: [false, false], totalCandidates: 7),
+                       .keepWaiting)
+        XCTAssertEqual(MarketDownloadRacePolicy.verdict(finishedValid: [false, true], totalCandidates: 7),
+                       .winner(index: 1))
+        XCTAssertEqual(MarketDownloadRacePolicy.verdict(finishedValid: [true], totalCandidates: 7),
+                       .winner(index: 0))
+        XCTAssertEqual(MarketDownloadRacePolicy.verdict(finishedValid: [false, false, false], totalCandidates: 3),
+                       .allFailed)
+    }
+
+    func testRaceProgressUsesFastestChainAndClamps() {
+        XCTAssertEqual(MarketDownloadRacePolicy.progress(receivedBytes: [], expectedBytes: 100), 0)
+        XCTAssertEqual(MarketDownloadRacePolicy.progress(receivedBytes: [10, 50, 30], expectedBytes: 100), 0.5)
+        XCTAssertEqual(MarketDownloadRacePolicy.progress(receivedBytes: [200], expectedBytes: 100), 1)
+        XCTAssertEqual(MarketDownloadRacePolicy.progress(receivedBytes: [10], expectedBytes: 0), 0)
+    }
+
+    func testSpeedLabelFormatting() {
+        XCTAssertEqual(MarketDownloadRacePolicy.speedLabel(bytesPerSecond: 500), "500 B/s")
+        XCTAssertEqual(MarketDownloadRacePolicy.speedLabel(bytesPerSecond: 2048), "2 KB/s")
+        XCTAssertEqual(MarketDownloadRacePolicy.speedLabel(bytesPerSecond: 1_572_864), "1.5 MB/s")
+    }
+
 }

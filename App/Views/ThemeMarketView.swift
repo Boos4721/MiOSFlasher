@@ -307,6 +307,16 @@ private struct ThemeMarketDetailView: View {
                                          action: { model.downloadMarketTheme(entry, action: .flash) })
                         }
 
+                        if downloading {
+                            VStack(alignment: .leading, spacing: 4) {
+                                ProgressView(value: model.marketDownloadProgress ?? 0)
+                                    .progressViewStyle(.linear)
+                                Text("多镜像竞速下载中 \(Int(((model.marketDownloadProgress ?? 0) * 100).rounded()))%\(model.marketDownloadSpeedLabel.map { " · \($0)" } ?? "") · 先到且校验通过的链胜出")
+                                    .font(.caption)
+                                    .foregroundColor(Palette.textSecondary)
+                            }
+                        }
+
                         Text("下载后先校验 SHA-256 / CRC32 / NTM 包结构，校验不过不会导入。一键刷入会先做只读车辆体检，确认后才上传启用。")
                             .font(.caption2)
                             .foregroundColor(Palette.textSecondary)
@@ -367,7 +377,7 @@ private struct ThemeMarketDetailView: View {
                     Image(systemName: icon)
                         .font(.footnote.weight(.semibold))
                 }
-                Text(downloading ? "下载校验中…" : title)
+                Text(downloading ? "下载中 \(Int(((model.marketDownloadProgress ?? 0) * 100).rounded()))%…" : title)
                     .font(.subheadline.weight(.semibold))
                 Spacer()
             }

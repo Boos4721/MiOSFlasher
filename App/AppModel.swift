@@ -347,6 +347,9 @@ final class AppModel: ObservableObject {
     @Published var marketFetchedAt: Date?
     @Published var marketOffline = false
     @Published var marketDownloadingID: String?
+    /// 市场竞速下载进度（0...1）与速度文案（build47）。
+    @Published var marketDownloadProgress: Double?
+    @Published var marketDownloadSpeedLabel: String?
     /// 导入结果提示：非 nil 时界面上弹窗，避免「点了没反应」看不出失败原因。
     @Published var notice: String?
 

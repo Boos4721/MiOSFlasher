@@ -131,39 +131,43 @@ extension AppModel {
     }
 
     /// 下载并校验市场主题，然后按动作预览/导入/刷入。
+    /// build47：多镜像并行竞速——全部候选链同时下载，第一个完成且
+    /// 通过 SHA-256/CRC32/size/NTM1 校验者胜出并取消其余；校验失败
+    /// 的链记入失败清单，其余链继续。旧串行逻辑在首链慢/被墙时要
+    /// 等满单请求超时（20s×UA 重试）才换链，是「下载很慢」主因。
     func downloadMarketTheme(_ entry: ThemeMarketEntry, action: MarketAction) {
         guard marketDownloadingID == nil else { return }
         marketDownloadingID = entry.id
         marketError = nil
         marketNotice = nil
+        marketDownloadProgress = 0
+        marketDownloadSpeedLabel = nil
         let candidates = entry.downloadCandidates
-        log("主题市场下载: \(entry.name)（\(entry.sizeLabel) · \(candidates.count) 条链，校验 SHA-256/CRC32）")
+        log("主题市场竞速下载: \(entry.name)（\(entry.sizeLabel) · \(candidates.count) 条链并行，校验 SHA-256/CRC32）")
         Task { @MainActor in
-            var attempts: [(url: URL, reason: String)] = []
-            for (index, url) in candidates.enumerated() {
-                switch await self.attemptSharedDownload(url: url, expectedSHA256: entry.sha256) {
-                case .success(let outcome):
-                    switch ThemeMarketDownloadPolicy.evaluate(entry: entry,
-                                                              sourceURL: url,
-                                                              data: [UInt8](outcome.data)) {
-                    case .success:
-                        self.marketDownloadingID = nil
-                        self.log("主题市场校验通过（链 \(index + 1) · \(url.host ?? "")）: \(entry.name)")
-                        self.completeMarketAction(entry: entry, data: outcome.data, action: action)
-                        return
-                    case .failure(let failure):
-                        attempts.append((url: url, reason: failure.message))
-                        self.log("[WARN] 市场链 \(index + 1) 校验失败: \(failure.message)")
-                    }
-                case .failure(let failure):
-                    attempts.append((url: url, reason: failure.message))
-                    self.log("[WARN] 市场链 \(index + 1)（\(url.host ?? "")）失败: \(failure.message)")
+            let downloader = MarketRacingDownloader(entry: entry, candidates: candidates) { [weak self] progress, speedLabel in
+                Task { @MainActor in
+                    self?.marketDownloadProgress = progress
+                    self?.marketDownloadSpeedLabel = speedLabel
                 }
             }
-            self.marketDownloadingID = nil
-            let summary = ShareDownloadChain.failureSummary(attempts: attempts)
-            self.marketError = summary
-            self.log("[ERR] 主题市场下载失败: \(summary)")
+            let started = Date()
+            switch await downloader.run() {
+            case .success(let outcome):
+                let elapsed = Date().timeIntervalSince(started)
+                self.marketDownloadingID = nil
+                self.marketDownloadProgress = nil
+                self.marketDownloadSpeedLabel = nil
+                self.log("主题市场校验通过（链 \(outcome.index + 1) · \(outcome.url.host ?? "") · \(String(format: "%.1f", elapsed))s）: \(entry.name)")
+                self.completeMarketAction(entry: entry, data: outcome.data, action: action)
+            case .failure(let failure):
+                self.marketDownloadingID = nil
+                self.marketDownloadProgress = nil
+                self.marketDownloadSpeedLabel = nil
+                let summary = ShareDownloadChain.failureSummary(attempts: failure.attempts)
+                self.marketError = summary
+                self.log("[ERR] 主题市场下载失败: \(summary)")
+            }
         }
     }
 
@@ -251,20 +255,14 @@ final class MarketPreviewImageLoader: ObservableObject {
                 self.image = disk
                 return
             }
-            for url in entry.previewCandidates {
-                if Task.isCancelled { return }
-                var request = URLRequest(url: url)
-                request.timeoutInterval = 12
-                for (field, value) in ThemeShareDownloadPolicy.requestHeaders() {
-                    request.setValue(value, forHTTPHeaderField: field)
-                }
-                guard let (data, response) = try? await URLSession.shared.data(for: request),
-                      ((response as? HTTPURLResponse)?.statusCode ?? 200) == 200,
-                      let uiImage = UIImage(data: data) else { continue }
+            // build47：预览图多镜像竞速，首个成功即用（旧串行逻辑首链慢时
+            // 要等满 12s 超时才换链）。
+            let raced = await Self.racePreview(candidates: entry.previewCandidates)
+            if Task.isCancelled { return }
+            if let (data, uiImage) = raced {
                 Self.memoryCache.setObject(uiImage, forKey: key)
                 Self.storeDiskImage(data: data, for: entry)
                 self.image = uiImage
-                return
             }
         }
     }
@@ -291,5 +289,206 @@ final class MarketPreviewImageLoader: ObservableObject {
         try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(),
                                                  withIntermediateDirectories: true)
         try? data.write(to: url, options: .atomic)
+    }
+}
+
+extension MarketPreviewImageLoader {
+    private static func racePreview(candidates: [URL]) async -> (Data, UIImage)? {
+        await withTaskGroup(of: (Data, UIImage)?.self) { group in
+            for url in candidates {
+                group.addTask {
+                    var request = URLRequest(url: url)
+                    request.timeoutInterval = 10
+                    for (field, value) in ThemeShareDownloadPolicy.requestHeaders() {
+                        request.setValue(value, forHTTPHeaderField: field)
+                    }
+                    guard let (data, response) = try? await URLSession.shared.data(for: request),
+                          ((response as? HTTPURLResponse)?.statusCode ?? 200) == 200,
+                          let uiImage = UIImage(data: data) else { return nil }
+                    return (data, uiImage)
+                }
+            }
+            for await result in group {
+                if let result {
+                    group.cancelAll()
+                    return result
+                }
+            }
+            return nil
+        }
+    }
+}
+
+/// 市场主题多镜像竞速下载器（build47）：全部候选链并行下载，
+/// 首个完成且通过 ThemeMarketDownloadPolicy 校验者胜出并取消其余；
+/// 失败链按 MarketDownloadRacePolicy 裁决继续等待或汇总失败。
+/// 进度取各链已收字节最大值，速度按最快链估算。
+struct MarketRaceFailure: Error {
+    let attempts: [(url: URL, reason: String)]
+}
+
+final class MarketRacingDownloader: NSObject, URLSessionDownloadDelegate, @unchecked Sendable {
+    struct Outcome {
+        let data: Data
+        let url: URL
+        let index: Int
+    }
+
+    private let entry: ThemeMarketEntry
+    private let candidates: [URL]
+    private let onProgress: @Sendable (Double, String) -> Void
+    private let lock = NSLock()
+    private var session: URLSession?
+    private var indexByTask: [Int: Int] = [:]
+    private var received: [Int: Int64] = [:]
+    private var finishedValid: [Bool] = []
+    private var attempts: [(url: URL, reason: String)] = []
+    private var decided = false
+    private var continuation: CheckedContinuation<Result<Outcome, MarketRaceFailure>, Never>?
+    private var startedAt = Date()
+    private var lastProgressAt = Date.distantPast
+
+    init(entry: ThemeMarketEntry,
+         candidates: [URL],
+         onProgress: @escaping @Sendable (Double, String) -> Void) {
+        self.entry = entry
+        self.candidates = candidates
+        self.onProgress = onProgress
+        super.init()
+    }
+
+    func run() async -> Result<Outcome, MarketRaceFailure> {
+        await withCheckedContinuation { continuation in
+            lock.lock()
+            self.continuation = continuation
+            lock.unlock()
+            startedAt = Date()
+            let config = URLSessionConfiguration.ephemeral
+            config.timeoutIntervalForRequest = 15
+            config.timeoutIntervalForResource = 60
+            config.httpMaximumConnectionsPerHost = 2
+            let session = URLSession(configuration: config, delegate: self, delegateQueue: nil)
+            lock.lock()
+            self.session = session
+            lock.unlock()
+            for (index, url) in candidates.enumerated() {
+                var request = URLRequest(url: url)
+                request.timeoutInterval = 15
+                for (field, value) in ThemeShareDownloadPolicy.requestHeaders() {
+                    request.setValue(value, forHTTPHeaderField: field)
+                }
+                let task = session.downloadTask(with: request)
+                lock.lock()
+                indexByTask[task.taskIdentifier] = index
+                lock.unlock()
+                task.resume()
+            }
+            if candidates.isEmpty {
+                finish(.failure(MarketRaceFailure(attempts: [])))
+            }
+        }
+    }
+
+    private func finish(_ result: Result<Outcome, MarketRaceFailure>) {
+        lock.lock()
+        guard !decided else { lock.unlock(); return }
+        decided = true
+        let continuation = self.continuation
+        self.continuation = nil
+        let session = self.session
+        lock.unlock()
+        session?.invalidateAndCancel()
+        continuation?.resume(returning: result)
+    }
+
+    /// 记录一条链的终局（完成或失败），按裁决决定胜出/等待/全失败。
+    private func record(index: Int, valid: Bool, outcome: Outcome?, reason: String?) {
+        lock.lock()
+        if decided { lock.unlock(); return }
+        finishedValid.append(valid)
+        if !valid, let reason {
+            attempts.append((url: candidates[index], reason: reason))
+        }
+        let verdict = MarketDownloadRacePolicy.verdict(finishedValid: finishedValid,
+                                                       totalCandidates: candidates.count)
+        let attemptsCopy = attempts
+        lock.unlock()
+        switch verdict {
+        case .winner:
+            if let outcome { finish(.success(outcome)) }
+        case .allFailed:
+            finish(.failure(MarketRaceFailure(attempts: attemptsCopy)))
+        case .keepWaiting:
+            break
+        }
+    }
+
+    func urlSession(_ session: URLSession,
+                    downloadTask: URLSessionDownloadTask,
+                    didWriteData bytesWritten: Int64,
+                    totalBytesWritten: Int64,
+                    totalBytesExpectedToWrite: Int64) {
+        lock.lock()
+        guard let index = indexByTask[downloadTask.taskIdentifier] else { lock.unlock(); return }
+        received[index] = totalBytesWritten
+        let now = Date()
+        let shouldReport = now.timeIntervalSince(lastProgressAt) >= 0.1
+        if shouldReport { lastProgressAt = now }
+        let receivedCopy = Array(received.values)
+        lock.unlock()
+        guard shouldReport else { return }
+        let progress = MarketDownloadRacePolicy.progress(receivedBytes: receivedCopy,
+                                                         expectedBytes: Int64(entry.size))
+        let elapsed = max(0.05, now.timeIntervalSince(startedAt))
+        let speed = Double(receivedCopy.max() ?? 0) / elapsed
+        onProgress(progress, MarketDownloadRacePolicy.speedLabel(bytesPerSecond: speed))
+    }
+
+    func urlSession(_ session: URLSession,
+                    downloadTask: URLSessionDownloadTask,
+                    didFinishDownloadingTo location: URL) {
+        lock.lock()
+        let index = indexByTask[downloadTask.taskIdentifier]
+        lock.unlock()
+        guard let index else { return }
+        let url = candidates[index]
+        let status = (downloadTask.response as? HTTPURLResponse)?.statusCode ?? 0
+        guard status == 200 || status == 0 else {
+            record(index: index, valid: false, outcome: nil, reason: "服务异常（HTTP \(status)）")
+            return
+        }
+        guard let data = try? Data(contentsOf: location) else {
+            record(index: index, valid: false, outcome: nil, reason: "下载文件读取失败")
+            return
+        }
+        if data.count > ThemeShareDownloadPolicy.maxBytes {
+            record(index: index, valid: false, outcome: nil,
+                   reason: ThemeShareDownloadError.tooLarge(data.count).message)
+            return
+        }
+        let contentType = (downloadTask.response as? HTTPURLResponse)?.value(forHTTPHeaderField: "Content-Type")
+        switch ThemeMarketDownloadPolicy.evaluate(entry: entry,
+                                                  sourceURL: url,
+                                                  data: [UInt8](data),
+                                                  contentType: contentType) {
+        case .success:
+            record(index: index, valid: true, outcome: Outcome(data: data, url: url, index: index), reason: nil)
+        case .failure(let failure):
+            record(index: index, valid: false, outcome: nil, reason: failure.message)
+        }
+    }
+
+    func urlSession(_ session: URLSession,
+                    task: URLSessionTask,
+                    didCompleteWithError error: Error?) {
+        guard let error else { return }
+        lock.lock()
+        let index = indexByTask[task.taskIdentifier]
+        let alreadyDecided = decided
+        lock.unlock()
+        guard let index, !alreadyDecided else { return }
+        if (error as NSError).code == NSURLErrorCancelled { return }
+        record(index: index, valid: false, outcome: nil,
+               reason: ThemeShareDownloadError.transport(error.localizedDescription).message)
     }
 }
