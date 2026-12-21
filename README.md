@@ -497,6 +497,14 @@ Packages/MiOSFlasherCore/     纯协议核心（可独立测试）
 
 原 Android 项目与固件版权归其作者所有。Release 中的固件与主题资产来自上游对应版本的 Release，版本号与哈希见各 Release 说明。
 
+## ❤️ 赞赏支持
+
+如果这个项目对你有帮助，欢迎赞赏支持维护：
+
+- **EVM 通用链地址**：
+
+支持所有 EVM 兼容链（Ethereum / BSC / Polygon / Arbitrum / Base 等），请确认网络与资产后再转账。
+
 ## 🙏 致谢
 
 - iOS 原版作者：[Wwwht123](https://github.com/Wwwht123/mios-flasher-ios)
