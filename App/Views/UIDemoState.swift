@@ -60,6 +60,63 @@ enum UIDemo {
         #endif
     }
 
+    /// DEBUG-only: show the road-test composite export done state.
+    static var roadTestExportDemo: Bool {
+        ProcessInfo.processInfo.environment["MIOS_UI_DEMO_ROADTEST_EXPORT"] == "1"
+    }
+
+    /// DEBUG-only synthetic composite preview frame for screenshots.
+    static func roadTestPreviewImage() -> UIImage? {
+        let size = CGSize(width: 1280, height: 720)
+        return UIGraphicsImageRenderer(size: size).image { ctx in
+            let cg = ctx.cgContext
+            UIColor(red: 0.03, green: 0.04, blue: 0.06, alpha: 1).setFill()
+            cg.fill(CGRect(origin: .zero, size: size))
+            // Map panel with grid + track.
+            UIColor(red: 0.07, green: 0.09, blue: 0.13, alpha: 1).setFill()
+            cg.fill(CGRect(x: 0, y: 0, width: 426, height: 720))
+            UIColor.white.withAlphaComponent(0.07).setStroke()
+            cg.setLineWidth(1)
+            var gx: CGFloat = 0
+            while gx <= 426 { cg.move(to: CGPoint(x: gx, y: 0)); cg.addLine(to: CGPoint(x: gx, y: 720)); gx += 36 }
+            var gy: CGFloat = 0
+            while gy <= 720 { cg.move(to: CGPoint(x: 0, y: gy)); cg.addLine(to: CGPoint(x: 426, y: gy)); gy += 36 }
+            cg.strokePath()
+            let track = [CGPoint(x: 60, y: 640), CGPoint(x: 120, y: 520), CGPoint(x: 180, y: 430),
+                         CGPoint(x: 240, y: 330), CGPoint(x: 300, y: 230), CGPoint(x: 350, y: 130)]
+            UIColor(red: 1.0, green: 0.48, blue: 0.10, alpha: 0.95).setStroke()
+            cg.setLineWidth(4); cg.setLineCap(.round); cg.setLineJoin(.round)
+            cg.move(to: track[0])
+            for pt in track.dropFirst() { cg.addLine(to: pt) }
+            cg.strokePath()
+            UIColor.white.setFill()
+            cg.fillEllipse(in: CGRect(x: 230, y: 320, width: 20, height: 20))
+            UIColor(red: 1.0, green: 0.48, blue: 0.10, alpha: 1).setFill()
+            cg.fillEllipse(in: CGRect(x: 233.5, y: 323.5, width: 13, height: 13))
+            // Dashboard placeholder.
+            UIColor(red: 0.05, green: 0.06, blue: 0.09, alpha: 1).setFill()
+            cg.fill(CGRect(x: 426, y: 120, width: 854, height: 480))
+            let speed = "42" as NSString
+            speed.draw(at: CGPoint(x: 500, y: 260), withAttributes: [
+                .font: UIFont.systemFont(ofSize: 180, weight: .bold),
+                .foregroundColor: UIColor.white])
+            let gear = "D" as NSString
+            gear.draw(at: CGPoint(x: 1080, y: 300), withAttributes: [
+                .font: UIFont.systemFont(ofSize: 110, weight: .bold),
+                .foregroundColor: UIColor(red: 1.0, green: 0.48, blue: 0.10, alpha: 1)])
+            // Overlay strip.
+            UIColor(red: 0.06, green: 0.08, blue: 0.11, alpha: 1).setFill()
+            cg.fill(CGRect(x: 426, y: 600, width: 854, height: 120))
+            ("42 km/h" as NSString).draw(at: CGPoint(x: 448, y: 618), withAttributes: [
+                .font: UIFont.systemFont(ofSize: 44, weight: .bold), .foregroundColor: UIColor.white])
+            ("档位 D" as NSString).draw(at: CGPoint(x: 676, y: 626), withAttributes: [
+                .font: UIFont.systemFont(ofSize: 30, weight: .semibold),
+                .foregroundColor: UIColor(red: 1.0, green: 0.48, blue: 0.10, alpha: 1)])
+            ("电量 86%" as NSString).draw(at: CGPoint(x: 846, y: 626), withAttributes: [
+                .font: UIFont.systemFont(ofSize: 30, weight: .semibold), .foregroundColor: UIColor.white])
+        }
+    }
+
     static var initialThemeScrollAnchor: String? {
         #if DEBUG
         if let anchor = ProcessInfo.processInfo.environment["MIOS_UI_DEMO_THEME_ANCHOR"] {

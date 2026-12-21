@@ -2,6 +2,14 @@ import SwiftUI
 import Combine
 import MiOSFlasherCore
 
+/// 路测合成视频导出请求（录制 + 主题数据）。
+private struct CompositeExportRequest: Identifiable {
+    let id = UUID()
+    let recording: TelemetryRecording
+    let themeName: String
+    let themeData: Data
+}
+
 /// F6 + W1 + W2 录制 / 回放 / 副仪表 / 路测 GPS 管理页。
 struct TelemetryRecordingsView: View {
     @EnvironmentObject private var model: AppModel
@@ -10,6 +18,8 @@ struct TelemetryRecordingsView: View {
     @StateObject private var locationRecorder = LocationTrackRecorder()
     @State private var recordWithGPS = true
     @State private var selectedRecording: TelemetryRecording?
+    @State private var compositeRecording: TelemetryRecording?
+    @State private var compositeExport: CompositeExportRequest?
     /// 1 s ticker for the "最近采样 Xs 前" age label.
     @State private var ageTicker = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
     @State private var now = Date()
@@ -75,6 +85,16 @@ struct TelemetryRecordingsView: View {
         }
         .sheet(item: $selectedRecording) { recording in
             replayThemePicker(recording)
+        }
+        .sheet(item: $compositeRecording) { recording in
+            compositeThemePicker(recording)
+        }
+        .sheet(item: $compositeExport) { request in
+            RoadTestCompositeExportView(recording: request.recording,
+                                        themeName: request.themeName,
+                                        themeData: request.themeData) {
+                compositeExport = nil
+            }
         }
     }
 
@@ -468,6 +488,12 @@ struct TelemetryRecordingsView: View {
                           compact: true, expand: true) {
                     selectedRecording = recording
                 }
+                if recording.hasGPS {
+                    AppButton(title: "导出路测合成视频", icon: "film.stack", tone: .secondary,
+                              compact: true, expand: true) {
+                        compositeRecording = recording
+                    }
+                }
                 if !recording.isSynthetic {
                     AppButton(title: "删除", icon: "trash", tone: .danger, compact: true, expand: false) {
                         model.deleteTelemetryRecording(recording)
@@ -479,6 +505,66 @@ struct TelemetryRecordingsView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(RoundedRectangle(cornerRadius: Layout.innerRadius, style: .continuous).fill(Palette.surfaceInset))
         .overlay(RoundedRectangle(cornerRadius: Layout.innerRadius, style: .continuous).stroke(Palette.border, lineWidth: 1))
+    }
+
+    private func compositeThemePicker(_ recording: TelemetryRecording) -> some View {
+        ZStack {
+            Palette.bg.ignoresSafeArea()
+            ScrollView {
+                VStack(alignment: .leading, spacing: 12) {
+                    Text("选择合成视频所用主题")
+                        .font(.headline)
+                        .foregroundColor(Palette.text)
+                    Text("地图轨迹 + 仪表帧合成 1280×720 · \(recording.name)")
+                        .font(.caption)
+                        .foregroundColor(Palette.textSecondary)
+                    if AppModel.availableBuiltinThemes.isEmpty && model.localThemeFiles.filter({ $0.isValid }).isEmpty {
+                        MessageBanner(tone: .warning, message: "没有可用主题，请先导入 .ntm 或确认内置主题。")
+                    }
+                    ForEach(AppModel.availableBuiltinThemes) { theme in
+                        AppButton(title: "\(theme.title)（内置）", icon: "film.stack", tone: .accent, filled: true, compact: true) {
+                            openCompositeExport(recording: recording, builtinTheme: theme)
+                        }
+                    }
+                    ForEach(model.localThemeFiles.filter { $0.isValid }) { entry in
+                        AppButton(title: "\(entry.displayName)（本机）", icon: "film.stack", tone: .secondary, compact: true) {
+                            openCompositeExport(recording: recording, file: entry)
+                        }
+                    }
+                    AppButton(title: "取消", icon: "xmark", tone: .neutral) {
+                        compositeRecording = nil
+                    }
+                }
+                .padding(Layout.screenPadding)
+            }
+        }
+    }
+
+    private func openCompositeExport(recording: TelemetryRecording, builtinTheme theme: BuiltinTheme) {
+        guard let url = AppModel.effectiveBuiltinThemeURL(for: theme) else {
+            model.telemetryNotice = "内置 \(theme.title) 主题缺失，无法导出合成视频。"
+            compositeRecording = nil
+            return
+        }
+        loadCompositeTheme(recording: recording, themeName: theme.title, url: url)
+    }
+
+    private func openCompositeExport(recording: TelemetryRecording, file entry: ThemeFileEntry) {
+        loadCompositeTheme(recording: recording, themeName: entry.displayName, url: entry.url)
+    }
+
+    private func loadCompositeTheme(recording: TelemetryRecording, themeName: String, url: URL) {
+        Task {
+            let data = await Task.detached(priority: .userInitiated) { try? Data(contentsOf: url) }.value
+            compositeRecording = nil
+            if let data {
+                compositeExport = CompositeExportRequest(recording: recording,
+                                                         themeName: themeName,
+                                                         themeData: data)
+            } else {
+                model.telemetryNotice = "无法读取主题文件，无法导出合成视频。"
+            }
+        }
     }
 
     private func replayThemePicker(_ recording: TelemetryRecording) -> some View {

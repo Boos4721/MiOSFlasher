@@ -47,6 +47,7 @@ struct ContentView: View {
             #if DEBUG
             SimulatorDebugCapture.shared.runIfRequested()
             TourVideoExportProbe.runIfRequested()
+            RoadTestCompositeProbe.runIfRequested()
             #endif
             model.autoCheckAppUpdateIfNeeded()
             model.autoCheckBundledThemeUpdatesIfNeeded()
