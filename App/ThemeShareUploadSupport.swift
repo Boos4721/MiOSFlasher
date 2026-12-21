@@ -119,14 +119,19 @@ final class ThemeShareUploader: NSObject, URLSessionTaskDelegate, URLSessionData
         request.httpMethod = "POST"
         request.timeoutInterval = 120
         request.setValue(spec.contentType, forHTTPHeaderField: "Content-Type")
-        request.setValue(route.userAgent ?? "MiOSFlasher-iOS/ThemeShare", forHTTPHeaderField: "User-Agent")
+        // 上传头与下载头严格分离：catbox/litterbox 的 WAF 会对非浏览器 UA
+        // 重置 TLS 连接（SSL 错误），上传统一用浏览器兼容头（build39）。
+        for (field, value) in ThemeShareUploadPolicy.requestHeaders() {
+            request.setValue(value, forHTTPHeaderField: field)
+        }
         request.setValue("\(spec.body.count)", forHTTPHeaderField: "Content-Length")
 
         return await withCheckedContinuation { continuation in
             self.continuation = continuation
             let configuration = URLSessionConfiguration.ephemeral
             configuration.timeoutIntervalForRequest = 120
-            configuration.timeoutIntervalForResource = 180
+            configuration.timeoutIntervalForResource = 240
+            configuration.waitsForConnectivity = true
             configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
             let session = URLSession(configuration: configuration, delegate: self, delegateQueue: .main)
             self.session = session
@@ -163,7 +168,7 @@ final class ThemeShareUploader: NSObject, URLSessionTaskDelegate, URLSessionData
             if error.domain == NSURLErrorDomain && error.code == NSURLErrorCancelled {
                 finish(.failure(.cancelled))
             } else {
-                finish(.failure(.transport(error.localizedDescription)))
+                finish(.failure(.transport(Self.transportReason(error))))
             }
         } else {
             finish(ShareUploadResponse.validate(route: route, statusCode: status, body: body,
@@ -172,6 +177,26 @@ final class ThemeShareUploader: NSObject, URLSessionTaskDelegate, URLSessionData
         session.invalidateAndCancel()
         self.session = nil
         self.task = nil
+    }
+
+    /// 传输层错误的人话说明（区分 TLS 重置 / 连接中断 / 超时 / 无网络），
+    /// 便于用户判断是主机拦截还是本地网络问题。
+    private static func transportReason(_ error: NSError) -> String {
+        guard error.domain == NSURLErrorDomain else { return error.localizedDescription }
+        switch error.code {
+        case NSURLErrorSecureConnectionFailed:
+            return "TLS 连接被服务器重置（主机拦截或网络中间设备）"
+        case NSURLErrorNetworkConnectionLost:
+            return "连接中途中断"
+        case NSURLErrorTimedOut:
+            return "连接超时"
+        case NSURLErrorNotConnectedToInternet:
+            return "设备无网络连接"
+        case NSURLErrorCannotConnectToHost, NSURLErrorCannotFindHost, NSURLErrorDNSLookupFailed:
+            return "无法连接服务器（DNS/网络不可达）"
+        default:
+            return error.localizedDescription
+        }
     }
 
     private func finish(_ result: Result<URL, ShareUploadError>) {

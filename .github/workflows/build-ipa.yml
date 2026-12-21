@@ -16,7 +16,7 @@ permissions:
 
 env:
   APP_VERSION: "1.6.2"
-  BUILD_NUMBER: "38"
+  BUILD_NUMBER: "39"
 
 jobs:
   build:

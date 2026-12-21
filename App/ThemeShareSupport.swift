@@ -85,15 +85,21 @@ extension AppModel {
         guard url.scheme?.lowercased() == "https" else {
             return .failure(ShareImportFailure(message: ThemeShareDownloadError.insecureScheme(url.scheme ?? "unknown").message))
         }
-        let userAgents = [ThemeShareDownloadPolicy.userAgent, ThemeShareDownloadPolicy.fallbackUserAgent]
+        // UA 链：下载器 UA → curl 兜底 UA → 浏览器 UA。catbox 系 CDN 对
+        // 部分 UA 做 TLS 重置（传输失败），filebin 对浏览器 UA 返回 HTML，
+        // 两种失败都换下一个 UA 重试，三种 UA 覆盖两类主机行为。
+        let userAgents = [ThemeShareDownloadPolicy.userAgent,
+                          ThemeShareDownloadPolicy.fallbackUserAgent,
+                          ThemeShareUploadPolicy.userAgent]
         for (attempt, userAgent) in userAgents.enumerated() {
             switch await performSharedDownload(url: url, userAgent: userAgent, expectedSHA256: expectedSHA256) {
             case .success(let outcome):
                 return .success(outcome)
             case .failure(let failure):
                 let isHTML = failure.message == ThemeShareDownloadError.htmlResponse.message
-                if isHTML && attempt == 0 {
-                    self.log("[WARN] \(url.host ?? "") 返回网页，换兜底下载器标识重试")
+                let isTransport = failure.message.hasPrefix("下载失败")
+                if (isHTML || isTransport) && attempt < userAgents.count - 1 {
+                    self.log("[WARN] \(url.host ?? "") \(isHTML ? "返回网页" : "传输失败")，换下载标识重试（\(attempt + 2)/\(userAgents.count)）")
                     continue
                 }
                 return .failure(failure)
@@ -297,7 +303,7 @@ extension AppModel {
         shareUploadAssetID = asset.id
         shareUploading = true
         shareUploadStates = Dictionary(uniqueKeysWithValues: candidates.map { ($0, .pending) })
-        log("开始上传主题到匿名直链主机: \(asset.uploadFileName)（\(asset.sizeLabel)）· 线路: \(route?.title ?? (redundant ? "自动冗余（catbox+filebin 同时上传，失败回退 uguu）" : "自动（catbox → filebin → uguu）"))")
+        log("开始上传主题到匿名直链主机: \(asset.uploadFileName)（\(asset.sizeLabel)）· 线路: \(route?.title ?? (redundant ? "自动冗余（catbox+litterbox 同时上传，不足两条继续 filebin/uguu）" : "自动（catbox → litterbox → filebin → uguu）"))")
         Task { @MainActor in
             var successes: [(route: ShareRoute, url: URL)] = []
             var failures: [String] = []
@@ -309,15 +315,29 @@ extension AppModel {
                 self.shareUploadStates[candidate] = .uploading(0)
                 let uploader = ThemeShareUploader()
                 self.shareUploaders.append(uploader)
-                let result = await uploader.upload(route: candidate,
+                var result: Result<URL, ShareUploadError> = .failure(.cancelled)
+                for attempt in 1...ShareUploadRetryPolicy.maxAttempts {
+                    result = await uploader.upload(route: candidate,
                                                    fileName: asset.uploadFileName,
                                                    data: asset.data) { fraction in
-                    Task { @MainActor [weak self] in
-                        guard let self, self.shareUploadGeneration == generation else { return }
-                        if case .uploading = self.shareUploadStates[candidate] {
-                            self.shareUploadStates[candidate] = .uploading(fraction)
+                        Task { @MainActor [weak self] in
+                            guard let self, self.shareUploadGeneration == generation else { return }
+                            if case .uploading = self.shareUploadStates[candidate] {
+                                self.shareUploadStates[candidate] = .uploading(fraction)
+                            }
                         }
                     }
+                    guard self.shareUploadGeneration == generation else { return .failure(.cancelled) }
+                    if case .failure(let error) = result,
+                       error.isRetryable,
+                       attempt < ShareUploadRetryPolicy.maxAttempts {
+                        self.log("[WARN] \(candidate.title) 上传失败（\(error.message(route: candidate, willFallback: false))），\(ShareUploadRetryPolicy.delaySeconds) 秒后重试")
+                        self.shareUploadStates[candidate] = .uploading(0)
+                        try? await Task.sleep(nanoseconds: ShareUploadRetryPolicy.delaySeconds * 1_000_000_000)
+                        guard self.shareUploadGeneration == generation else { return .failure(.cancelled) }
+                        continue
+                    }
+                    break
                 }
                 guard self.shareUploadGeneration == generation else { return .failure(.cancelled) }
                 switch result {
@@ -364,8 +384,10 @@ extension AppModel {
                 for (candidate, result) in pairResults {
                     record(candidate, result, willFallback: true)
                 }
-                if successes.isEmpty && !cancelled {
-                    record(.uguu, await runRoute(.uguu, willFallback: false), willFallback: false)
+                // 双链未凑满两条成功时，继续顺序尝试其余线路补齐备用链。
+                for candidate in ShareRoute.autoOrder where !ShareRoute.redundantPair.contains(candidate) {
+                    if successes.count >= 2 || cancelled { break }
+                    record(candidate, await runRoute(candidate, willFallback: true), willFallback: true)
                 }
             } else {
                 for (index, candidate) in candidates.enumerated() {
@@ -386,6 +408,7 @@ extension AppModel {
                 successes.first(where: { $0.route == route })
             }).first else {
                 self.shareUploadError = failures.isEmpty ? "上传失败" : "上传失败：\n" + failures.joined(separator: "\n")
+                    + "\n可尝试：切换网络（Wi-Fi / 蜂窝）后重试，或稍后再试；也可改用「粘贴直链」分享。"
                 self.log("[ERR] \(self.shareUploadError ?? "上传失败")")
                 return
             }

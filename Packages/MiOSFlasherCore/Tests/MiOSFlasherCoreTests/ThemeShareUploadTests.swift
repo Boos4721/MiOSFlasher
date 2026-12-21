@@ -4,9 +4,9 @@ import XCTest
 final class ThemeShareUploadTests: XCTestCase {
     func testShareRouteDefinitions() {
         // build35：litterbox（500/412）与 0x0.st（停服）已移除；catbox + filebin + uguu（短时效兜底）
-        XCTAssertEqual(ShareRoute.autoOrder, [.catbox, .filebin, .uguu])
-        XCTAssertEqual(ShareRoute.redundantPair, [.catbox, .filebin])
-        XCTAssertEqual(ShareRoute.allCases.count, 3)
+        XCTAssertEqual(ShareRoute.autoOrder, [.catbox, .litterbox, .filebin, .uguu])
+        XCTAssertEqual(ShareRoute.redundantPair, [.catbox, .litterbox])
+        XCTAssertEqual(ShareRoute.allCases.count, 4)
         XCTAssertEqual(ShareRoute.catbox.endpointURL.absoluteString, "https://catbox.moe/user/api.php")
         XCTAssertEqual(ShareRoute.catbox.expectedHost, "files.catbox.moe")
         XCTAssertEqual(ShareRoute.filebin.expectedHost, "filebin.net")
@@ -24,9 +24,12 @@ final class ThemeShareUploadTests: XCTestCase {
         XCTAssertEqual(ShareRoute.uguu.endpointURL.absoluteString, "https://uguu.se/upload")
         XCTAssertTrue(ShareRoute.uguu.expiryNote.contains("3 小时"))
         XCTAssertTrue(ShareRoute.uguu.expiryNote.contains("未验证国内可达"))
-        XCTAssertNil(ShareRoute.catbox.userAgent)
-        XCTAssertNil(ShareRoute.filebin.userAgent)
-        XCTAssertNil(ShareRoute.uguu.userAgent)
+        // 上传头与下载头分离：上传必须用浏览器兼容 UA（catbox/litterbox
+        // 的 WAF 对非浏览器 UA 做 TLS 重置），下载用下载器 UA。
+        let uploadHeaders = ThemeShareUploadPolicy.requestHeaders()
+        XCTAssertTrue(uploadHeaders["User-Agent"]?.contains("Mozilla") == true)
+        XCTAssertFalse(uploadHeaders["User-Agent"]?.contains("curl") == true)
+        XCTAssertNotEqual(ThemeShareUploadPolicy.userAgent, ThemeShareDownloadPolicy.userAgent)
     }
 
     func testFilebinRequestConstruction() {
@@ -90,13 +93,20 @@ final class ThemeShareUploadTests: XCTestCase {
     }
 
     func testLegacyHistoryRouteDecodesTolerantly() throws {
-        // build35 前的历史条目含 litterbox 线路：整表不得丢失，未知线路降级为 nil
+        // build35 前的历史条目含 litterbox 线路（build39 已重新加入该线路）：
+        // 整表不得丢失，线路正常解码；真正未知线路降级为 nil
         let legacy = """
         [{"id":"11111111-2222-3333-4444-555555555555","themeName":"旧主题","route":"litterbox","url":"https://litter.catbox.moe/old.ntm","sha256":null,"createdAt":0,"expiryNote":"litterbox 临时保存 · 72 小时后自动过期"}]
         """
         let entries = try JSONDecoder().decode([ShareHistoryEntry].self, from: Data(legacy.utf8))
         XCTAssertEqual(entries.count, 1)
-        XCTAssertNil(entries.first?.route)
+        XCTAssertEqual(entries.first?.route, .litterbox)
+        let unknown = """
+        [{"id":"11111111-2222-3333-4444-555555555555","themeName":"旧主题","route":"0x0","url":"https://0x0.st/old.ntm","sha256":null,"createdAt":0,"expiryNote":"旧线路"}]
+        """
+        let unknownEntries = try JSONDecoder().decode([ShareHistoryEntry].self, from: Data(unknown.utf8))
+        XCTAssertEqual(unknownEntries.count, 1)
+        XCTAssertNil(unknownEntries.first?.route)
         XCTAssertEqual(entries.first?.url, "https://litter.catbox.moe/old.ntm")
         XCTAssertEqual(entries.first?.expiryNote, "litterbox 临时保存 · 72 小时后自动过期")
     }
@@ -321,5 +331,42 @@ final class ThemeShareHistoryTests: XCTestCase {
             return XCTFail("history deep link must parse")
         }
         XCTAssertEqual(payload.altURLs, [alt])
+    }
+
+    func testLitterboxRouteSpec() {
+        let spec = ShareUploadRequestBuilder.spec(route: .litterbox, fileName: "theme-x.ntm", data: Data([0x4E, 0x54, 0x4D, 0x31]))
+        XCTAssertEqual(spec.url.absoluteString, "https://litterbox.catbox.moe/resources/internals/api.php")
+        XCTAssertTrue(spec.contentType.hasPrefix("multipart/form-data; boundary="))
+        let body = String(decoding: spec.body, as: UTF8.self)
+        XCTAssertTrue(body.contains("name=\"reqtype\""))
+        XCTAssertTrue(body.contains("name=\"time\""))
+        XCTAssertTrue(body.contains("72h"))
+        XCTAssertTrue(body.contains("name=\"fileToUpload\"; filename=\"theme-x.ntm\""))
+        // 响应校验：litter.catbox.moe 直链通过，其他域名拒绝。
+        XCTAssertEqual(ShareUploadResponse.validate(route: .litterbox, statusCode: 200, body: "https://litter.catbox.moe/abc123.ntm"),
+                       .success(URL(string: "https://litter.catbox.moe/abc123.ntm")!))
+        XCTAssertEqual(ShareUploadResponse.validate(route: .litterbox, statusCode: 200, body: "https://files.catbox.moe/abc123.ntm"),
+                       .failure(.wrongHost(expected: "litter.catbox.moe", actual: "files.catbox.moe")))
+        XCTAssertTrue(ShareDownloadHostPolicy.isKnownShareHost("litter.catbox.moe"))
+    }
+
+    func testMultipartBoundaryIsRandomPerUpload() {
+        let data = Data([0x01, 0x02])
+        let a = ShareUploadRequestBuilder.spec(route: .catbox, fileName: "x.ntm", data: data)
+        let b = ShareUploadRequestBuilder.spec(route: .catbox, fileName: "x.ntm", data: data)
+        XCTAssertNotEqual(a.contentType, b.contentType)
+        XCTAssertTrue(a.contentType.contains("MiOSFlasherBoundary"))
+    }
+
+    func testFilebin507MessageAndRetryable() {
+        let error = ShareUploadError.httpStatus(507)
+        XCTAssertTrue(error.message(route: .filebin, willFallback: true).contains("服务端存储不足"))
+        XCTAssertTrue(error.isRetryable)
+        XCTAssertTrue(ShareUploadError.transport("TLS 连接被服务器重置").isRetryable)
+        XCTAssertTrue(ShareUploadError.httpStatus(503).isRetryable)
+        XCTAssertFalse(ShareUploadError.httpStatus(404).isRetryable)
+        XCTAssertFalse(ShareUploadError.cancelled.isRetryable)
+        XCTAssertFalse(ShareUploadError.wrongHost(expected: "a", actual: "b").isRetryable)
+        XCTAssertEqual(ShareUploadRetryPolicy.maxAttempts, 2)
     }
 }

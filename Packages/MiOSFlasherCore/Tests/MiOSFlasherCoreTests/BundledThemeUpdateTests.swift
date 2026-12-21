@@ -30,10 +30,10 @@ final class BundledThemeUpdateTests: XCTestCase {
 
     private func manifestJSON(name: String = "pure_minimal",
                               title: String = "简约 · pure_minimal",
-                              version: String = "20261221-735600",
-                              size: Int = 735600,
-                              sha256: String = "18263087a0216a206cbb0f2ff555db560248853961ad2b35938cb0e25f1bf7ce",
-                              crc32: String = "0x7cb7b9b3",
+                              version: String = "20261221-750496",
+                              size: Int = 750496,
+                              sha256: String = "8ca56f1b72e65a161e14ef63ac48978f47cd2e77d29930df1e4d1dd66ccafe1f",
+                              crc32: String = "0x10f42746",
                               url: String = "https://raw.githubusercontent.com/Boos4721/MiOSFlasher/main/builtin-themes/pure_minimal.ntm") -> Data {
         let json = """
         {
@@ -55,11 +55,11 @@ final class BundledThemeUpdateTests: XCTestCase {
         let manifest = try repoManifest()
         XCTAssertEqual(manifest.name, "pure_minimal")
         XCTAssertEqual(manifest.title, "简约 · pure_minimal")
-        XCTAssertEqual(manifest.version, "20261221-735600")
-        XCTAssertEqual(manifest.size, 735600)
-        XCTAssertEqual(manifest.sha256, "18263087a0216a206cbb0f2ff555db560248853961ad2b35938cb0e25f1bf7ce")
-        XCTAssertEqual(manifest.crc32, "0x7cb7b9b3")
-        XCTAssertEqual(manifest.crc32Value, 0x7CB7_B9B3)
+        XCTAssertEqual(manifest.version, "20261221-750496")
+        XCTAssertEqual(manifest.size, 750496)
+        XCTAssertEqual(manifest.sha256, "8ca56f1b72e65a161e14ef63ac48978f47cd2e77d29930df1e4d1dd66ccafe1f")
+        XCTAssertEqual(manifest.crc32, "0x10f42746")
+        XCTAssertEqual(manifest.crc32Value, 0x10F4_2746)
         XCTAssertEqual(manifest.url.absoluteString,
                        "https://raw.githubusercontent.com/Boos4721/MiOSFlasher/main/builtin-themes/pure_minimal.ntm")
 
@@ -156,12 +156,12 @@ final class BundledThemeUpdateTests: XCTestCase {
         let manifest = try repoManifest()
         let package = try BundledThemeUpdateVerifier.verify(data: data, manifest: manifest)
         XCTAssertEqual(package.slug, "pure_minimal")
-        XCTAssertEqual(package.totalBytes, 735600)
+        XCTAssertEqual(package.totalBytes, 750496)
 
         // 大小不一致 → 硬拒绝
         XCTAssertThrowsError(try BundledThemeUpdateVerifier.verify(data: data.dropLast(), manifest: manifest)) { error in
             XCTAssertEqual(error as? BundledThemeUpdateVerificationError,
-                           .sizeMismatch(expected: 735600, actual: 735599))
+                           .sizeMismatch(expected: 750496, actual: 750495))
         }
 
         // 内容被改动（即使大小一致）→ SHA-256 硬拒绝
@@ -186,7 +186,7 @@ final class BundledThemeUpdateTests: XCTestCase {
                                             url: manifest.url)
         XCTAssertThrowsError(try BundledThemeUpdateVerifier.verify(data: data, manifest: wrongCRC)) { error in
             XCTAssertEqual(error as? BundledThemeUpdateVerificationError,
-                           .crc32Mismatch(expected: "0x00000000", actual: "0x7cb7b9b3"))
+                           .crc32Mismatch(expected: "0x00000000", actual: "0x10f42746"))
         }
 
         // 大小/SHA-256/CRC32 都对，但不是合法 NTM 包 → 拒绝
@@ -296,7 +296,7 @@ final class BundledThemeUpdateTests: XCTestCase {
         let manifest = try repoManifest()
         let bad = BundledThemeManifest(name: manifest.name,
                                        title: manifest.title,
-                                       version: "20261222-735600",
+                                       version: "20261222-750496",
                                        size: manifest.size,
                                        sha256: String(repeating: "0", count: 64),
                                        crc32: manifest.crc32,
@@ -334,7 +334,7 @@ final class BundledThemeUpdateTests: XCTestCase {
         // 新版本（不同 version）仍会提示
         let newer = BundledThemeManifest(name: manifest.name,
                                          title: manifest.title,
-                                         version: "20261223-735600",
+                                         version: "20261223-750496",
                                          size: manifest.size,
                                          sha256: String(repeating: "2", count: 64),
                                          crc32: manifest.crc32,
@@ -363,10 +363,10 @@ final class BundledThemeUpdateTests: XCTestCase {
         let themePrefs = BundledThemeUpdatePreferences(defaults: defaults)
         let manifest = BundledThemeManifest(name: "pure_minimal",
                                             title: "简约 · pure_minimal",
-                                            version: "20261222-735600",
-                                            size: 735600,
+                                            version: "20261222-750496",
+                                            size: 750496,
                                             sha256: String(repeating: "a", count: 64),
-                                            crc32: "0x7cb7b9b3",
+                                            crc32: "0x10f42746",
                                             url: BundledThemeUpdateEndpoint.assetURL(name: "pure_minimal"))
         themePrefs.ignore(version: manifest.version, for: "pure_minimal")
         XCTAssertEqual(themePrefs.promptPolicy(for: manifest, effectiveSHA256: String(repeating: "b", count: 64)),

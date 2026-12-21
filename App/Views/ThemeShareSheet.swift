@@ -4,7 +4,7 @@ import PhotosUI
 import MiOSFlasherCore
 
 /// W3 / build32 主题分享面板：
-/// - 分享模式：匿名直链上传生成二维码（catbox / filebin / uguu，自动模式冗余双链）、粘贴直链生成二维码、最近分享历史；
+/// - 分享模式：匿名直链上传生成二维码（catbox / litterbox / filebin / uguu，自动模式冗余双链）、粘贴直链生成二维码、最近分享历史；
 /// - 接收模式：扫码 / 粘贴深链 → HTTPS 下载（1088 KB 上限）→ NTM1 校验 + SHA-256 比对 → 显式确认导入。
 /// 永不自动启用或刷写。
 struct ThemeShareSheet: View {
@@ -225,7 +225,7 @@ struct ThemeShareSheet: View {
 
             routePicker
             MessageBanner(tone: .warning,
-                          message: "上传到匿名公共直链主机，无需账号；任何拿到链接的人都能下载。匿名主机可能随时删除文件：catbox 标注永久保存、filebin 6 天过期、uguu 约 3 小时过期（短时效 · 未验证国内可达）。",
+                          message: "上传到匿名公共直链主机，无需账号；任何拿到链接的人都能下载。匿名主机可能随时删除文件：catbox 标注永久保存、litterbox 72 小时过期、filebin 6 天过期、uguu 约 3 小时过期（短时效 · 未验证国内可达）。",
                           title: "诚实说明")
 
             if model.shareUploading || !model.shareUploadStates.isEmpty {
@@ -265,7 +265,7 @@ struct ThemeShareSheet: View {
                 .foregroundColor(Palette.text)
             routeOptionRow(route: nil,
                            title: "自动",
-                           subtitle: "catbox + filebin 冗余上传互为备用，失败回退 uguu",
+                           subtitle: "catbox + litterbox 冗余上传互为备用，不足两条继续 filebin / uguu",
                            selected: routeSelection == nil)
             if routeSelection == nil {
                 Toggle(isOn: $model.shareRedundantUpload) {
@@ -273,7 +273,7 @@ struct ThemeShareSheet: View {
                         Text("冗余上传（双链备用）")
                             .font(.caption.weight(.semibold))
                             .foregroundColor(Palette.text)
-                        Text("同时上传 catbox 与 filebin，二维码带主链 + 备用链；接收端任一链可用即可导入。关闭则按 catbox → filebin → uguu 顺序回退。")
+                        Text("同时上传 catbox 与 litterbox，二维码带主链 + 备用链；接收端任一链可用即可导入。不足两条成功时自动继续 filebin / uguu。关闭则按 catbox → litterbox → filebin → uguu 顺序回退。")
                             .font(.caption2)
                             .foregroundColor(Palette.textSecondary)
                             .fixedSize(horizontal: false, vertical: true)
