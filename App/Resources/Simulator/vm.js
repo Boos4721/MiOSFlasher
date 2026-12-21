@@ -345,6 +345,7 @@ class NtmVM {
     this.bootCompleted = false;
     this.lastBootRequest = 0; this.lastBootSkip = 0;
     this.lastSetEditPulse = 0; this.editPulseFrame = 0;
+    this.editPulsePhase = 0; this.pendingEditPulse = false; this.editLevelLatched = false;
     this.wasCharging = 0; this.chargeTime = 0;
     this.pwrCurve = new Float64Array(96); this.pwrCurveHead = 0;
     this.musicTitle = '60%的日常 · 街区混音'; this.musicArtist = 'Random Play · 磁带电台';
@@ -391,13 +392,23 @@ class NtmVM {
     this.reg.fill(0); this.state.fill(0); this.chargeState.fill(0); this.popupState.fill(0); this.arg.fill(0);
     this.bootActive = 0; this.bootTime = 0; this.wasCharging = 0; this.chargeTime = 0;
   }
-  applySettingsOpts(opts) {
+  applySettingsOpts(opts, modalProg) {
     if (!opts) return;
     if (this.editPulseFrame > 0) {
       // Pulse is held for exactly one rendered frame; drop it before re-applying level/last state.
       this.editPulseFrame = 0;
       this.setEdit = 0;
     }
+    // Edit-pulse re-arm: a pulse is one high frame followed by one forced
+    // low frame. While the editing level stays high after that, the level
+    // is latched low so its resumption cannot fake a second rising edge;
+    // the latch clears when the level drops. Every pulse token therefore
+    // yields exactly one EXT_SET_EDIT rising edge for themes that trigger
+    // on it (accent/appearance piggybacks), including wheel ticks inside
+    // an edit session. The low frame cannot double-fire value-watch
+    // themes: the watch prev is stored on the pulse frame itself.
+    let pulseLowFrame = false;
+    if (this.editPulsePhase === 1) { pulseLowFrame = true; this.editPulsePhase = 0; this.editLevelLatched = true; }
     if (opts.setCat !== undefined) {
       const cat = Math.max(0, Math.min(3, Math.floor(Number(opts.setCat) || 0)));
       if (cat !== this.setCat) { this.setCat = cat; this.setEdit = 0; }
@@ -425,9 +436,24 @@ class NtmVM {
         if (pulse > 0) {
           const pcat = Math.max(0, Math.min(3, this.setCat));
           const pcnt = SET_CAT_COUNT[pcat];
-          if (pcnt > 0) { this.setEdit = 1; this.editPulseFrame = 1; }
+          if (pcnt > 0) {
+            // Only the settings modal program consumes edit pulses. If the
+            // canvas is not on the settings page, queue the pulse instead
+            // of dropping it on a cockpit frame.
+            if (modalProg === NTM.PROG_MODAL_SET) { this.setEdit = 1; this.editPulseFrame = 1; this.editPulsePhase = 1; }
+            else this.pendingEditPulse = true;
+          }
         }
       }
+    }
+    if (this.pendingEditPulse && modalProg === NTM.PROG_MODAL_SET && this.editPulsePhase === 0 && !pulseLowFrame) {
+      this.pendingEditPulse = false;
+      this.setEdit = 1; this.editPulseFrame = 1; this.editPulsePhase = 1;
+    }
+    if (pulseLowFrame) this.setEdit = 0;
+    else if (this.editLevelLatched && this.editPulsePhase === 0) {
+      if (opts.setEdit !== undefined && Number(opts.setEdit) < 0.5) this.editLevelLatched = false;
+      else this.setEdit = 0;
     }
     if (opts.setVals !== undefined && opts.setVals && typeof opts.setVals === 'object') {
       this.setVals = SET_VALS_DEFAULT.slice();
@@ -1470,7 +1496,7 @@ class NtmVM {
     const modalProg = (opts.modal === undefined ? null : opts.modal);
     const cardAnim = opts.cardAnim !== undefined ? opts.cardAnim : 1;
     this.lastOps = 0;
-    this.applySettingsOpts(opts);
+    this.applySettingsOpts(opts, modalProg);
     this.gfx.beginFrame();
     if (opts.powerOff) {
       // 关机：黑屏待机，不执行任何主题程序。

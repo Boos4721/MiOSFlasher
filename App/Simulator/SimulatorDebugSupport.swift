@@ -498,7 +498,7 @@ final class SimulatorDebugCapture {
             (19, "exit_settings")
         ]
         let dt = 1.0 / 30.0
-        return rows.map { item in
+        var sequences = rows.map { item in
             let indexInCategory = item.row - 14
             var base = ThemeSimulatorState.cockpitDefault
             // 夜间配色（EXT281=0）下 主题风格→外观 切换才有明显明暗切换。
@@ -525,6 +525,43 @@ final class SimulatorDebugCapture {
                 CaptureStep(name: "\(prefix)_cockpit_after", state: afterCockpit, frames: 5, dt: dt),
             ])
         }
+        // Regression: panel tap while canvas is on cockpit (pulse queued
+        // until the settings modal opens), then open settings.
+        var panelBase = ThemeSimulatorState.cockpitDefault
+        panelBase.weatherFlag = 0
+        panelBase.weatherType = 1
+        panelBase.settings = ThemeSimulatorSettingsState(category: 3, rowInCategory: 0, editing: false, values: [:])
+        var panelTap = panelBase
+        panelTap.setCurrentSettingsValue(1)
+        var panelOpen = panelTap
+        panelOpen.dockPage = .settings
+        sequences.append(Sequence(name: "settings_panel_from_cockpit", steps: [
+            CaptureStep(name: "settings_panel_cockpit_before", state: panelBase, frames: 5, dt: dt),
+            CaptureStep(name: "settings_panel_tap_cockpit", state: panelTap, frames: 3, dt: dt,
+                        note: "value+pulse while modal closed"),
+            CaptureStep(name: "settings_panel_open_after", state: panelOpen, frames: 6, dt: dt,
+                        note: "queued pulse fires on modal open"),
+        ]))
+        // Regression: wheel ticks inside an edit session step once per tick.
+        var editBase = ThemeSimulatorState.cockpitDefault
+        editBase.weatherFlag = 0
+        editBase.weatherType = 1
+        editBase.dockPage = .settings
+        editBase.settings = ThemeSimulatorSettingsState(category: 3, rowInCategory: 3, editing: false, values: [:])
+        var editEnter = editBase
+        editEnter.settings.setEditing(true)
+        editEnter.sendSettingsEditPulse()
+        var editTick1 = editEnter
+        editTick1.cycleCurrentSettingsValue(by: 1)
+        var editTick2 = editTick1
+        editTick2.cycleCurrentSettingsValue(by: 1)
+        sequences.append(Sequence(name: "settings_edit_session_wheel", steps: [
+            CaptureStep(name: "settings_edit_before", state: editBase, frames: 6, dt: dt),
+            CaptureStep(name: "settings_edit_enter", state: editEnter, frames: 4, dt: dt),
+            CaptureStep(name: "settings_edit_tick1", state: editTick1, frames: 4, dt: dt),
+            CaptureStep(name: "settings_edit_tick2", state: editTick2, frames: 4, dt: dt),
+        ]))
+        return sequences
     }
 
     private func tourSteps(scene: PreviewTourScene,

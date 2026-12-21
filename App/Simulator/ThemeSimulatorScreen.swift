@@ -2158,8 +2158,26 @@ struct ThemeSimulatorScreen: View {
         state = next
     }
 
+    /// 设置面板的任何操作都先把画布切到设置页：主题的设置程序
+    /// （PROG_MODAL_SET）只在设置页打开时运行，脉冲与数值变化在
+    /// 驾驶舱帧上会被吞掉，表现为日夜/色调切不动。
+    private func ensureSettingsPageOpen(_ next: inout ThemeSimulatorState) {
+        guard next.effectiveDockPage != .settings else { return }
+        if let entry = next.dockEntries.first(where: { $0.kind == .settings }) {
+            if let index = next.dockEntries.firstIndex(where: { $0.id == entry.id }) {
+                next.dockCursor = index
+            }
+            next.openDockEntry(id: entry.id)
+        } else {
+            next.dockPage = .settings
+            next.naviMode = false
+            next.menuPopT = 0
+        }
+    }
+
     private func updateSettings(_ transform: (inout ThemeSimulatorSettingsState) -> Void) {
         var next = state
+        ensureSettingsPageOpen(&next)
         transform(&next.settings)
         state = next
     }
@@ -2174,6 +2192,7 @@ struct ThemeSimulatorScreen: View {
         guard state.settings.hasRow else { return }
         if tour.status == .playing { tour.pauseForInteraction() }
         var next = state
+        ensureSettingsPageOpen(&next)
         next.sendSettingsEditPulse()
         state = next
         let row = next.settings.globalRow
@@ -2189,6 +2208,7 @@ struct ThemeSimulatorScreen: View {
         // 改值同时发送确认脉冲：主题靠 EXT_SET_EDIT 上升沿触发搭载行
         // 动作（主/副色调、外观、胎压），只改固件值色调不会动。
         var next = state
+        ensureSettingsPageOpen(&next)
         next.setCurrentSettingsValue(value)
         state = next
         showEditPulseFeedback()
@@ -2196,6 +2216,7 @@ struct ThemeSimulatorScreen: View {
 
     private func cycleSettingValue(by delta: Int) {
         var next = state
+        ensureSettingsPageOpen(&next)
         next.cycleCurrentSettingsValue(by: delta)
         state = next
         showEditPulseFeedback()
