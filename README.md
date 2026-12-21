@@ -103,7 +103,35 @@ Release 说明里会标注该版本对应的上游固件版本与资产 SHA-256�
 
 ---
 
-## 🎛️ 模拟器：日夜默认 / A/B 对比 / 演示
+
+## 📖 详细说明（点击展开）
+## 📜 免责声明
+
+本项目是对公开 APK 的协议级互操作实现，不含任何厂商私有密钥或后端服务。刷机、改主题可能造成仪表无法启动或车辆功能异常，风险自负；请勿在行车状态下操作（主题服务本身也有行车锁）。
+
+原 Android 项目与固件版权归其作者所有。Release 中的固件与主题资产来自上游对应版本的 Release，版本号与哈希见各 Release 说明。
+
+## ❤️ 赞赏支持
+
+如果这个项目对你有帮助，欢迎赞赏支持维护：
+
+- **EVM 通用链地址**：`0xe7308b335feD762e57d557c2A9c825d29732D17A`
+
+支持所有 EVM 兼容链（Ethereum / BSC / Polygon / Arbitrum / Base 等），请确认网络与资产后再转账。
+
+## 🙏 致谢
+
+- iOS 原版作者：[Wwwht123](https://github.com/Wwwht123/mios-flasher-ios)
+- 固件与主题上游：[ampm801031-ux](https://github.com/ampm801031-ux/ninebot-tft-miui-firmware)
+- 本仓库维护：**Boos4721**
+
+## 📄 许可证
+
+本仓库新增代码以 MIT 许可证发布（见 [LICENSE](LICENSE)）；上游代码与资产的权利归其原作者所有，详见 [NOTICE](NOTICE)。
+
+<details>
+<summary><b>🎛️ 模拟器详解（日夜 / 档位 / 底栏 / 预设 / A/B / 演示视频）</b></summary>
+
 
 ### EXT281 日夜默认（N1）
 - 打开模拟器时 EXT281 默认跟随手机本地时间：**19:00–07:00 为夜间（0）**，其余时间白天（1）。
@@ -165,7 +193,12 @@ Release 说明里会标注该版本对应的上游固件版本与资产 SHA-256�
 
 ---
 
-## 🔍 刷前车辆体检（N3）
+
+</details>
+
+<details>
+<summary><b>🔍 刷前车辆体检</b></summary>
+
 
 在以下操作确认前运行只读体检（`VehicleHealthSupport.swift` + Core `VehicleHealthCheck.swift`）：
 
@@ -193,7 +226,12 @@ Release 说明里会标注该版本对应的上游固件版本与资产 SHA-256�
 
 ---
 
-## 🎮 画布手势与输入注入
+
+</details>
+
+<details>
+<summary><b>🎮 画布手势与输入注入</b></summary>
+
 
 ### 画布手势（F10）
 - **上下拖动**：向上加速 / 向下刹车，带平滑惯性（加速 48 km/h/s、刹车 96 km/h/s；240pt 拖动约对应 0–120 km/h 全量程）。
@@ -221,7 +259,12 @@ Release 说明里会标注该版本对应的上游固件版本与资产 SHA-256�
 
 ---
 
-## 📤 分享主题（build32）
+
+</details>
+
+<details>
+<summary><b>📤 分享主题（上传线路 / 二维码）</b></summary>
+
 
 纯主题分享，完全在 App 内完成，无需账号；不提供局域网传输 / 本地 HTTP 服务，接收端始终只走 HTTPS。
 
@@ -257,7 +300,12 @@ Release 说明里会标注该版本对应的上游固件版本与资产 SHA-256�
 - 卡片动作：**保存到相册**（仅申请相册添加权限）、**系统分享**（深链 + 卡片图片）、**复制链接**（`miosflasher://theme?...` 深链）、**复制直链**（HTTPS 直链）。
 - 二维码内容为 `miosflasher://theme?url=<enc>&sha256=<hex>&name=<enc>`；接收方校验 SHA-256 与 NTM1 后仍需手动确认导入。
 
-## 🔗 深链与二维码格式（W3 + build32）
+
+</details>
+
+<details>
+<summary><b>🔗 深链与二维码格式</b></summary>
+
 
 - 深链格式：`miosflasher://theme?url=<enc>&sha256=<hex>&name=<enc>`
   - `url`（必填）：目标 `.ntm` 的 HTTPS 直链（需百分号编码）；
@@ -270,7 +318,12 @@ Release 说明里会标注该版本对应的上游固件版本与资产 SHA-256�
 
 ---
 
-## 📈 遥测录制 / 回放 / 副仪表（诚实限制）
+
+</details>
+
+<details>
+<summary><b>📈 遥测录制 / 回放 / 副仪表</b></summary>
+
 
 - **只读探测管线（F6）**：连接并认证车辆后，先对候选寄存器表（车速、档位、电量、转向/双闪/大灯、充电、电压、电机温度、里程、小计里程）逐个做普通读取探测，记录应答者清单；之后录制/实时模式只轮询已验证的寄存器。**任何模式下都绝不写入车辆寄存器。**
 - **录制**：时间线 JSON（带时间戳采样 + 已验证寄存器 manifest + 车辆 SN），保存在 `Documents/Recordings/*.json`，schema 1，最多 108,000 个采样（5Hz 采样约 6 小时）。UI 明确标注「驻车演示 / 录制，骑行中请勿操作手机」。
@@ -285,7 +338,12 @@ Release 说明里会标注该版本对应的上游固件版本与资产 SHA-256�
 
 ---
 
-## ⬆️ 应用内更新检查（build31）
+
+</details>
+
+<details>
+<summary><b>⬆️ 应用内更新检查</b></summary>
+
 
 更新检查和下载逻辑在 Core（`AppUpdate.swift`、`AppDownloadRoute.swift`），网络与 UI 在 App（`App/Net/AppUpdateSupport.swift`、`App/Views/AppUpdateViews.swift`），入口在「日志」页顶部分段 **运行日志 / 关于与更新**。
 
@@ -342,41 +400,12 @@ Release 说明里会标注该版本对应的上游固件版本与资产 SHA-256�
 示例 Release 正文：
 
 ```markdown
-## MiOSFlasher 1.6.2 (build 32)
-- 修复 …
-min-build: 32
-```
 
-### 下载线路与回退
+</details>
 
-| 线路 | 说明 |
-| --- | --- |
-| `github` | 直连 GitHub（不改写 URL） |
-| `gh-proxy.com` | **默认**；代理 `github.com` / `raw.githubusercontent.com` |
-| `github.tbap.top` | 备用代理 |
-| `ghm.078465.xyz` | 备用代理 |
-| `cdn.gh-proxy.org` | CDN 代理 |
+<details>
+<summary><b>🎨 内置主题自动更新</b></summary>
 
-- 用户可在「关于与更新 → 下载线路」或下载页内选择首选线路（持久化）；下载按「首选线路 + 其余线路按定义顺序」依次尝试。
-- 代理 URL 构造：`proxyBase + "/" + 原始 GitHub URL`（只改写 `github.com` / `raw.githubusercontent.com`；其他 host 保持原样）。
-- 分块下载带 150ms 进度节流、已收/总大小显示、大小上限（128 MiB，且不超过发布声明大小）、超限即中断与取消支持；单线路失败或 SHA-256 不符时自动尝试下一线路。
-- 下载完成后计算 SHA-256：清单或发布 `digest` 提供摘要时必须一致（不一致则拒绝保存，该线路视为失败并自动回退/报错）；两者都未提供摘要时展示实际哈希并要求二次确认「无法校验完整性」。
-- 保存到 `Documents/Updates/`（「文件」App → 我的 iPhone → MIOS Flasher → Updates 可见，保留最近 3 份 IPA），提供分享/导出入口。
-
-### 自签说明（诚实文案）
-
-下载的是 **adhoc-hotspot IPA**（仅带 `HotspotConfiguration` entitlement 的 ad-hoc 签名，或未重签状态），iOS **不允许 App 自动安装**任何 IPA。下载并校验后需用户自行用 Sideloadly / AltStore / SideStore / TrollStore 或自己的开发者证书签名安装；免费 Apple ID 签名 7 天过期需重签。App 只负责下载、校验、保存与展示哈希。
-
-### 提示行为
-
-- 更新提示卡片：新版本号（上游版本 + build）、更新内容摘要（跳过标题/表格/标记行，取前 6 行）、按钮「下载更新 / 稍后 / 忽略此版本」。
-- 「忽略此版本」持久化被忽略的 build，之后同一 build 不再提示；更高 build 发布后照常提示。
-- 强制更新：仅「下载更新 / 稍后」，无「忽略此版本」且不可滑动关闭；下次启动再次检查并提示。
-- 手动检查已是最新时在「关于与更新」卡片显示「当前版本已是最新」；检查失败时显示失败原因或缓存版本。
-
----
-
-## 🎨 内置主题自动更新（build35）
 
 内置自制主题（当前为 `pure_minimal`，`pure_island` 为预留槽位，随包文件存在后自动激活）可在不发布新版 App 的情况下通过仓库 `main` 分支清单更新。逻辑在 Core（`BundledThemeUpdate.swift`），网络与界面在 App（`App/Net/BundledThemeUpdateSupport.swift`、`App/Views/BundledThemeUpdateViews.swift`）。
 
@@ -411,7 +440,12 @@ min-build: 32
 
 ---
 
-## 🔄 自动同步上游
+
+</details>
+
+<details>
+<summary><b>🔄 自动同步上游</b></summary>
+
 
 本仓库的固件与主题资产来自上游 [ninebot-tft-miui-firmware](https://github.com/ampm801031-ux/ninebot-tft-miui-firmware) 的 Release APK，同步全自动：
 
@@ -424,7 +458,12 @@ min-build: 32
 
 ---
 
-## 🛠 自己编译
+
+</details>
+
+<details>
+<summary><b>🛠 自己编译</b></summary>
+
 
 ### 云端（推荐）
 
@@ -450,7 +489,12 @@ swift test
 
 ---
 
-## 🧩 项目结构
+
+</details>
+
+<details>
+<summary><b>🧩 项目结构</b></summary>
+
 
 ```
 App/                          SwiftUI App（刷机 / 主题 / 文件 / 日志）
@@ -472,7 +516,12 @@ Packages/MiOSFlasherCore/     纯协议核心（可独立测试）
 
 ---
 
-## ❓ 常见问题
+
+</details>
+
+<details>
+<summary><b>❓ 常见问题</b></summary>
+
 
 **设备列表里看不到我的车？**
 新版按 14 位序列号识别，不再依赖车型白名单；列表顶部有「显示全部设备」开关可兜底。找到后点「记住我的车」即可置顶。
@@ -491,26 +540,5 @@ Packages/MiOSFlasherCore/     纯协议核心（可独立测试）
 
 ---
 
-## 📜 免责声明
 
-本项目是对公开 APK 的协议级互操作实现，不含任何厂商私有密钥或后端服务。刷机、改主题可能造成仪表无法启动或车辆功能异常，风险自负；请勿在行车状态下操作（主题服务本身也有行车锁）。
-
-原 Android 项目与固件版权归其作者所有。Release 中的固件与主题资产来自上游对应版本的 Release，版本号与哈希见各 Release 说明。
-
-## ❤️ 赞赏支持
-
-如果这个项目对你有帮助，欢迎赞赏支持维护：
-
-- **EVM 通用链地址**：`0xe7308b335feD762e57d557c2A9c825d29732D17A`
-
-支持所有 EVM 兼容链（Ethereum / BSC / Polygon / Arbitrum / Base 等），请确认网络与资产后再转账。
-
-## 🙏 致谢
-
-- iOS 原版作者：[Wwwht123](https://github.com/Wwwht123/mios-flasher-ios)
-- 固件与主题上游：[ampm801031-ux](https://github.com/ampm801031-ux/ninebot-tft-miui-firmware)
-- 本仓库维护：**Boos4721**
-
-## 📄 许可证
-
-本仓库新增代码以 MIT 许可证发布（见 [LICENSE](LICENSE)）；上游代码与资产的权利归其原作者所有，详见 [NOTICE](NOTICE)。
+</details>
