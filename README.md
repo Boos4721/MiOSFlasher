@@ -501,7 +501,7 @@ Packages/MiOSFlasherCore/     纯协议核心（可独立测试）
 
 如果这个项目对你有帮助，欢迎赞赏支持维护：
 
-- **EVM 通用链地址**：
+- **EVM 通用链地址**：`0xe7308b335feD762e57d557c2A9c825d29732D17A`
 
 支持所有 EVM 兼容链（Ethereum / BSC / Polygon / Arbitrum / Base 等），请确认网络与资产后再转账。
 
