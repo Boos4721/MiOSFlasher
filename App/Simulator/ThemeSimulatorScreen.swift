@@ -1134,7 +1134,7 @@ struct ThemeSimulatorScreen: View {
         next.dockPage = .home
         next.naviMode = false
         next.activeDockEntryID = nil
-        next.dockCursor = 0
+        next.resetDockCursorToFirstModal()
         next.incomingCall = false
         next.callState = 0
         next.callElapsedSeconds = 0

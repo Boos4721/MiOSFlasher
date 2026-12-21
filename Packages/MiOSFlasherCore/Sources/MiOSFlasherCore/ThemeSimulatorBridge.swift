@@ -692,8 +692,9 @@ public enum ThemeSimulatorBridge {
                 dock = active.slot
                 modal = active.program
             } else if state.dockPage == .home && !state.naviMode {
-                // Cockpit: highlight the dock cursor entry without opening a modal.
-                dock = state.dockCursorEntry?.slot ?? 0
+                // Cockpit: report the modal cursor slot; home owns no slot,
+                // so the cursor must not jump to another page (build36 fix).
+                dock = state.reportedDockSlot
                 modal = nil
             } else if let modalPage = page.modalProgram,
                       let entry = state.dockEntries.first(where: { $0.program == modalPage }) {
@@ -701,7 +702,7 @@ public enum ThemeSimulatorBridge {
                 modal = modalPage
             } else {
                 // Legacy / call-popup page without a probed dock slot.
-                dock = state.dockCursorEntry?.slot ?? page.dockIndex
+                dock = state.reportedDockSlot
                 modal = page.modalProgram
             }
         } else {

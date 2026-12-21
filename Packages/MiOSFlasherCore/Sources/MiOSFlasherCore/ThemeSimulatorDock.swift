@@ -79,7 +79,10 @@ public struct ThemeSimulatorDockEntry: Equatable, Sendable, Identifiable, Codabl
 
     public static let homeID = "home"
 
-    public static func home(slot: Int = 2) -> ThemeSimulatorDockEntry {
+    /// Home owns no NR_DOCK_CURSOR slot (-1 sentinel): selecting it only
+    /// closes the modal back to the cockpit and must never shift the
+    /// theme-reported cursor (build36 home-cursor fix).
+    public static func home(slot: Int = -1) -> ThemeSimulatorDockEntry {
         ThemeSimulatorDockEntry(id: homeID, kind: .home, title: "仪表", program: nil, slot: slot)
     }
 
@@ -131,7 +134,7 @@ public enum ThemeSimulatorDockProbe {
                              labels: [Int: String] = [:]) -> ThemeSimulatorDockProbeResult {
         let presentModals = Set(programs.filter { ThemeDockProgram.isModalProgram($0) })
         guard !presentModals.isEmpty else {
-            return ThemeSimulatorDockProbeResult(entries: [.home(slot: 2)], hasCallPopupPage: false)
+            return ThemeSimulatorDockProbeResult(entries: [.home()], hasCallPopupPage: false)
         }
 
         var order: [Int] = []
@@ -157,9 +160,7 @@ public enum ThemeSimulatorDockProbe {
             seen.insert(program)
         }
 
-        let modalCount = order.count
-        let homeSlot = min(2, max(0, modalCount - 1))
-        var entries: [ThemeSimulatorDockEntry] = [.home(slot: homeSlot)]
+        var entries: [ThemeSimulatorDockEntry] = [.home()]
         for program in order {
             let label = labels[program]?.trimmingCharacters(in: .whitespacesAndNewlines)
             let title = (label?.isEmpty == false) ? label! : ThemeDockProgram.defaultLabel(for: program)
@@ -198,18 +199,36 @@ extension ThemeSimulatorState {
     public mutating func applyDockLayout(_ result: ThemeSimulatorDockProbeResult) {
         dockEntries = result.entries
         hasCallPopupPage = result.hasCallPopupPage
-        dockCursor = 0
+        resetDockCursorToFirstModal()
         activeDockEntryID = nil
         dockPage = .home
         naviMode = false
         menuPopT = 0
     }
 
-    /// Move the dock cursor with wrap-around.
+    /// Park the cursor on the first modal entry (home owns no cursor slot).
+    public mutating func resetDockCursorToFirstModal() {
+        dockCursor = dockEntries.firstIndex { !$0.isHome } ?? 0
+    }
+
+    /// NR_DOCK_CURSOR value reported to the theme: the open page slot,
+    /// else the modal cursor slot. The home entry never contributes a slot,
+    /// so returning to the cockpit cannot shift the cursor onto another page.
+    public var reportedDockSlot: Int {
+        if let active = activeDockEntry, !active.isHome { return active.slot }
+        if let cursor = dockCursorEntry, !cursor.isHome { return cursor.slot }
+        return dockEntries.first { !$0.isHome }?.slot ?? 0
+    }
+
+    /// Move the dock cursor with wrap-around over modal entries only;
+    /// the wheel never lands on the home entry.
     public mutating func moveDockCursor(by delta: Int) {
-        guard !dockEntries.isEmpty else { return }
-        let count = dockEntries.count
-        dockCursor = ((dockCursor + delta) % count + count) % count
+        let modalIndices = dockEntries.indices.filter { !dockEntries[$0].isHome }
+        guard !modalIndices.isEmpty else { return }
+        let current = modalIndices.firstIndex(of: dockCursor) ?? 0
+        let count = modalIndices.count
+        let next = ((current + delta) % count + count) % count
+        dockCursor = modalIndices[next]
     }
 
     /// Open a probed dock entry. Returns true when a modal page was opened.
@@ -232,12 +251,13 @@ extension ThemeSimulatorState {
         return true
     }
 
-    /// Return to the cockpit/home entry.
+    /// Return to the cockpit/home entry. The modal cursor is preserved:
+    /// home owns no cursor slot, so the theme cursor stays on the last
+    /// modal entry instead of jumping to another page.
     public mutating func returnToCockpit() {
         activeDockEntryID = nil
         dockPage = .home
         naviMode = false
         menuPopT = 0
-        dockCursor = 0
     }
 }
