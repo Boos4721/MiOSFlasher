@@ -12,6 +12,10 @@ public enum PreviewTourScene: Int, CaseIterable, Equatable, Sendable {
     case inCall
     case volumeHUD
     case signals
+    case tireAlert
+    case overheatAlert
+    case faultAlert
+    case noticeAlert
     case navigation
     case settingsPage
     case musicPage
@@ -32,6 +36,10 @@ public enum PreviewTourScene: Int, CaseIterable, Equatable, Sendable {
         case .inCall: return "通话中"
         case .volumeHUD: return "音量 HUD"
         case .signals: return "转向/双闪"
+        case .tireAlert: return "胎压报警"
+        case .overheatAlert: return "高温报警"
+        case .faultAlert: return "故障报警"
+        case .noticeAlert: return "提醒通知"
         case .navigation: return "导航投屏"
         case .settingsPage: return "设置页"
         case .musicPage: return "音乐页"
@@ -295,6 +303,10 @@ public struct PreviewTour: Equatable, Sendable {
         }
         steps.append(fixed(.volumeHUD))
         steps.append(fixed(.signals))
+        steps.append(fixed(.tireAlert))
+        steps.append(fixed(.overheatAlert))
+        steps.append(fixed(.faultAlert))
+        steps.append(fixed(.noticeAlert))
         // Dock pages come from the probed theme entries (navigation,
         // messages, music, settings, battery, trip, custom) — each page
         // appears exactly once here; the fixed narrative scenes above do
@@ -330,6 +342,7 @@ public struct PreviewTour: Equatable, Sendable {
         state.turnLeft = false
         state.turnRight = false
         state.hazard = false
+        state.activeNotifications = []
         state.incomingCall = false
         state.naviMode = false
         state.callState = 0
@@ -425,6 +438,24 @@ public struct PreviewTour: Equatable, Sendable {
             } else {
                 state.hazard = true
             }
+        case .tireAlert:
+            state.gear = .d
+            state.speedKmh = 42
+            state.activeNotifications = [.tirePressure]
+        case .overheatAlert:
+            state.gear = .d
+            state.speedKmh = 42
+            // 前半电池高温、后半电机过热：两类高温弹窗各展示一次。
+            state.activeNotifications = t < 1.5 ? [.batteryOverheat] : [.motorOverheat]
+        case .faultAlert:
+            state.gear = .d
+            state.speedKmh = 42
+            state.activeNotifications = [.absFault, .obdFault]
+        case .noticeAlert:
+            state.gear = .d
+            state.speedKmh = 42
+            state.activeNotifications = [.lowBattery, .maintenance]
+            state.batteryPercent = 8
         case .navigation:
             state.gear = .d
             state.speedKmh = 42

@@ -1035,6 +1035,7 @@ struct ThemeSimulatorScreen: View {
                     lightsCard
                     musicCard.id("music")
                     weatherCard
+                    notificationCard.id("notifications")
                     popupCard
                     footerHint
                 }
@@ -1771,6 +1772,64 @@ struct ThemeSimulatorScreen: View {
                 .tint(Palette.toneB)
                 .accessibilityLabel("白天模式 EXT281，\(DayNightMode.paletteLabel(flag: state.weatherFlag))")
             }
+        }
+    }
+
+    private var notificationCard: some View {
+        SimulatorControlCard(title: "通知与报警", icon: "bell.badge.fill", tint: Palette.red) {
+            VStack(alignment: .leading, spacing: 8) {
+                Text("逐项开关固件通知：胎压走 EXT186 + 胎压值，ABS 走 EXT189 红色故障，故障码走 EXT187；全部同步进消息槽（EXT100-119）与顶部弹窗（EXT130-135 的 level/src）。电池/电机高温、保养无专用 ABI 位，按固件方式以故障消息 + 弹窗呈现。来电弹窗优先于报警弹窗。")
+                    .font(.caption2)
+                    .foregroundColor(Palette.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                AdaptiveActionRow {
+                    notificationChip(.tirePressure, icon: "gauge.with.dots.needle.33percent")
+                    notificationChip(.batteryOverheat, icon: "thermometer.high")
+                }
+                AdaptiveActionRow {
+                    notificationChip(.motorOverheat, icon: "engine.combustion.fill")
+                    notificationChip(.absFault, icon: "exclamationmark.octagon.fill")
+                }
+                AdaptiveActionRow {
+                    notificationChip(.obdFault, icon: "wrench.and.screwdriver.fill")
+                    notificationChip(.lowBattery, icon: "battery.25percent")
+                }
+                AdaptiveActionRow {
+                    notificationChip(.maintenance, icon: "calendar.badge.clock")
+                    notificationChip(.sideStand, icon: "parkingsign.circle.fill")
+                }
+                AdaptiveActionRow {
+                    notificationChip(.headLock, icon: "lock.fill")
+                    if !state.activeNotifications.isEmpty {
+                        SimulatorChip(title: "全部关闭", icon: "bell.slash.fill", isOn: false, color: Palette.muted) {
+                            state.activeNotifications = []
+                        }
+                    }
+                }
+                if !state.activeNotifications.isEmpty {
+                    Text("已激活 \(state.activeNotifications.count) 项 · 弹窗显示最高等级一项；消息页按等级与优先级列出。")
+                        .font(.caption2)
+                        .foregroundColor(Palette.muted)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+        }
+    }
+
+    private func notificationChip(_ notification: ThemeSimulatorNotification, icon: String) -> some View {
+        SimulatorChip(title: notification.title,
+                      icon: icon,
+                      isOn: state.activeNotifications.contains(notification),
+                      color: notification.level >= 2 ? Palette.red : (notification.level == 1 ? Palette.amber : Palette.toneB)) {
+            toggleNotification(notification)
+        }
+    }
+
+    private func toggleNotification(_ notification: ThemeSimulatorNotification) {
+        if state.activeNotifications.contains(notification) {
+            state.activeNotifications.remove(notification)
+        } else {
+            state.activeNotifications.insert(notification)
         }
     }
 

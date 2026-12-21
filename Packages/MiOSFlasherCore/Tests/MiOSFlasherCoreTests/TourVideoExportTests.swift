@@ -5,25 +5,25 @@ import CoreVideo
 
 final class TourVideoExportTests: XCTestCase {
     func testFrameCountAndDurationMath() {
-        // 17 scenes (incl. N1 night mode): 16 × 3 s + reverse 4 s = 52 s.
-        // Default is 60 fps => 52 × 60 = 3120 frames.
+        // 21 scenes (incl. build48 notification scenes): 20 × 3 s + reverse 4 s = 64 s.
+        // Default is 60 fps => 64 × 60 = 3840 frames.
         let plan = TourVideoPlan()
         XCTAssertEqual(plan.sceneCount, PreviewTourScene.allCases.count)
-        XCTAssertEqual(plan.sceneCount, 17)
+        XCTAssertEqual(plan.sceneCount, 21)
         XCTAssertEqual(plan.sceneDurations.first ?? 0, 3.0, accuracy: 0.0001)
         XCTAssertEqual(plan.sceneDurations[PreviewTourScene.reverse.rawValue], 4.0, accuracy: 0.0001)
-        XCTAssertEqual(plan.sceneDuration, 52.0 / 17.0, accuracy: 0.0001)
+        XCTAssertEqual(plan.sceneDuration, 64.0 / 21.0, accuracy: 0.0001)
         XCTAssertEqual(plan.fps, 60, "默认导出 60 fps")
-        XCTAssertEqual(plan.frameCount, 3120)
-        XCTAssertEqual(plan.duration, 52.0, accuracy: 0.0001)
+        XCTAssertEqual(plan.frameCount, 3840)
+        XCTAssertEqual(plan.duration, 64.0, accuracy: 0.0001)
         XCTAssertEqual(plan.frameInterval, 1.0 / 60.0, accuracy: 0.000001)
         XCTAssertEqual(plan.duration, Double(plan.frameCount) / Double(plan.fps), accuracy: 0.000001)
 
-        // 30 fps option: same 52 s => 1560 frames.
+        // 30 fps option: same 64 s => 1920 frames.
         let plan30 = TourVideoPlan(fps: 30)
         XCTAssertEqual(plan30.fps, 30)
-        XCTAssertEqual(plan30.frameCount, 1560)
-        XCTAssertEqual(plan30.duration, 52.0, accuracy: 0.0001)
+        XCTAssertEqual(plan30.frameCount, 1920)
+        XCTAssertEqual(plan30.duration, 64.0, accuracy: 0.0001)
         XCTAssertEqual(plan30.frameInterval, 1.0 / 30.0, accuracy: 0.000001)
         XCTAssertEqual(plan30.time(forFrame: 30), 1.0, accuracy: 0.000001)
         XCTAssertEqual(plan.time(forFrame: 60), 1.0, accuracy: 0.000001,
@@ -117,8 +117,8 @@ final class TourVideoExportTests: XCTestCase {
         XCTAssertEqual(plan.caption(forFrame: 720), "倒车")
         XCTAssertEqual(plan.caption(forFrame: 959), "倒车")
         XCTAssertEqual(plan.caption(forFrame: 960), "充电")
-        XCTAssertEqual(plan.caption(forFrame: 2760), "夜间模式")
-        XCTAssertEqual(plan.caption(forFrame: 3119), "回到驾驶舱")
+        XCTAssertEqual(plan.caption(forFrame: 3480), "夜间模式")
+        XCTAssertEqual(plan.caption(forFrame: 3839), "回到驾驶舱")
         XCTAssertEqual(plan.sceneIndex(forFrame: 720), PreviewTourScene.reverse.rawValue)
         XCTAssertEqual(plan.sceneIndex(forFrame: 960), PreviewTourScene.charging.rawValue)
         let withCaptions = TourVideoPlan(sceneCount: 16, sceneDuration: 3.0, fps: 30, includeCaptions: true)

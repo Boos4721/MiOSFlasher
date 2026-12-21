@@ -388,6 +388,17 @@ enum UIDemo {
             state.volumePercent = 70
             state.volumeTrigger = 3
             state.volumeDirection = 1
+        case "tire_alert":
+            state.activeNotifications = [.tirePressure]
+        case "overheat_alert":
+            state.activeNotifications = [.batteryOverheat]
+        case "fault_alert":
+            state.activeNotifications = [.absFault, .obdFault]
+        case "notice_alert":
+            state.activeNotifications = [.lowBattery, .maintenance]
+        case "msg_page":
+            state.activeNotifications = [.tirePressure, .obdFault, .sideStand]
+            state.dockPage = .messages
         default:
             break
         }

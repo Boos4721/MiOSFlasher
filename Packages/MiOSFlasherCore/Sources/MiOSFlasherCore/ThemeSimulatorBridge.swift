@@ -53,6 +53,133 @@ public enum ThemeSimulatorPowerState: String, CaseIterable, Codable, Sendable {
 }
 
 /// SwiftUI-facing control state for the in-app NTM simulator.
+/// Simulator notification/alert scenes (build48). Each case maps onto the
+/// firmware ABI notification channels exactly as the real TFT firmware
+/// presents them (same table as the web theme editor):
+/// - message slots EXT_MSG_* (100-104, 110-119): kind 0=胎压 1=故障
+///   2=来电 3=边撑 4=龙头锁, level 0=notice 1=caution 2=critical;
+/// - top popup EXT_POPUP_* (130-135): level + src (1=OEM 2=OBD/VCU
+///   3=MCU 4=TPMS 5=system 6=BT call 7=local toast) + DYN_POPUP text;
+/// - indicator bits EXT_IND_TP_ERR(186) / EXT_IND_OBD_FAULT(187) /
+///   EXT_IND_ABS_STATE(189, 4=red fault) / EXT_IND_SIDE_STAND(184) /
+///   EXT_IND_HEAD_LOCK(185);
+/// - value registers NR_F_TP_BAR(11) / NR_BAT_PCT(5) where the alert is
+///   value-driven. Battery/motor overheat and maintenance have no
+///   dedicated ABI bit: they surface as kind-1 fault messages plus a
+///   specific popup (src 2/3/5), which is how the firmware reports them.
+public enum ThemeSimulatorNotification: String, CaseIterable, Equatable, Hashable, Sendable {
+    case tirePressure
+    case batteryOverheat
+    case motorOverheat
+    case absFault
+    case obdFault
+    case lowBattery
+    case maintenance
+    case sideStand
+    case headLock
+
+    public var title: String {
+        switch self {
+        case .tirePressure: return "胎压报警"
+        case .batteryOverheat: return "电池高温报警"
+        case .motorOverheat: return "电机过热/故障"
+        case .absFault: return "ABS 故障"
+        case .obdFault: return "整车故障码"
+        case .lowBattery: return "低电量提醒"
+        case .maintenance: return "保养提醒"
+        case .sideStand: return "边撑未收起"
+        case .headLock: return "龙头锁未解锁"
+        }
+    }
+
+    /// EXT_MSG kind / message-slot index (0...4).
+    public var msgKind: Int {
+        switch self {
+        case .tirePressure: return 0
+        case .sideStand: return 3
+        case .headLock: return 4
+        default: return 1
+        }
+    }
+
+    /// EXT_MSG level / EXT_POPUP_LEVEL: 0 notice, 1 caution, 2 critical.
+    public var level: Int {
+        switch self {
+        case .maintenance, .headLock: return 0
+        case .lowBattery, .sideStand: return 1
+        default: return 2
+        }
+    }
+
+    /// EXT_POPUP_SRC: 2=OBD/VCU, 3=MCU, 4=TPMS, 5=system.
+    public var popupSrc: Int {
+        switch self {
+        case .tirePressure: return 4
+        case .motorOverheat: return 3
+        case .batteryOverheat, .absFault, .obdFault: return 2
+        case .lowBattery, .maintenance, .sideStand, .headLock: return 5
+        }
+    }
+
+    public var popupId: Int {
+        switch self {
+        case .tirePressure: return 101
+        case .batteryOverheat: return 201
+        case .motorOverheat: return 202
+        case .absFault: return 203
+        case .obdFault: return 204
+        case .lowBattery: return 205
+        case .maintenance: return 206
+        case .sideStand: return 207
+        case .headLock: return 208
+        }
+    }
+
+    public var popupTitle: String {
+        switch self {
+        case .tirePressure: return "胎压异常预警"
+        case .batteryOverheat: return "电池温度过高"
+        case .motorOverheat: return "电机温度过高"
+        case .absFault: return "ABS 系统故障"
+        case .obdFault: return "整车故障码"
+        case .lowBattery: return "电量不足"
+        case .maintenance: return "保养提醒"
+        case .sideStand: return "边撑未收起"
+        case .headLock: return "龙头锁已上锁"
+        }
+    }
+
+    public var popupText: String {
+        switch self {
+        case .tirePressure: return "前轮 1.8 bar 偏低，请减速并及时检查补气"
+        case .batteryOverheat: return "电池温度异常升高，请停车等待冷却"
+        case .motorOverheat: return "电机过热保护，请减速或停车冷却"
+        case .absFault: return "ABS 自检异常，请谨慎骑行并检修"
+        case .obdFault: return "检测到系统预警，请停车检查"
+        case .lowBattery: return "当前电量较低，请尽快充电"
+        case .maintenance: return "已达保养里程，请预约保养"
+        case .sideStand: return "请先收起边撑再启动骑行"
+        case .headLock: return "解锁龙头锁后即可切换 READY"
+        }
+    }
+
+    /// Popup arbitration priority when several alerts are active:
+    /// higher level first, then this order.
+    public var priority: Int {
+        switch self {
+        case .tirePressure: return 0
+        case .batteryOverheat: return 1
+        case .motorOverheat: return 2
+        case .absFault: return 3
+        case .obdFault: return 4
+        case .lowBattery: return 5
+        case .sideStand: return 6
+        case .maintenance: return 7
+        case .headLock: return 8
+        }
+    }
+}
+
 public struct ThemeSimulatorState: Equatable, Sendable {
     public var speedKmh: Double
     public var gear: ThemeSimulatorGear
@@ -124,6 +251,8 @@ public struct ThemeSimulatorState: Equatable, Sendable {
     /// READY 手动覆盖：nil = 随档位（P/H 关、骑行档开）；非 nil = 用户手动指定，
     /// 换档时由 UI 清除覆盖回到随档位。经 bridge 下发 NR_READY。
     public var readyOverride: Bool?
+    /// 当前激活的通知/报警场景（build48 通知组开关）。
+    public var activeNotifications: Set<ThemeSimulatorNotification>
     /// 胎压 / 胎温（NR_F_TP_BAR / NR_R_TP_BAR / NR_F_TP_TEMP / NR_R_TP_TEMP）。
     public var frontTirePressureBar: Double
     public var rearTirePressureBar: Double
@@ -173,6 +302,7 @@ public struct ThemeSimulatorState: Equatable, Sendable {
                 bootSkip: Int = 0,
                 settingsEditPulse: Int = 0,
                 readyOverride: Bool? = nil,
+                activeNotifications: Set<ThemeSimulatorNotification> = [],
                 frontTirePressureBar: Double = 2.4,
                 rearTirePressureBar: Double = 2.5,
                 frontTireTempC: Double = 28,
@@ -220,6 +350,7 @@ public struct ThemeSimulatorState: Equatable, Sendable {
         self.bootSkip = bootSkip
         self.settingsEditPulse = settingsEditPulse
         self.readyOverride = readyOverride
+        self.activeNotifications = activeNotifications
         self.frontTirePressureBar = frontTirePressureBar
         self.rearTirePressureBar = rearTirePressureBar
         self.frontTireTempC = frontTireTempC
@@ -335,6 +466,16 @@ public struct ThemeSimulatorTelemetry: Equatable, Sendable {
     public let popupId: Int
     public let popupTitle: String
     public let popupText: String
+    /// EXT_MSG_VISIBLE_MASK (102): bit per message slot 0...4.
+    public let msgVisible: Int
+    /// EXT_MSG_SEL (101): selected message index within the visible list.
+    public let msgSel: Int
+    /// Per-slot EXT_MSG_LEVEL overrides (index 0...4, -1 = VM default).
+    public let msgLevels: [Int]
+    /// Per-slot DYN_MSG_TITLE overrides (index 0...4, "" = VM default).
+    public let msgTitles: [String]
+    /// Per-slot DYN_MSG_BODY overrides (index 0...4, "" = VM default).
+    public let msgBodies: [String]
 }
 
 extension ThemeSimulatorTelemetry: Encodable {
@@ -410,6 +551,11 @@ extension ThemeSimulatorTelemetry: Encodable {
         case popupId = "popup_id"
         case popupTitle = "popup_title"
         case popupText = "popup_text"
+        case msgVisible = "msg_visible"
+        case msgSel = "msg_sel"
+        case msgLevels = "msg_levels"
+        case msgTitles = "msg_titles"
+        case msgBodies = "msg_bodies"
     }
 }
 
@@ -586,7 +732,11 @@ public enum ThemeSimulatorBridge {
             let nitroBoost = (state.gear == .x1 || state.gear == .x2) ? 800.0 : 0.0
             power = Swift.min(8000, base * powerFactor + nitroBoost)
         }
-        let bat = Swift.min(100, Swift.max(0, state.batteryPercent))
+        let notifications = state.activeNotifications
+        // Low-battery alert is value-driven: NR_BAT_PCT drops to 8%.
+        let bat = notifications.contains(.lowBattery)
+            ? Swift.min(8, Swift.min(100, Swift.max(0, state.batteryPercent)))
+            : Swift.min(100, Swift.max(0, state.batteryPercent))
         let charging = state.effectiveCharging ? 1.0 : 0.0
         let standbyCharging: Double = state.powerState == .standbyCharge ? 1.0 : 0.0
         let hazard = state.hazard
@@ -598,7 +748,33 @@ public enum ThemeSimulatorBridge {
         let page = state.effectiveDockPage
         let callPopupPage = page.usesCallPopup || (state.activeDockEntry?.kind == .phone)
         let callPopupActive = state.incomingCall || callPopupPage
-        let popupActive = callPopupActive
+        // Notification popup arbitration: the call popup (src 6) wins;
+        // otherwise the highest-level alert shows (priority breaks ties).
+        let alertPopup = notifications.sorted {
+            $0.level != $1.level ? $0.level > $1.level : $0.priority < $1.priority
+        }.first
+        let popupActive = callPopupActive || alertPopup != nil
+        // Message slots (EXT_MSG_*): one bit per kind; the call occupies
+        // kind 2 while ringing / in-call. Per-slot level/title/body come
+        // from the highest-priority alert of that kind.
+        var msgVisible = 0
+        var msgLevels = [Int](repeating: -1, count: 5)
+        var msgTitles = [String](repeating: "", count: 5)
+        var msgBodies = [String](repeating: "", count: 5)
+        for kind in 0...4 {
+            let kindAlerts = notifications.filter { $0.msgKind == kind }.sorted {
+                $0.level != $1.level ? $0.level > $1.level : $0.priority < $1.priority
+            }
+            if let lead = kindAlerts.first {
+                msgVisible |= (1 << kind)
+                msgLevels[kind] = lead.level
+                msgTitles[kind] = lead.popupTitle
+                msgBodies[kind] = lead.popupText
+            }
+        }
+        if state.incomingCall || state.callState > 0 {
+            msgVisible |= (1 << 2)
+        }
         let contact = state.callContact.isEmpty && callPopupActive
             ? ThemeSimulatorBridge.defaultCallContact
             : state.callContact
@@ -617,7 +793,7 @@ public enum ThemeSimulatorBridge {
             ready: ready,
             hillHold: hill,
             nitroAct: state.gear == .x2 ? 1 : 0,
-            fTpBar: state.frontTirePressureBar,
+            fTpBar: notifications.contains(.tirePressure) ? 1.8 : state.frontTirePressureBar,
             rTpBar: state.rearTirePressureBar,
             fTpTemp: state.frontTireTempC,
             rTpTemp: state.rearTireTempC,
@@ -650,11 +826,11 @@ public enum ThemeSimulatorBridge {
             indPosLight: state.beamOn ? 0 : 1,
             indAutoLight: 0,
             indCruise: 0,
-            indAbsState: 1,
-            indSideStand: 0,
-            indHeadLock: 0,
-            indTpErr: 0,
-            indObdFault: 0,
+            indAbsState: notifications.contains(.absFault) ? 4 : 1,
+            indSideStand: notifications.contains(.sideStand) ? 1 : 0,
+            indHeadLock: notifications.contains(.headLock) ? 1 : 0,
+            indTpErr: notifications.contains(.tirePressure) ? 1 : 0,
+            indObdFault: notifications.contains(.obdFault) ? 1 : 0,
             indHeatedGrip: 0,
             indBleConn: 1,
             indGpsBars: 3,
@@ -671,11 +847,16 @@ public enum ThemeSimulatorBridge {
             volumeDir: state.volumeDirection == 0 ? 0 : 1,
             popupActive: popupActive ? 1 : 0,
             popupMix: popupActive ? 1 : 0,
-            popupLevel: popupActive ? 1 : 0,
-            popupSrc: popupActive ? 6 : 0,
-            popupId: 0,
-            popupTitle: popupActive ? "蓝牙来电" : "",
-            popupText: popupActive ? "138****8888 来电" : ""
+            popupLevel: callPopupActive ? 1 : (alertPopup?.level ?? 0),
+            popupSrc: callPopupActive ? 6 : (alertPopup?.popupSrc ?? 0),
+            popupId: callPopupActive ? 0 : (alertPopup?.popupId ?? 0),
+            popupTitle: callPopupActive ? "蓝牙来电" : (alertPopup?.popupTitle ?? ""),
+            popupText: callPopupActive ? "138****8888 来电" : (alertPopup?.popupText ?? ""),
+            msgVisible: msgVisible,
+            msgSel: 0,
+            msgLevels: msgLevels,
+            msgTitles: msgTitles,
+            msgBodies: msgBodies
         )
     }
 

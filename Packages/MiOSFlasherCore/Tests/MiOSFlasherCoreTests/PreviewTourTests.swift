@@ -16,8 +16,9 @@ final class PreviewTourTests: XCTestCase {
         let scenes = PreviewTourScene.allCases.filter { $0 != .phonePage }
         XCTAssertEqual(scenes.map(\.title), [
             "开机动画", "驾驶舱巡航", "全屏加速", "换挡", "倒车", "充电",
-            "来电响铃", "通话中", "音量 HUD", "转向/双闪", "导航投屏",
-            "设置页", "音乐页", "电量页", "夜间模式", "回到驾驶舱"
+            "来电响铃", "通话中", "音量 HUD", "转向/双闪", "胎压报警",
+            "高温报警", "故障报警", "提醒通知", "导航投屏", "设置页",
+            "音乐页", "电量页", "夜间模式", "回到驾驶舱"
         ])
         XCTAssertEqual(scenes.first, .boot)
         for scene in scenes {
@@ -413,8 +414,9 @@ final class PreviewTourTests: XCTestCase {
         var tour = PreviewTour(baseState: base)
         tour.start()
         // boot+cruise+boost+shift = 12s, reverse = 4s (16), charging 19, incomingCall 22,
-        // inCall 25, volumeHUD 28, signals 31, navigation 34, settingsPage starts at 34.
-        let state = tour.tick(dt: 34.5)!
+        // inCall 25, volumeHUD 28, signals 31, tireAlert 34, overheatAlert 37,
+        // faultAlert 40, noticeAlert 43, navigation 46, settingsPage starts at 46.
+        let state = tour.tick(dt: 46.5)!
         XCTAssertEqual(tour.currentScene, .settingsPage)
         XCTAssertEqual(tour.completedLoops, 0)
         XCTAssertEqual(tour.sceneElapsed, 0.5, accuracy: 0.0001)

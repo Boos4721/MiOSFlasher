@@ -353,6 +353,7 @@ class NtmVM {
     this.naviRoad = '深南大道'; this.naviActive = 1; this.naviVideoBg = 0; this.naviIcon = 1;
     this.naviStepM = 350; this.naviRemM = 4200; this.naviRemS = 720; this.naviLights = 2;
     this.msgVisible = 0b01001; this.msgSel = 0; this.smsgRaw = '138****8888 来电';
+    this.msgLevels = [-1, -1, -1, -1, -1]; this.msgTitles = ['', '', '', '', '']; this.msgBodies = ['', '', '', '', ''];
     this.setCat = 0; this.setRow = 0; this.setFocus = 1; this.setEdit = 0; this.setScrollY = 0;
     this.setVals = SET_VALS_DEFAULT.slice();
     this.setNavAnim = 0; this.setRowAnim = 0; this.setFocusAnim = 1;
@@ -545,6 +546,11 @@ class NtmVM {
       ['reverse_state','reverseState'],['volume_pct','volumePct'],['volume_trig','volumeTrig'],['volume_dir','volumeDir'],
       ['weather_type','weatherType'],['weather_flag','weatherFlag'],['weather_warn','weatherWarn']];
     for (const [k, prop] of indMap) if (t[k] !== undefined) this[prop] = Math.floor(t[k]);
+    if (t.msg_visible !== undefined) this.msgVisible = Math.floor(t.msg_visible) & 0b11111;
+    if (t.msg_sel !== undefined) this.msgSel = Math.floor(t.msg_sel);
+    if (Array.isArray(t.msg_levels)) this.msgLevels = t.msg_levels.slice(0, 5).map(v => Math.floor(Number(v) || 0));
+    if (Array.isArray(t.msg_titles)) this.msgTitles = t.msg_titles.slice(0, 5).map(v => String(v || ''));
+    if (Array.isArray(t.msg_bodies)) this.msgBodies = t.msg_bodies.slice(0, 5).map(v => String(v || ''));
     if (t.call_state !== undefined) this.callState = Math.floor(t.call_state);
     if (t.call_elapsed_s !== undefined) this.callElapsedS = Number(t.call_elapsed_s) || 0;
     if (t.call_contact !== undefined) this.callContact = String(t.call_contact);
@@ -894,7 +900,15 @@ class NtmVM {
       default: return String(iv).padStart(2, '0');
     }
   }
-  activeMsgs() { return MSG_META.filter(m => (this.msgVisible & (1 << m[0])) !== 0); }
+  activeMsgs() {
+    return MSG_META.filter(m => (this.msgVisible & (1 << m[0])) !== 0).map(m => {
+      const i = m[0];
+      const lvl = (this.msgLevels && this.msgLevels[i] >= 0) ? this.msgLevels[i] : m[2];
+      const title = (this.msgTitles && this.msgTitles[i]) ? this.msgTitles[i] : m[3];
+      const body = (this.msgBodies && this.msgBodies[i]) ? this.msgBodies[i] : m[4];
+      return [m[0], m[1], lvl, title, body];
+    });
+  }
   naviIconGroup(ic) {
     if ([8, 11, 12, 13, 14].includes(ic)) return 2;
     if ([9, 10, 15, 16].includes(ic)) return 3;
