@@ -44,17 +44,32 @@ final class LocationTrackRecorder: NSObject, ObservableObject, CLLocationManager
         manager.requestWhenInUseAuthorization()
     }
 
-    private func reapplyAuthorizationPolicy() {
-        if backgroundEnabled {
-            if manager.authorizationStatus == .authorizedWhenInUse {
-                manager.requestAlwaysAuthorization()
-            }
-            manager.allowsBackgroundLocationUpdates = manager.authorizationStatus == .authorizedAlways
-            manager.showsBackgroundLocationIndicator = true
-        } else {
-            manager.allowsBackgroundLocationUpdates = false
-            manager.showsBackgroundLocationIndicator = false
+    private static func policyAuthorization(for status: CLAuthorizationStatus) -> BackgroundLocationPolicy.Authorization {
+        switch status {
+        case .authorizedAlways: return .always
+        case .authorizedWhenInUse: return .whenInUse
+        case .denied, .restricted: return .deniedOrRestricted
+        case .notDetermined: return .notDetermined
+        @unknown default: return .deniedOrRestricted
         }
+    }
+
+    /// Applies the pure authorization policy. Background updates are only
+    /// ever enabled under authorizedAlways, and Info.plist declares the
+    /// location background mode that setting requires (without it iOS
+    /// throws NSInternalInconsistencyException and crashes on toggle).
+    private func reapplyAuthorizationPolicy() {
+        let decision = BackgroundLocationPolicy.decide(
+            authorization: Self.policyAuthorization(for: manager.authorizationStatus),
+            backgroundEnabled: backgroundEnabled)
+        if decision.requestWhenInUse {
+            manager.requestWhenInUseAuthorization()
+        }
+        if decision.requestAlways {
+            manager.requestAlwaysAuthorization()
+        }
+        manager.allowsBackgroundLocationUpdates = decision.allowsBackgroundUpdates
+        manager.showsBackgroundLocationIndicator = decision.showsBackgroundIndicator
     }
 
     /// Start a track. `referenceDate` is the recording zero shared with the
@@ -117,6 +132,11 @@ final class LocationTrackRecorder: NSObject, ObservableObject, CLLocationManager
         let status = manager.authorizationStatus
         Task { @MainActor in
             self.authorizationStatus = status
+            // Re-apply on every authorization change so a fresh "always"
+            // grant enables background updates immediately (and a downgrade
+            // in Settings turns them back off) instead of waiting for the
+            // next start.
+            self.reapplyAuthorizationPolicy()
             if status == .authorizedWhenInUse || status == .authorizedAlways {
                 if self.startDate != nil { self.startUpdates() }
             } else if status == .denied || status == .restricted {
