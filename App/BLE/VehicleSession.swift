@@ -90,8 +90,21 @@ final class VehicleSession: NSObject, CBCentralManagerDelegate, CBPeripheralDele
     private var writeAwaitingReady = false
     private var writeAwaitingCompletion = false
     private var writeStepScheduled = false
-    private var connectContinuation: CheckedContinuation<Void, Error>?
+    /// 一次「连接车辆」请求的状态：attempt 1 用缓存外设建连，
+    /// 失败且属缓存过期类时转入 rediscovering（自动重扫描发现）再重试 attempt 2。
+    private struct ConnectRequest {
+        let device: DiscoveredDevice
+        let continuation: CheckedContinuation<Void, Error>
+        var attempt: Int
+        var rediscovering: Bool
+    }
+
+    private var connectRequest: ConnectRequest?
     private var connectWatchdog: DispatchWorkItem?
+    private var rediscoveryWork: DispatchWorkItem?
+    /// attemptConnect 主动取消挂起的 .connecting 外设后，其 didDisconnect
+    /// 回调应被忽略一次，不能误判为建连途中被断。
+    private var ignoreDisconnectFor: ObjectIdentifier?
     private var rssiContinuation: CheckedContinuation<Int?, Never>?
     private var rssiTimeoutWork: DispatchWorkItem?
     private var rssiGeneration = 0
@@ -161,9 +174,12 @@ final class VehicleSession: NSObject, CBCentralManagerDelegate, CBPeripheralDele
         queue.async {
             self.connectWatchdog?.cancel()
             self.connectWatchdog = nil
-            if let continuation = self.connectContinuation {
-                self.connectContinuation = nil
-                continuation.resume(throwing: NinebotError.transport("已取消连接"))
+            self.rediscoveryWork?.cancel()
+            self.rediscoveryWork = nil
+            if let request = self.connectRequest {
+                self.connectRequest = nil
+                self.stopInternalScanIfNeeded()
+                request.continuation.resume(throwing: NinebotError.transport("已取消连接"))
             }
             self.failPending(NinebotError.transport("蓝牙连接已断开"))
             if let peripheral = self.peripheral {
@@ -176,6 +192,7 @@ final class VehicleSession: NSObject, CBCentralManagerDelegate, CBPeripheralDele
 
     private func resetLink() {
         disarmDiscoveryWatchdog()
+        ignoreDisconnectFor = nil
         peripheral = nil
         tx = nil
         rx = nil
@@ -241,7 +258,13 @@ final class VehicleSession: NSObject, CBCentralManagerDelegate, CBPeripheralDele
     // MARK: - Connect
 
     /// Establishes the GATT link; the vehicle identity is delivered through
-    /// `onIdentity` once the Encryption2 handshake finishes.
+    /// onIdentity once the Encryption2 handshake finishes.
+    ///
+    /// 连接恢复：首次建连用缓存外设（retrievePeripherals）。缓存过期时
+    /// （外设已不可见 / 建连失败 / 看门狗超时）不再直接报错，而是自动
+    /// 重新扫描发现目标车辆、用新发现的外设对象重试一次——与用户手动
+    /// 「扫描车辆」后再连等效，但对用户透明。重发现窗口内找不到车辆
+    /// 广播，或第二次建连仍失败，才判定真失败并给出准确文案。
     func connect(_ device: DiscoveredDevice) async throws {
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
             queue.async {
@@ -253,46 +276,162 @@ final class VehicleSession: NSObject, CBCentralManagerDelegate, CBPeripheralDele
                     continuation.resume(throwing: NinebotError.transport("请先打开手机蓝牙"))
                     return
                 }
-                guard let peripheral = central.retrievePeripherals(withIdentifiers: [device.id]).first else {
-                    continuation.resume(throwing: NinebotError.transport("设备已不可见，请重新扫描"))
-                    return
+                if let previous = self.connectRequest {
+                    self.connectRequest = nil
+                    self.connectWatchdog?.cancel()
+                    self.connectWatchdog = nil
+                    self.rediscoveryWork?.cancel()
+                    self.rediscoveryWork = nil
+                    self.stopInternalScanIfNeeded()
+                    previous.continuation.resume(throwing: NinebotError.transport("连接请求已被新的连接替代"))
                 }
                 self.scanWanted = false
                 central.stopScan()
-                if let previous = self.connectContinuation {
-                    self.connectContinuation = nil
-                    previous.resume(throwing: NinebotError.transport("连接请求已被新的连接替代"))
-                }
-                self.connectContinuation = continuation
+                self.connectRequest = ConnectRequest(device: device, continuation: continuation,
+                                                     attempt: 1, rediscovering: false)
                 self.deviceName = device.name
-                self.rxBuffer.removeAll()
-                self.counter = 2
-                self.highestReceived = -1
-                self.isAuthenticated = false
-                self.peripheral = peripheral
-                peripheral.delegate = self
-                self.onStatus?("正在建立 BLE 连接...")
                 self.onLog?("selected=\(device.name) id=\(device.id.uuidString.prefix(8))")
-                // CoreBluetooth 的 connect 没有超时回调：设备休眠/离开范围时会一直挂着。
-                self.connectWatchdog?.cancel()
-                let watchdog = DispatchWorkItem { [weak self] in
-                    guard let self = self,
-                          self.peripheral?.identifier == device.id else { return }
-                    self.connectWatchdog = nil
-                    guard let continuation = self.connectContinuation else { return }
-                    self.connectContinuation = nil
-                    if let peripheral = self.peripheral {
-                        self.central?.cancelPeripheralConnection(peripheral)
-                    }
-                    self.resetLink()
-                    continuation.resume(throwing: NinebotError.timeout("GATT 连接超时（12 秒）"))
-                    self.onLog?("[ERR] GATT 连接超时（12 秒），已取消等待")
-                    self.onDisconnected?("GATT 连接超时，请靠近仪表后重试")
+                if let peripheral = central.retrievePeripherals(withIdentifiers: [device.id]).first {
+                    self.attemptConnect(peripheral, discoveredName: device.name)
+                } else {
+                    self.onLog?("[WARN] 缓存外设已不可见，自动重新搜索车辆")
+                    self.beginRediscovery(reason: "设备已不可见")
                 }
-                self.connectWatchdog = watchdog
-                self.queue.asyncAfter(deadline: .now() + 12, execute: watchdog)
-                central.connect(peripheral, options: nil)
             }
+        }
+    }
+
+    /// 对指定外设发起一次建连（attempt 由 connectRequest 记录）。
+    private func attemptConnect(_ peripheral: CBPeripheral, discoveredName: String) {
+        guard let request = connectRequest, let central = central else { return }
+        if let old = self.peripheral, old !== peripheral {
+            central.cancelPeripheralConnection(old)
+            old.delegate = nil
+        }
+        self.peripheral = peripheral
+        peripheral.delegate = self
+        rxBuffer.removeAll()
+        counter = 2
+        highestReceived = -1
+        isAuthenticated = false
+        let name = discoveredName.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !name.isEmpty { deviceName = name }
+        if peripheral.state == .connected {
+            // 上一会话的链路其实还活着：直接走已连接路径，不再重复 connect。
+            onLog?("外设已处于连接状态，直接进入服务发现")
+            handleGattConnected(peripheral)
+            return
+        }
+        if peripheral.state == .connecting {
+            // 清掉挂起的旧连接尝试，避免与本次 connect 互相干扰；
+            // 这次主动取消触发的 didDisconnect 忽略一次。
+            ignoreDisconnectFor = ObjectIdentifier(peripheral)
+            central.cancelPeripheralConnection(peripheral)
+        }
+        onStatus?(request.attempt <= 1 ? "正在建立 BLE 连接..." : ConnectRecoveryPolicy.retryingStatus)
+        // CoreBluetooth 的 connect 没有超时回调：设备休眠/离开范围时会一直挂着。
+        connectWatchdog?.cancel()
+        let attempt = request.attempt
+        let watchdog = DispatchWorkItem { [weak self] in
+            guard let self = self,
+                  let current = self.connectRequest,
+                  current.attempt == attempt, !current.rediscovering else { return }
+            self.connectWatchdog = nil
+            self.onLog?("[ERR] \(ConnectRecoveryPolicy.timeoutMessage(attempt: attempt))，已取消等待")
+            self.handleConnectFailure(.connectTimeout,
+                                      error: NinebotError.timeout(ConnectRecoveryPolicy.timeoutMessage(attempt: attempt)),
+                                      disconnectedReason: "GATT 连接超时，请靠近仪表后重试")
+        }
+        connectWatchdog = watchdog
+        queue.asyncAfter(deadline: .now() + ConnectRecoveryPolicy.timeout(forAttempt: attempt), execute: watchdog)
+        central.connect(peripheral, options: nil)
+    }
+
+    /// 建连失败分流：缓存过期类失败自动重发现重试，真失败才收尾报错。
+    private func handleConnectFailure(_ kind: ConnectFailureKind, error: Error, disconnectedReason: String) {
+        guard let request = connectRequest else { return }
+        connectWatchdog?.cancel()
+        connectWatchdog = nil
+        switch ConnectRecoveryPolicy.action(after: kind, attempt: request.attempt) {
+        case .rediscoverAndRetry:
+            beginRediscovery(reason: error.localizedDescription)
+        case .fail:
+            finishConnectFailure(error, disconnectedReason: disconnectedReason)
+        }
+    }
+
+    /// 自动重新扫描发现目标车辆；命中后用新外设对象重试建连。
+    private func beginRediscovery(reason: String) {
+        guard var request = connectRequest, let central = central else { return }
+        request.rediscovering = true
+        request.attempt += 1
+        connectRequest = request
+        if let peripheral = self.peripheral {
+            central.cancelPeripheralConnection(peripheral)
+            peripheral.delegate = nil
+        }
+        resetLink()
+        onStatus?(ConnectRecoveryPolicy.rediscoveringStatus)
+        onLog?("[WARN] 建连未响应（\(reason)），自动重新搜索车辆...")
+        central.scanForPeripherals(withServices: nil,
+                                   options: [CBCentralManagerScanOptionAllowDuplicatesKey: true])
+        rediscoveryWork?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            guard let self = self,
+                  let current = self.connectRequest, current.rediscovering else { return }
+            self.rediscoveryWork = nil
+            self.onLog?("[ERR] 重发现窗口内未找到车辆广播")
+            self.finishConnectFailure(NinebotError.transport(ConnectRecoveryPolicy.notFoundMessage),
+                                      disconnectedReason: ConnectRecoveryPolicy.notFoundMessage)
+        }
+        rediscoveryWork = work
+        queue.asyncAfter(deadline: .now() + ConnectRecoveryPolicy.rediscoveryWindow, execute: work)
+    }
+
+    /// 连接请求最终失败：清理状态、恢复 continuation 并通知上层断开。
+    private func finishConnectFailure(_ error: Error, disconnectedReason: String) {
+        connectWatchdog?.cancel()
+        connectWatchdog = nil
+        rediscoveryWork?.cancel()
+        rediscoveryWork = nil
+        stopInternalScanIfNeeded()
+        let request = connectRequest
+        connectRequest = nil
+        onLog?("[ERR] \(error.localizedDescription)")
+        failPending(error)
+        if let peripheral = self.peripheral {
+            central?.cancelPeripheralConnection(peripheral)
+            peripheral.delegate = nil
+        }
+        resetLink()
+        request?.continuation.resume(throwing: error)
+        onDisconnected?(disconnectedReason)
+    }
+
+    /// 停掉连接恢复用的内部扫描；用户自己的扫描（scanWanted）不受影响。
+    private func stopInternalScanIfNeeded() {
+        guard !scanWanted else { return }
+        central?.stopScan()
+    }
+
+    /// GATT 已连接（didConnect 或外设本就处于连接状态）：发现服务并恢复连接请求。
+    private func handleGattConnected(_ peripheral: CBPeripheral) {
+        connectWatchdog?.cancel()
+        connectWatchdog = nil
+        rediscoveryWork?.cancel()
+        rediscoveryWork = nil
+        stopInternalScanIfNeeded()
+        onStatus?("GATT 已连接，正在发现服务...")
+        maxWriteLength = Swift.max(20, peripheral.maximumWriteValueLength(for: .withoutResponse))
+        onLog?("GATT connected, maxWrite=\(maxWriteLength)")
+        discoveryAttempts = 0
+        peripheral.discoverServices(nil)
+        armDiscoveryWatchdog(stage: "发现服务") { [weak peripheral] in
+            peripheral?.discoverServices(nil)
+        }
+        if let request = connectRequest {
+            connectRequest = nil
+            request.continuation.resume()
         }
     }
 
@@ -793,6 +932,10 @@ extension VehicleSession {
         default:
             break
         }
+        if central.state == .poweredOff || central.state == .unauthorized, connectRequest != nil {
+            finishConnectFailure(NinebotError.transport("请先打开手机蓝牙"),
+                                 disconnectedReason: "蓝牙已关闭，连接中断")
+        }
     }
 
     func centralManager(_ central: CBCentralManager,
@@ -804,6 +947,20 @@ extension VehicleSession {
         let device = DiscoveredDevice(id: peripheral.identifier, name: name, rssi: RSSI.intValue)
         devices[peripheral.identifier] = device
         scheduleDeviceFlush()
+        if let request = connectRequest, request.rediscovering,
+           ConnectRecoveryPolicy.matchesRediscovery(targetID: request.device.id,
+                                                    targetName: request.device.name,
+                                                    discoveredID: peripheral.identifier,
+                                                    discoveredName: name) {
+            rediscoveryWork?.cancel()
+            rediscoveryWork = nil
+            var matched = request
+            matched.rediscovering = false
+            connectRequest = matched
+            stopInternalScanIfNeeded()
+            onLog?("重新发现车辆 \(name)，重试建连")
+            attemptConnect(peripheral, discoveredName: name)
+        }
     }
 
     /// 扫描时同一个设备每秒会有大量广播；每次广播都推一次 @Published 列表会把
@@ -821,38 +978,48 @@ extension VehicleSession {
     }
 
     func centralManager(_ central: CBCentralManager, didConnect peripheral: CBPeripheral) {
-        connectWatchdog?.cancel()
-        connectWatchdog = nil
-        onStatus?("GATT 已连接，正在发现服务...")
-        maxWriteLength = Swift.max(20, peripheral.maximumWriteValueLength(for: .withoutResponse))
-        onLog?("GATT connected, maxWrite=\(maxWriteLength)")
-        discoveryAttempts = 0
-        peripheral.discoverServices(nil)
-        armDiscoveryWatchdog(stage: "发现服务") { [weak peripheral] in
-            peripheral?.discoverServices(nil)
+        guard peripheral === self.peripheral else {
+            onLog?("[WARN] 忽略非当前目标外设的 didConnect 回调")
+            return
         }
-        connectContinuation?.resume()
-        connectContinuation = nil
+        handleGattConnected(peripheral)
     }
 
     func centralManager(_ central: CBCentralManager, didFailToConnect peripheral: CBPeripheral, error: Error?) {
-        let message = error?.localizedDescription ?? "未知错误"
-        connectWatchdog?.cancel()
-        connectWatchdog = nil
-        if let continuation = connectContinuation {
-            connectContinuation = nil
-            continuation.resume(throwing: NinebotError.transport("GATT 连接失败: \(message)"))
+        guard peripheral === self.peripheral else {
+            onLog?("[WARN] 忽略非当前目标外设的 didFailToConnect 回调")
+            return
         }
-        fail("GATT 连接失败: \(message)")
+        let message = error?.localizedDescription ?? "未知错误"
+        if connectRequest != nil {
+            handleConnectFailure(.connectFailed,
+                                 error: NinebotError.transport("GATT 连接失败: \(message)"),
+                                 disconnectedReason: "GATT 连接失败: \(message)")
+        } else {
+            fail("GATT 连接失败: \(message)")
+        }
     }
 
     func centralManager(_ central: CBCentralManager, didDisconnectPeripheral peripheral: CBPeripheral, error: Error?) {
+        guard peripheral === self.peripheral else {
+            // 被替代的旧外设的迟到回调不能拆掉当前连接尝试。
+            onLog?("[WARN] 忽略非当前目标外设的断开回调")
+            return
+        }
+        if ignoreDisconnectFor == ObjectIdentifier(peripheral) {
+            ignoreDisconnectFor = nil
+            onLog?("[BLE] 已取消挂起的旧连接尝试，继续本次建连")
+            return
+        }
         let message = error?.localizedDescription ?? "正常断开"
         connectWatchdog?.cancel()
         connectWatchdog = nil
-        if let continuation = connectContinuation {
-            connectContinuation = nil
-            continuation.resume(throwing: NinebotError.transport("连接中断: \(message)"))
+        if let request = connectRequest, !request.rediscovering {
+            // 建连途中被断开：与建连失败同类，走自动重发现恢复。
+            handleConnectFailure(.connectFailed,
+                                 error: NinebotError.transport("连接中断: \(message)"),
+                                 disconnectedReason: "连接中断: \(message)")
+            return
         }
         onLog?("[BLE] 连接断开: \(message)")
         isAuthenticated = false
