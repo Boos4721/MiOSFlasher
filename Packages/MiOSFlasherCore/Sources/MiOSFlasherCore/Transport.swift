@@ -63,13 +63,44 @@ public enum MthHeader {
     }
 }
 
-/// Thrown when the link dies during COMMIT: the dashboard may already have
-/// written the slot, so the client must not blindly ABORT it.
+/// Thrown when the link dies during COMMIT and reconnecting still cannot
+/// read the catalog: the dashboard may already have written the slot, so the
+/// client must not blindly ABORT it.
 public struct MthIndeterminateCommitError: LocalizedError {
     public let slot: Int
     public init(slot: Int) { self.slot = slot }
     public var errorDescription: String? {
-        "提交阶段链路断开，无法确认槽位 #\(slot) 是否已写入 Flash，请重连后刷新目录核对"
+        "提交阶段链路断开，重连后仍无法确认槽位 #\(slot) 状态（目录不可读）：请确认已连接车机热点后刷新目录核对，若该主题已在已安装列表中可直接点「启用」"
+    }
+}
+
+/// Definitive commit outcome after the link died mid-COMMIT and the client
+/// reconnected to reconcile against the slot catalog.
+public enum MthCommitOutcome: Equatable, Sendable {
+    /// Slot content verified in the catalog, but activation did not complete.
+    case writtenPendingActivate
+    /// Catalog was readable and the slot definitively does not hold the package.
+    case notWritten
+    /// Catalog stayed unreachable; the slot state is unknown.
+    case unknown
+}
+
+public struct MthCommitOutcomeError: LocalizedError {
+    public let slot: Int
+    public let outcome: MthCommitOutcome
+    public init(slot: Int, outcome: MthCommitOutcome) {
+        self.slot = slot
+        self.outcome = outcome
+    }
+    public var errorDescription: String? {
+        switch outcome {
+        case .writtenPendingActivate:
+            return "主题已写入槽位 #\(slot)，但自动启用未完成：请在已安装主题列表点该槽位的「启用」"
+        case .notWritten:
+            return "提交阶段链路断开，重连核对确认槽位 #\(slot) 未写入且自动重试仍失败：请确认车机热点连接稳定后重新一键启用"
+        case .unknown:
+            return "提交阶段链路断开，重连后仍无法确认槽位 #\(slot) 状态：请确认已连接车机热点后刷新目录核对，若该主题已在已安装列表中可直接点「启用」"
+        }
     }
 }
 

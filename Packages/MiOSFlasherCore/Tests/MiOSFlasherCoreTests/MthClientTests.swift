@@ -15,6 +15,7 @@ final class FakeRpcChannel: RpcChannel {
     var beginStatus = 0
     var beginError: Error?
     var commitError: Error?
+    var listError: Error?
     var lastDataOffset = 0
     var lastDataLength = 0
     var uploadedBytes = [UInt8]()
@@ -59,6 +60,7 @@ final class FakeRpcChannel: RpcChannel {
         case .hello:
             return response(op: op, slot: 0, status: 0, reqId: reqId, offset: maxThemeBytes, length: 1, crc: 0, body: [])
         case .list:
+            if let error = listError { throw error }
             var slots = [UInt8](repeating: 0, count: 512)
             for index in 0..<8 {
                 let base = index * 64
@@ -241,9 +243,13 @@ final class MthClientTests: XCTestCase {
     }
 
     func testIndeterminateCommitDoesNotSendAbort() throws {
+        // 提交断链且目录也读不到：恢复核对无果 -> 不确定错误，且绝不 ABORT 可能已写入的槽位。
         let channel = FakeRpcChannel()
         channel.commitError = NinebotError.transport("link lost during commit")
+        channel.listError = NinebotError.transport("link still down")
         let client = MthClient(channel: channel)
+        client.commitConfirmBudget = 0.3
+        client.commitPollInterval = 0.01
         let (package, data) = try syntheticTheme()
         XCTAssertThrowsError(try client.upload(package, data: data, autoActivate: true)) { error in
             XCTAssertTrue(error is MthIndeterminateCommitError, "\(error)")

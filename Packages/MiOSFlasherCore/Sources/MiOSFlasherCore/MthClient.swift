@@ -14,6 +14,13 @@ public final class MthClient {
     public static let maxReconcileAttempts = 2   // 重新对齐上传会话
     public static let maxFullCrcAttempts = 2     // 整包 CRC 重试（整包重传）
     public static let maxCatalogAttempts = 3     // UDP 分页目录尝试次数
+    public static let maxCommitRecoveryReconnects = 3  // 提交断链后重连核对轮次
+    public static let maxCommitReuploads = 2           // 核对未写入后整包重传次数
+
+    /// 提交断链后目录核对的总预算（车机写 Flash 可能需数秒，留足余量）。
+    public var commitConfirmBudget: TimeInterval = 24
+    /// 目录核对轮询间隔。
+    public var commitPollInterval: TimeInterval = 1.0
 
     public enum Op: UInt8 {
         case hello = 1
@@ -241,6 +248,7 @@ public final class MthClient {
         }
 
         var fullCrcAttempts = 0
+        var commitReuploads = 0
         while true {
             var slot = -1
             var offset = 0
@@ -320,13 +328,16 @@ public final class MthClient {
                 }
 
                 progress?(package.totalBytes, package.totalBytes, "写入 Flash 并执行整包 CRC32 校验...")
+                // 提交前先探活一次：链路若已半死，提前暴露而不是在 COMMIT 中途断。
+                _ = try? hello()
                 let commitResponse: [UInt8]
                 do {
                     commitResponse = try rpc(.commit,
                                              slot: slot,
                                              offset: 0,
                                              length: 0,
-                                             crc32: package.fullCrc32)
+                                             crc32: package.fullCrc32,
+                                             timeout: 20)
                 } catch let status as MthStatusError where status.mthStatus == .crc {
                     guard fullCrcAttempts < MthClient.maxFullCrcAttempts else { throw status }
                     fullCrcAttempts += 1
@@ -336,8 +347,23 @@ public final class MthClient {
                 } catch let status as MthStatusError {
                     throw status
                 } catch {
-                    // 链路在 COMMIT 期间断开：槽位可能已写入 Flash，不能再发 ABORT
-                    throw MthIndeterminateCommitError(slot: slot)
+                    // 链路在 COMMIT 期间断开：槽位可能已写入 Flash，不能再发 ABORT。
+                    // 自动重连并轮询目录核对（名称/体积/CRC），按核对结果收场。
+                    switch recoverCommit(slot: slot, package: package, autoActivate: autoActivate, progress: progress) {
+                    case .written:
+                        return slot
+                    case .writtenPendingActivate:
+                        throw MthCommitOutcomeError(slot: slot, outcome: .writtenPendingActivate)
+                    case .notWritten:
+                        guard commitReuploads < MthClient.maxCommitReuploads else {
+                            throw MthCommitOutcomeError(slot: slot, outcome: .notWritten)
+                        }
+                        commitReuploads += 1
+                        progress?(0, package.totalBytes, "核对确认槽位 #\(slot) 未写入，重新上传 (\(commitReuploads)/\(MthClient.maxCommitReuploads))...")
+                        continue
+                    case .unknown:
+                        throw MthIndeterminateCommitError(slot: slot)
+                    }
                 }
 
                 let installed = Int(commitResponse.i32le(at: 12))
@@ -346,17 +372,131 @@ public final class MthClient {
                     throw NinebotError.transport("车机提交槽位不一致 (期望=\(slot), installed=\(installed), active=\(active))")
                 }
                 if autoActivate && active != slot {
-                    throw NinebotError.transport("槽位已写入但未激活 (active=\(active))")
+                    // 已写入但未激活：补一次带恢复的启用，仍失败按「已写入待启用」收场（不 ABORT 已写入的槽位）。
+                    do {
+                        _ = try selectWithRecovery(slot: slot, expectedCrc: package.fullCrc32)
+                    } catch {
+                        throw MthCommitOutcomeError(slot: slot, outcome: .writtenPendingActivate)
+                    }
                 }
                 progress?(package.totalBytes, package.totalBytes, "槽位 #\(slot) 提交成功")
                 return slot
             } catch let error as MthIndeterminateCommitError {
+                throw error
+            } catch let error as MthCommitOutcomeError {
+                // 槽位可能已写入（待启用）或状态已核对定性，同样不能 ABORT。
                 throw error
             } catch {
                 if slot >= 0 { sendAbort(slot: slot) }
                 throw error
             }
         }
+    }
+
+    // MARK: - commit / select recovery
+
+    private enum CommitRecoveryResult {
+        case written
+        case writtenPendingActivate
+        case notWritten
+        case unknown
+    }
+
+    /// 目录中的槽位是否正是刚上传的包（名称 slug / 体积 / 整包 CRC 三者一致）。
+    private func slotMatchesPackage(_ info: SlotInfo, package: NtmPackage) -> Bool {
+        guard info.used, info.size == package.totalBytes, info.crc32 == package.fullCrc32 else { return false }
+        let expectedSlug = MthClient.boundedCString(package.slugBytes20) ?? package.slug
+        return info.slug.isEmpty || info.slug == expectedSlug
+    }
+
+    /// 断链后重开通道（无工厂时返回 false，继续在原通道上重试）。
+    @discardableResult
+    private func reconnectChannel() -> Bool {
+        guard let factory = channelFactory, let fresh = try? factory() else { return false }
+        channel.close()
+        channel = fresh
+        return true
+    }
+
+    /// 读取目录，传输失败时重连重试一次（状态错误不重试）。
+    public func catalogWithRecovery() throws -> Catalog {
+        do {
+            return try catalog()
+        } catch let status as MthStatusError {
+            throw status
+        } catch {
+            guard reconnectChannel() else { throw error }
+            return try catalog()
+        }
+    }
+
+    /// 启用槽位，传输失败时重连核对：已激活则视为成功，否则以最新 seq 重试一次。
+    public func selectWithRecovery(slot: Int, expectedCrc: UInt32) throws -> SelectResult {
+        let before = try catalogWithRecovery()
+        do {
+            return try select(slot: slot, expectedSeq: before.seq, expectedCrc: expectedCrc, enforceIdentity: true)
+        } catch let status as MthStatusError {
+            throw status
+        } catch {
+            reconnectChannel()
+            let after = try catalog()
+            if after.activeSlot == slot {
+                return SelectResult(activeSlot: slot, seq: after.seq)
+            }
+            return try select(slot: slot, expectedSeq: after.seq, expectedCrc: expectedCrc, enforceIdentity: true)
+        }
+    }
+
+    /// COMMIT 期间链路断开后的自动恢复：重连并轮询目录核对目标槽位。
+    /// 核对一致 -> 已写入（autoActivate 时顺带补启用）；预算内目录可读且
+    /// 末段仍不一致 -> 未写入；目录始终不可达 -> 无法确认。
+    private func recoverCommit(slot: Int,
+                               package: NtmPackage,
+                               autoActivate: Bool,
+                               progress: ProgressHandler?) -> CommitRecoveryResult {
+        progress?(package.totalBytes, package.totalBytes, "提交时链路中断，正在重连并核对槽位 #\(slot)...")
+        let deadline = Date().addingTimeInterval(commitConfirmBudget)
+        var reconnects = 0
+        var lastCatalogAt: Date?
+        while true {
+            do {
+                let snapshot = try catalog()
+                lastCatalogAt = Date()
+                if let info = snapshot.slots.first(where: { $0.slot == slot }),
+                   slotMatchesPackage(info, package: package) {
+                    if autoActivate && snapshot.activeSlot != slot {
+                        do {
+                            _ = try select(slot: slot, expectedSeq: snapshot.seq, expectedCrc: info.crc32, enforceIdentity: true)
+                            progress?(package.totalBytes, package.totalBytes, "已确认槽位 #\(slot) 写入并启用")
+                            return .written
+                        } catch {
+                            if let again = try? catalog(), again.activeSlot == slot {
+                                return .written
+                            }
+                            return .writtenPendingActivate
+                        }
+                    }
+                    progress?(package.totalBytes, package.totalBytes, "已确认槽位 #\(slot) 写入 Flash")
+                    return .written
+                }
+                // 目录可读但槽位暂未匹配：车机可能仍在写 Flash，继续轮询到预算结束。
+            } catch {
+                if reconnects < MthClient.maxCommitRecoveryReconnects {
+                    reconnects += 1
+                    if reconnectChannel() {
+                        progress?(package.totalBytes, package.totalBytes, "已重连车机，继续核对槽位 #\(slot) (\(reconnects)/\(MthClient.maxCommitRecoveryReconnects))...")
+                    }
+                }
+            }
+            let now = Date()
+            if now >= deadline { break }
+            Thread.sleep(forTimeInterval: min(commitPollInterval, max(0, deadline.timeIntervalSince(now))))
+        }
+        // 末段目录仍可读且槽位不一致，才敢定性「未写入」；否则是无法确认。
+        if let last = lastCatalogAt, deadline.timeIntervalSince(last) <= max(2 * commitPollInterval, 2) {
+            return .notWritten
+        }
+        return .unknown
     }
 
     public func select(slot: Int, expectedSeq: UInt32, expectedCrc: UInt32, enforceIdentity: Bool) throws -> SelectResult {

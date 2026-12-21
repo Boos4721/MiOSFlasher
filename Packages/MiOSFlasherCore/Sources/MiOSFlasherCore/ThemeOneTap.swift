@@ -120,6 +120,19 @@ public extension MthClient {
             let slot = try upload(package, data: data, autoActivate: false, progress: progress)
             uploadedSlot = slot
             uploadSucceeded = true
+        } catch let outcomeError as MthCommitOutcomeError {
+            // 提交断链已由 upload 内部重连核对定性：已写入待启用按「已上传但未确认」警示，
+            // 未写入则明确可重试。
+            switch outcomeError.outcome {
+            case .writtenPendingActivate, .unknown:
+                return (.uploadedButUnverified(slot: outcomeError.slot,
+                                               reason: outcomeError.localizedDescription), nil)
+            case .notWritten:
+                return (.failure(step: .upload, reason: outcomeError.localizedDescription), nil)
+            }
+        } catch let indeterminate as MthIndeterminateCommitError {
+            return (.uploadedButUnverified(slot: indeterminate.slot,
+                                           reason: indeterminate.localizedDescription), nil)
         } catch {
             let outcome = ThemeOneTapSequencer.classifyFailure(step: .upload,
                                                                uploadSucceeded: false,
@@ -135,7 +148,7 @@ public extension MthClient {
         // 阶段 3 前置：读取目录获得新槽位 CRC 与最新 seq（select 身份校验需要）。
         let afterUpload: Catalog
         do {
-            afterUpload = try catalog()
+            afterUpload = try catalogWithRecovery()
         } catch {
             let outcome = ThemeOneTapSequencer.classifyFailure(
                 step: .selectUploaded,
@@ -153,10 +166,7 @@ public extension MthClient {
 
         do {
             progress?(package.totalBytes, package.totalBytes, "③ 激活新上传的槽位 #\(slot)...")
-            _ = try select(slot: slot,
-                           expectedSeq: afterUpload.seq,
-                           expectedCrc: slotInfo.crc32,
-                           enforceIdentity: true)
+            _ = try selectWithRecovery(slot: slot, expectedCrc: slotInfo.crc32)
         } catch {
             let outcome = ThemeOneTapSequencer.classifyFailure(
                 step: .selectUploaded,
@@ -171,7 +181,7 @@ public extension MthClient {
         progress?(package.totalBytes, package.totalBytes, "④ 刷新目录并确认激活状态...")
         let finalCatalog: Catalog
         do {
-            finalCatalog = try catalog()
+            finalCatalog = try catalogWithRecovery()
         } catch {
             let outcome = ThemeOneTapSequencer.classifyFailure(
                 step: .refreshCatalog,

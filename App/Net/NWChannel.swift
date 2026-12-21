@@ -113,6 +113,14 @@ final class NWChannel {
     }
 
     private func adopt(_ fd: Int32) {
+        // 提交窗口内链路长时间无数据（车机写 Flash），开 TCP keepalive
+        // 避免热点 NAT/车机空闲回收把连接断掉。
+        if !isDatagram {
+            var one: Int32 = 1
+            _ = setsockopt(fd, SOL_SOCKET, SO_KEEPALIVE, &one, socklen_t(MemoryLayout<Int32>.size))
+            var idleSeconds: Int32 = 5
+            _ = setsockopt(fd, IPPROTO_TCP, TCP_KEEPALIVE, &idleSeconds, socklen_t(MemoryLayout<Int32>.size))
+        }
         stateLock.lock()
         socketFD = fd
         stateLock.unlock()
