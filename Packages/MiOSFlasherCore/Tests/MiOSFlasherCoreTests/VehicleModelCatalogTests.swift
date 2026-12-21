@@ -5,11 +5,11 @@ final class VehicleModelCatalogTests: XCTestCase {
 
     // MARK: - Length-based recognition
 
-    func testSynthetic23DGSerialIsRecognisedWithFallbackLabel() {
+    func testSynthetic23DGSerialResolvesToM3() {
         let sn = "23DG0000000001"
         XCTAssertEqual(sn.count, 14)
         XCTAssertTrue(VehicleModelCatalog.looksLikeNinebotName(sn))
-        XCTAssertEqual(VehicleModelCatalog.displayName(serial: sn), "九号车型 · 23DG")
+        XCTAssertEqual(VehicleModelCatalog.displayName(serial: sn), "M3")
     }
 
     func testSyntheticSerialWithNonDThirdCharIsRecognised() {
@@ -22,7 +22,7 @@ final class VehicleModelCatalogTests: XCTestCase {
     func testLowercaseSerialIsNormalisedAndRecognised() {
         let sn = "23dg0000000001"
         XCTAssertTrue(VehicleModelCatalog.looksLikeNinebotName(sn))
-        XCTAssertEqual(VehicleModelCatalog.displayName(serial: sn), "九号车型 · 23DG")
+        XCTAssertEqual(VehicleModelCatalog.displayName(serial: sn), "M3")
     }
 
     // MARK: - Catalog regressions
@@ -52,10 +52,10 @@ final class VehicleModelCatalogTests: XCTestCase {
 
     func testInvalidShapesAreRejected() {
         let samples = [
-            "23DG000000001",      // 13 chars
-            "23DG00000000001",    // 15 chars
-            "23DG00000000_1",     // non-alphanumeric 14 chars
-            "23DG 000000001",     // whitespace inside 14 chars
+            "23XG000000001",      // 13 chars (uncatalogued prefix)
+            "23XG00000000001",    // 15 chars
+            "23XG00000000_1",     // non-alphanumeric 14 chars
+            "23XG 000000001",     // whitespace inside 14 chars
             "",
             "   ",
             "AirPods",
@@ -72,11 +72,11 @@ final class VehicleModelCatalogTests: XCTestCase {
     // MARK: - Handshake identity path
 
     func testVehicleIdentityAcceptsUncataloguedSerial() throws {
-        let sn = "23DG0000000001"
+        let sn = "23XG0000000001"
         let identity = try VehicleIdentity(savedKeyOnVehicle: false,
                                            authParameter: [UInt8](repeating: 0x42, count: 16),
                                            serialBytes: Array(sn.utf8))
         XCTAssertEqual(identity.serial, sn)
-        XCTAssertEqual(identity.modelName, "九号车型 · 23DG")
+        XCTAssertEqual(identity.modelName, "九号车型 · 23XG")
     }
 }

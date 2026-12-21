@@ -744,6 +744,8 @@ enum UIDemo {
             model.applyDemoVehicleHealthCheck("yellow")
         case "preflash_red":
             model.applyDemoVehicleHealthCheck("red")
+        case "vehicle_status":
+            model.applyDemoVehicleStatus()
         case "devices":
             model.rememberedVehicleSerial = "2PDE1234567890"
             model.autoConnectRememberedVehicle = false

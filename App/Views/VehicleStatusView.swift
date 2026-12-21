@@ -1,0 +1,249 @@
+import SwiftUI
+import MiOSFlasherCore
+
+/// 只读车况页（build47）：连接、版本、电量、里程、档位与当前主题汇总。
+/// 只读取车辆状态，不写入任何寄存器；未应答字段显示「未读取」。
+struct VehicleStatusView: View {
+    @EnvironmentObject private var model: AppModel
+    @Environment(\.dismiss) private var dismiss
+    var onGoConnect: () -> Void = {}
+
+    var body: some View {
+        ZStack {
+            Palette.bg.ignoresSafeArea()
+            ScrollView {
+                VStack(alignment: .leading, spacing: 12) {
+                    header
+                    if let error = model.vehicleStatusError {
+                        MessageBanner(tone: .warning, message: error)
+                    }
+                    if model.vehicleStatusRefreshing && model.vehicleStatusSnapshot == nil {
+                        LoadingStateCard(title: "正在只读刷新车况…",
+                                         message: "读取版本、BLE 信号与已验证遥测寄存器（不写入任何寄存器）。")
+                    } else if let snapshot = model.vehicleStatusSnapshot {
+                        summaryCard(snapshot)
+                        ForEach(snapshot.sections) { section in
+                            sectionCard(section)
+                        }
+                        footerNote
+                    } else if !model.authenticated {
+                        EmptyStateCard(icon: "car.fill",
+                                       title: "尚未连接车辆",
+                                       message: "只读车况页需要先连接并认证车辆，才能读取版本、电量、里程与当前主题。连接后回到这里点刷新即可。",
+                                       tint: Palette.toneB,
+                                       actionTitle: "去连接车辆",
+                                       actionIcon: "dot.radiowaves.left.and.right") {
+                            dismiss()
+                            onGoConnect()
+                        }
+                    } else {
+                        EmptyStateCard(icon: "gauge",
+                                       title: "车况尚未刷新",
+                                       message: "点右上角刷新，只读探测车辆状态；不会写入任何寄存器。",
+                                       tint: Palette.toneB,
+                                       actionTitle: "刷新车况",
+                                       actionIcon: "arrow.clockwise",
+                                       actionDisabled: model.vehicleStatusRefreshing) {
+                            model.refreshVehicleStatus()
+                        }
+                    }
+                }
+                .padding(Layout.screenPadding)
+                .padding(.bottom, 16)
+            }
+            .refreshable {
+                await model.refreshVehicleStatusAndWait()
+            }
+        }
+        .onAppear {
+            if model.vehicleStatusSnapshot == nil {
+                model.refreshVehicleStatus()
+            }
+        }
+    }
+
+    private var header: some View {
+        HStack(alignment: .top, spacing: 10) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text("只读车况")
+                    .font(.headline)
+                    .foregroundColor(Palette.text)
+                Text("连接、版本、电量、里程、档位与当前主题 · 只读取，不写入")
+                    .font(.caption)
+                    .foregroundColor(Palette.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 0)
+            Button {
+                model.refreshVehicleStatus()
+            } label: {
+                if model.vehicleStatusRefreshing {
+                    ProgressView()
+                        .controlSize(.small)
+                        .frame(width: 40, height: 40)
+                } else {
+                    Image(systemName: "arrow.clockwise")
+                        .font(.title3)
+                        .foregroundColor(Palette.toneB)
+                        .frame(width: 40, height: 40)
+                        .contentShape(Rectangle())
+                }
+            }
+            .buttonStyle(PressableButtonStyle())
+            .disabled(model.vehicleStatusRefreshing)
+            .accessibilityLabel("刷新车况")
+            Button {
+                dismiss()
+            } label: {
+                Image(systemName: "xmark.circle.fill")
+                    .font(.title3)
+                    .foregroundColor(Palette.textSecondary)
+                    .frame(width: 40, height: 40)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(PressableButtonStyle())
+            .accessibilityLabel("关闭车况页")
+        }
+    }
+
+    private func summaryCard(_ snapshot: VehicleStatusSnapshot) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .top, spacing: 10) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .fill(Palette.toneA.opacity(0.16))
+                    Image(systemName: "car.fill")
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundColor(Palette.toneA)
+                }
+                .frame(width: 38, height: 38)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(snapshot.headline)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundColor(Palette.text)
+                    Text(snapshot.subheadline)
+                        .font(.caption)
+                        .foregroundColor(Palette.textSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: 0)
+            }
+            HStack(spacing: 6) {
+                StatusBadge(text: snapshot.sourceLabel, icon: "clock", color: snapshot.isStale ? Palette.amber : Palette.green)
+                StatusBadge(text: "更新 \(timeText(snapshot.capturedAt))", icon: "arrow.clockwise", color: Palette.toneB)
+                StatusBadge(text: "已验证 \(snapshot.verifiedFieldCount)", icon: "checkmark.circle.fill", color: Palette.green)
+                if snapshot.missingFieldCount > 0 {
+                    StatusBadge(text: "未应答 \(snapshot.missingFieldCount)", icon: "questionmark.circle.fill", color: Palette.amber)
+                }
+            }
+            if model.vehicleStatusRefreshing {
+                HStack(spacing: 8) {
+                    ProgressView()
+                        .controlSize(.small)
+                    Text("正在刷新，当前显示上次读数…")
+                        .font(.caption)
+                        .foregroundColor(Palette.textSecondary)
+                    Spacer()
+                }
+            }
+            if !model.authenticated {
+                MessageBanner(tone: .warning,
+                              message: "尚未完成车辆认证：当前只显示已知连接信息。连接并认证后点刷新读取完整车况。")
+            }
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: Layout.innerRadius + 2, style: .continuous).fill(Palette.surface))
+        .overlay(RoundedRectangle(cornerRadius: Layout.innerRadius + 2, style: .continuous).stroke(Palette.border, lineWidth: 1))
+        .accessibilityIdentifier("vehicle-status-summary")
+    }
+
+    private func sectionCard(_ section: VehicleStatusSection) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 6) {
+                Image(systemName: section.icon)
+                    .font(.caption.weight(.semibold))
+                    .foregroundColor(Palette.toneB)
+                Text(section.title)
+                    .font(.footnote.weight(.semibold))
+                    .foregroundColor(Palette.text)
+                Spacer(minLength: 0)
+            }
+            if let subtitle = section.subtitle {
+                Text(subtitle)
+                    .font(.caption2)
+                    .foregroundColor(Palette.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            ForEach(section.rows) { row in
+                statusRow(row)
+            }
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: Layout.innerRadius + 2, style: .continuous).fill(Palette.surface))
+        .overlay(RoundedRectangle(cornerRadius: Layout.innerRadius + 2, style: .continuous).stroke(Palette.border, lineWidth: 1))
+        .accessibilityIdentifier("vehicle-status-section-\(section.id)")
+    }
+
+    private func statusRow(_ row: VehicleStatusRow) -> some View {
+        let color = toneColor(row.tone)
+        return HStack(alignment: .top, spacing: 10) {
+            ZStack {
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(color.opacity(0.12))
+                Image(systemName: row.icon)
+                    .font(.caption.weight(.semibold))
+                    .foregroundColor(color)
+            }
+            .frame(width: 30, height: 30)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(row.title)
+                    .font(.footnote.weight(.semibold))
+                    .foregroundColor(Palette.text)
+                if let detail = row.detail {
+                    Text(detail)
+                        .font(.caption2)
+                        .foregroundColor(Palette.textSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            Spacer(minLength: 8)
+            Text(row.value)
+                .font(.system(.footnote, design: .monospaced).weight(.semibold))
+                .foregroundColor(row.value == "未读取" ? Palette.muted : color)
+                .multilineTextAlignment(.trailing)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: Layout.innerRadius, style: .continuous).fill(color.opacity(0.06)))
+        .overlay(RoundedRectangle(cornerRadius: Layout.innerRadius, style: .continuous).stroke(color.opacity(0.26), lineWidth: 1))
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("vehicle-status-row-\(row.id)")
+        .accessibilityLabel("\(row.title)：\(row.value)\(row.detail.map { "，\($0)" } ?? "")")
+    }
+
+    private var footerNote: some View {
+        Text("说明：电量只用 BMS/BFG 只读寄存器（哨兵值显示未读取）；速度/档位/里程等来自已验证候选寄存器。录制或实时副仪表进行中时直接使用当前采样，不额外抢占 BLE 请求。当前主题只读目录，Wi-Fi 未就绪时显示未读取。")
+            .font(.caption2)
+            .foregroundColor(Palette.muted)
+            .fixedSize(horizontal: false, vertical: true)
+    }
+
+    private func toneColor(_ tone: VehicleStatusTone) -> Color {
+        switch tone {
+        case .good: return Palette.green
+        case .warning: return Palette.amber
+        case .bad: return Palette.red
+        case .info: return Palette.toneB
+        case .neutral: return Palette.muted
+        }
+    }
+
+    private func timeText(_ date: Date) -> String {
+        let formatter = DateFormatter()
+        formatter.dateFormat = "HH:mm:ss"
+        return formatter.string(from: date)
+    }
+}

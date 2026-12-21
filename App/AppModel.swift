@@ -304,6 +304,12 @@ final class AppModel: ObservableObject {
     @Published var vehicleHealthCheckRequest: VehicleHealthCheckRequest?
     @Published var vehicleHealthCheckReport: VehicleHealthReport?
     @Published var vehicleHealthCheckRunning = false
+    /// build47 只读车况页状态。
+    @Published var showVehicleStatus = false
+    @Published var vehicleStatusSnapshot: VehicleStatusSnapshot?
+    @Published var vehicleStatusRefreshing = false
+    @Published var vehicleStatusError: String?
+    var vehicleStatusRequestID: UUID?
     /// F6/W1 只读遥测流水线（录制 / 副仪表）。
     let telemetryPipeline = TelemetryPipeline()
     let telemetryStore = TelemetryRecordingStore()
@@ -1237,6 +1243,10 @@ final class AppModel: ObservableObject {
         identity = nil
         tftVersionRaw = nil
         disVersionRaw = nil
+        vehicleStatusSnapshot = nil
+        vehicleStatusRefreshing = false
+        vehicleStatusError = nil
+        vehicleStatusRequestID = nil
         wifiInfo = nil
         tftIP = ""
         tftPort = "16868"

@@ -97,6 +97,9 @@ struct ContentView: View {
         .sheet(item: $model.vehicleHealthCheckRequest) { request in
             VehicleHealthCheckView(request: request)
         }
+        .sheet(isPresented: $model.showVehicleStatus) {
+            VehicleStatusView(onGoConnect: { selectedTab = .flash })
+        }
         .sheet(item: $model.tourExportRequest) { request in
             TourVideoExportView(themeName: request.themeName,
                                 themeData: request.data,

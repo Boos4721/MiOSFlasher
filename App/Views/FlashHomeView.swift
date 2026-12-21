@@ -429,6 +429,14 @@ struct ConnectionCard: View {
                     }
                 }
             }
+
+            AppButton(title: "查看只读车况", icon: "gauge", tone: .secondary) {
+                model.openVehicleStatus()
+            }
+            Text("只读车况页汇总连接、版本、电量、里程、档位与当前主题；只读取，不写入任何寄存器。")
+                .font(.caption)
+                .foregroundColor(Palette.textSecondary)
+                .fixedSize(horizontal: false, vertical: true)
         }
         .confirmationDialog("清除本机保存的全部配对密钥？清除后需要重新临时配对（按车把键）。",
                             isPresented: $confirmClearKeys, titleVisibility: .visible) {

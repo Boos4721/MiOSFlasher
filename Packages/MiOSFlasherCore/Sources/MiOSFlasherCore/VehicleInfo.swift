@@ -21,6 +21,7 @@ public enum VehicleModelCatalog {
         "4LDA": ["M5 / Mz3 30"],
         "4LDB": ["M5 / Mz3 30 闪骑"],
         "2HDC": ["N3 70c"],
+        "23DG": ["M3"],
     ]
 
     private static func isSerialShaped(_ normalized: String) -> Bool {
