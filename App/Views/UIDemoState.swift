@@ -12,6 +12,7 @@ enum UIDemo {
         case "themes": return .themes
         case "logs": return .logs
         default:
+            if telemetryDashboardDemo { return .themes }
             let state = env["MIOS_UI_DEMO_STATE"] ?? ""
             if state == "market" { return .themes }
             if state.hasPrefix("update_about") || state.hasPrefix("update_up_to_date")
@@ -37,6 +38,16 @@ enum UIDemo {
         }
         #endif
         return .logs
+    }
+
+    /// 路测数据看板演示：启动即打开遥测页并弹出合成示例的看板详情（仅 DEBUG 截图用）。
+    static var telemetryDashboardDemo: Bool {
+        #if DEBUG
+        let demo = ProcessInfo.processInfo.environment["MIOS_UI_DEMO_TELEMETRY_DEMO"] ?? ""
+        return demo.hasPrefix("dashboard") || demo == "export"
+        #else
+        false
+        #endif
     }
 
     /// 主题市场演示：启动即打开市场页（仅 DEBUG 截图用）。

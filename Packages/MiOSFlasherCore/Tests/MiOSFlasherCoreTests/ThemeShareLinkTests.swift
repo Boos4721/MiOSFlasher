@@ -227,14 +227,17 @@ final class ThemeSharePayloadTests: XCTestCase {
         let https = URL(string: "https://example.com/eva.ntm")!
         let data = validData()
         let wrong = String(repeating: "0", count: 64)
+        // 无内置资产时用带 NTM1 魔数的字节，确保走到 SHA 校验而不是包头校验
+        // （干净检出没有未跟踪的 eva_system01.ntm 残留文件）。
+        let payload: [UInt8] = data.isEmpty ? Array("NTM1".utf8) + [1, 2, 3] : data
         let result = ThemeShareImportPolicy.evaluate(sourceURL: https,
                                                      fileName: "eva.ntm",
-                                                     data: data.isEmpty ? [1, 2, 3] : data,
+                                                     data: payload,
                                                      expectedSHA256: wrong)
         guard case .failure(let error) = result else {
             return XCTFail("expected sha mismatch")
         }
-        XCTAssertEqual(error, .sha256Mismatch(expected: wrong, actual: ThemeShareDigest.sha256Hex(of: data.isEmpty ? [1, 2, 3] : data)))
+        XCTAssertEqual(error, .sha256Mismatch(expected: wrong, actual: ThemeShareDigest.sha256Hex(of: payload)))
         XCTAssertEqual(error.message, "文件校验失败：SHA-256 不匹配，已拒绝导入")
     }
 

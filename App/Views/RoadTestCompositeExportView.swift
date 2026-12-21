@@ -16,6 +16,7 @@ struct RoadTestCompositeExportView: View {
 
     @StateObject private var exporter = RoadTestCompositeExporter()
     @AppStorage(VideoExportFPSPreference.storageKey) private var fpsRaw = TourVideoFPS.defaultValue.rawValue
+    @State private var includeDataPage = true
     @State private var shareItem: RoadTestShareItem?
     @State private var savingToPhotos = false
     @State private var savedToPhotos = false
@@ -28,7 +29,8 @@ struct RoadTestCompositeExportView: View {
     private var fps: TourVideoFPS { TourVideoFPS.normalized(fpsRaw) }
 
     private var plan: RoadTestVideoPlan? {
-        try? RoadTestVideoPlan(recording: recording, fps: fps.rawValue)
+        try? RoadTestVideoPlan(recording: recording, fps: fps.rawValue,
+                               includeDataPage: includeDataPage)
     }
 
     var body: some View {
@@ -60,7 +62,8 @@ struct RoadTestCompositeExportView: View {
                             exporter.export(recording: recording,
                                             themeData: themeData,
                                             themeTitle: themeName,
-                                            fps: fps.rawValue)
+                                            fps: fps.rawValue,
+                                            includeDataPage: includeDataPage)
                         }
                     }
                     AppButton(title: "关闭", icon: "xmark", tone: .neutral) {
@@ -124,12 +127,17 @@ struct RoadTestCompositeExportView: View {
     private var optionsCard: some View {
         VStack(alignment: .leading, spacing: 10) {
             fpsPicker
+            dataPageToggle
             if let plan {
                 InsetPanel {
                     VStack(alignment: .leading, spacing: 4) {
                         KeyValueRow(key: "帧率", value: "\(plan.fps) fps（固定步长 dt = 1/\(plan.fps) 秒）")
-                        KeyValueRow(key: "帧数", value: "\(plan.frameCount) 帧")
-                        KeyValueRow(key: "时长", value: String(format: "%.1f 秒", plan.duration))
+                        KeyValueRow(key: "录制段", value: "\(plan.recordingFrameCount) 帧 · \(String(format: "%.1f", plan.recordingDuration)) 秒")
+                        KeyValueRow(key: "数据页", value: plan.includeDataPage
+                                    ? "片尾 \(plan.dataPageFrameCount) 帧 · \(String(format: "%.0f", plan.dataPageDuration)) 秒"
+                                    : "关闭")
+                        KeyValueRow(key: "总帧数", value: "\(plan.frameCount) 帧")
+                        KeyValueRow(key: "总时长", value: String(format: "%.1f 秒", plan.duration))
                         KeyValueRow(key: "分辨率", value: "1280 × 720（地图 426 + 仪表 854×480）")
                         KeyValueRow(key: "GPS 点", value: "\(recording.gpsTrack?.points.count ?? 0) 个")
                     }
@@ -145,6 +153,22 @@ struct RoadTestCompositeExportView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(RoundedRectangle(cornerRadius: Layout.cardRadius, style: .continuous).fill(Palette.surface))
         .overlay(RoundedRectangle(cornerRadius: Layout.cardRadius, style: .continuous).stroke(Palette.border, lineWidth: 1))
+    }
+
+    private var dataPageToggle: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Toggle(isOn: $includeDataPage) {
+                Text("附加数据图表页（片尾 4 秒）")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundColor(Palette.text)
+            }
+            .tint(Palette.toneA)
+            .accessibilityIdentifier("roadtest-export-datapage-toggle")
+            Text("片尾停留一页路测汇总：里程、最高/平均速度、速度与电量曲线、档位分布。只用真实录制值，无数据处标「无数据」。")
+                .font(.caption2)
+                .foregroundColor(Palette.textSecondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
     }
 
     private var fpsPicker: some View {
@@ -221,9 +245,15 @@ struct RoadTestCompositeExportView: View {
             }
             ProgressView(value: progress.fraction)
                 .tint(Palette.toneA)
-            Text("录制时间 \(RoadTestOverlayFormatter.elapsedText(progress.currentTime)) / \(RoadTestOverlayFormatter.elapsedText(progress.plan.duration))")
-                .font(.caption)
-                .foregroundColor(Palette.textSecondary)
+            if progress.isDataPagePhase {
+                Text("正在生成片尾数据图表页（\(progress.dataPageCompletedFrames) / \(progress.plan.dataPageFrameCount) 帧）")
+                    .font(.caption.weight(.semibold))
+                    .foregroundColor(Palette.toneA)
+            } else {
+                Text("录制时间 \(RoadTestOverlayFormatter.elapsedText(progress.currentTime)) / \(RoadTestOverlayFormatter.elapsedText(progress.plan.recordingDuration))")
+                    .font(.caption)
+                    .foregroundColor(Palette.textSecondary)
+            }
             AppButton(title: "取消导出", icon: "stop.circle", tone: .danger, compact: true, expand: false) {
                 exporter.cancel()
             }
@@ -269,7 +299,8 @@ struct RoadTestCompositeExportView: View {
                     exporter.export(recording: recording,
                                     themeData: themeData,
                                     themeTitle: themeName,
-                                    fps: fps.rawValue)
+                                    fps: fps.rawValue,
+                                    includeDataPage: includeDataPage)
                 }
             }
             if let saveToast {

@@ -234,40 +234,89 @@ public enum RoadTestVideoError: Error, Equatable, LocalizedError, Sendable {
     }
 }
 
-/// 路测合成视频帧计划：固定 dt = 1/fps，`frameCount = round(时长 × fps)`。
+/// 路测合成视频帧计划：固定 dt = 1/fps。
+/// 录制段帧数 = round(录制时长 × fps)；可选在片尾追加静态数据图表页
+/// （build47，默认 4 秒），`frameCount` 为含数据页的总帧数，
+/// `duration` 为总时长（录制 + 数据页）。
 public struct RoadTestVideoPlan: Equatable, Sendable {
     public static let fps = TourVideoPlan.fps
+    /// 片尾数据图表页默认停留秒数。
+    public static let defaultDataPageDuration: Double = 4
 
+    /// 总时长（含数据页）。
     public let duration: Double
+    /// 录制本身时长（不含数据页）。
+    public let recordingDuration: Double
     public let fps: Int
+    /// 总帧数（含数据页）。
     public let frameCount: Int
+    /// 录制段帧数。
+    public let recordingFrameCount: Int
+    /// 数据页帧数（未启用为 0）。
+    public let dataPageFrameCount: Int
+    public let includeDataPage: Bool
     public let createdAt: Date
 
+    public var dataPageDuration: Double {
+        includeDataPage ? Double(dataPageFrameCount) / Double(fps) : 0
+    }
+
     /// 由录制生成计划：无 GPS 轨迹时抛出 `.noGPSTrack`。
-    public init(recording: TelemetryRecording, fps: Int = RoadTestVideoPlan.fps) throws {
+    public init(recording: TelemetryRecording,
+                fps: Int = RoadTestVideoPlan.fps,
+                includeDataPage: Bool = false,
+                dataPageDuration: Double = RoadTestVideoPlan.defaultDataPageDuration) throws {
         guard recording.hasGPS else { throw RoadTestVideoError.noGPSTrack }
         guard recording.durationSeconds.isFinite, recording.durationSeconds > 0 else {
             throw RoadTestVideoError.invalidDuration
         }
         self.createdAt = recording.createdAt
-        self.duration = recording.durationSeconds
+        self.recordingDuration = recording.durationSeconds
         self.fps = max(1, fps)
-        self.frameCount = max(1, Int((recording.durationSeconds * Double(max(1, fps))).rounded()))
+        self.recordingFrameCount = max(1, Int((recording.durationSeconds * Double(max(1, fps))).rounded()))
+        self.includeDataPage = includeDataPage
+        self.dataPageFrameCount = includeDataPage
+            ? max(1, Int((max(0, dataPageDuration) * Double(max(1, fps))).rounded()))
+            : 0
+        self.frameCount = recordingFrameCount + dataPageFrameCount
+        self.duration = recordingDuration + Double(dataPageFrameCount) / Double(max(1, fps))
     }
 
-    /// 自定义时长（测试用）。
-    public init(duration: Double, fps: Int = RoadTestVideoPlan.fps, createdAt: Date = Date(timeIntervalSince1970: 0)) throws {
+    /// 自定义时长（测试用）。`duration` 为录制段时长。
+    public init(duration: Double,
+                fps: Int = RoadTestVideoPlan.fps,
+                includeDataPage: Bool = false,
+                dataPageDuration: Double = RoadTestVideoPlan.defaultDataPageDuration,
+                createdAt: Date = Date(timeIntervalSince1970: 0)) throws {
         guard duration.isFinite, duration > 0 else { throw RoadTestVideoError.invalidDuration }
         self.createdAt = createdAt
-        self.duration = duration
+        self.recordingDuration = duration
         self.fps = max(1, fps)
-        self.frameCount = max(1, Int((duration * Double(max(1, fps))).rounded()))
+        self.recordingFrameCount = max(1, Int((duration * Double(max(1, fps))).rounded()))
+        self.includeDataPage = includeDataPage
+        self.dataPageFrameCount = includeDataPage
+            ? max(1, Int((max(0, dataPageDuration) * Double(max(1, fps))).rounded()))
+            : 0
+        self.frameCount = recordingFrameCount + dataPageFrameCount
+        self.duration = recordingDuration + Double(dataPageFrameCount) / Double(max(1, fps))
     }
 
     public var frameInterval: Double { 1.0 / Double(fps) }
 
-    /// 帧时间（秒）：frame / fps，严格单调递增且始终 < duration。
+    /// 该帧是否属于片尾数据页。
+    public func isDataPageFrame(_ frame: Int) -> Bool {
+        includeDataPage && frame >= recordingFrameCount && frame < frameCount
+    }
+
+    /// 录制时间（秒）：录制段内为 frame / fps；数据页帧钳制到录制末尾，
+    /// 使采样/GPS 停留在最后一帧而不是越界。
     public func time(forFrame frame: Int) -> Double {
+        let clamped = min(max(0, frame), max(0, recordingFrameCount - 1))
+        return Double(clamped) / Double(fps)
+    }
+
+    /// 总时间轴时间（秒，含数据页）：frame / fps。
+    public func totalTime(forFrame frame: Int) -> Double {
         Double(min(max(0, frame), max(0, frameCount - 1))) / Double(fps)
     }
 
@@ -309,8 +358,19 @@ public struct RoadTestExportProgress: Equatable, Sendable {
         plan.frameCount > 0 ? Double(completedFrames) / Double(plan.frameCount) : 0
     }
 
+    /// 当前录制时间（数据页阶段钳制在录制末尾）。
     public var currentTime: Double {
         plan.time(forFrame: min(max(0, completedFrames), max(0, plan.frameCount - 1)))
+    }
+
+    /// 是否已进入片尾数据页阶段。
+    public var isDataPagePhase: Bool {
+        plan.includeDataPage && completedFrames >= plan.recordingFrameCount && !isFinished
+    }
+
+    /// 数据页已生成的帧数。
+    public var dataPageCompletedFrames: Int {
+        max(0, min(plan.dataPageFrameCount, completedFrames - plan.recordingFrameCount))
     }
 
     public mutating func advanceFrame() {

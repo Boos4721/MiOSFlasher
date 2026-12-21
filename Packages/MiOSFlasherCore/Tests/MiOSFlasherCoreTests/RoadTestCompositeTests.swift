@@ -283,6 +283,62 @@ final class RoadTestCompositeTests: XCTestCase {
         XCTAssertEqual(mid.progressText, "9.0 / 24.0 s")
     }
 
+    // MARK: - Data page plan (build47)
+
+    func testDataPagePlanAppendsStaticTailFrames() {
+        let plan = try! RoadTestVideoPlan(duration: 2.0, fps: 60, includeDataPage: true)
+        XCTAssertTrue(plan.includeDataPage)
+        XCTAssertEqual(plan.recordingDuration, 2.0, accuracy: 0.001)
+        XCTAssertEqual(plan.recordingFrameCount, 120)
+        XCTAssertEqual(plan.dataPageFrameCount, 240, "默认数据页 4 秒 × 60fps")
+        XCTAssertEqual(plan.frameCount, 360)
+        XCTAssertEqual(plan.duration, 6.0, accuracy: 0.001)
+        XCTAssertEqual(plan.dataPageDuration, 4.0, accuracy: 0.001)
+        XCTAssertFalse(plan.isDataPageFrame(119))
+        XCTAssertTrue(plan.isDataPageFrame(120))
+        XCTAssertTrue(plan.isDataPageFrame(359))
+        XCTAssertFalse(plan.isDataPageFrame(360))
+        // 录制时间在数据页钳制到录制末尾，总时间轴继续前进。
+        XCTAssertEqual(plan.time(forFrame: 300), 119.0 / 60.0, accuracy: 0.001)
+        XCTAssertEqual(plan.totalTime(forFrame: 300), 5.0, accuracy: 0.001)
+        XCTAssertEqual(plan.presentationTime(forFrame: 120), CMTime(value: 120, timescale: 60))
+        XCTAssertEqual(plan.progress(forFrame: 180), 0.5, accuracy: 0.0001)
+
+        // 未启用时行为与旧版一致。
+        let plain = try! RoadTestVideoPlan(duration: 2.0, fps: 60)
+        XCTAssertFalse(plain.includeDataPage)
+        XCTAssertEqual(plain.dataPageFrameCount, 0)
+        XCTAssertEqual(plain.frameCount, plain.recordingFrameCount)
+        XCTAssertEqual(plain.duration, plain.recordingDuration)
+        XCTAssertFalse(plain.isDataPageFrame(0))
+    }
+
+    func testDataPagePlanFromRecordingAndProgressPhase() {
+        let recording = SyntheticTelemetryRecording.make()
+        let plan = try! RoadTestVideoPlan(recording: recording, fps: 30, includeDataPage: true,
+                                          dataPageDuration: 2)
+        XCTAssertEqual(plan.recordingFrameCount, 720)
+        XCTAssertEqual(plan.dataPageFrameCount, 60)
+        XCTAssertEqual(plan.frameCount, 780)
+        XCTAssertEqual(plan.duration, 26, accuracy: 0.001)
+        // 数据页帧采样停留在录制最后一帧。
+        let tailSample = plan.sample(in: recording, forFrame: 750)
+        XCTAssertEqual(tailSample?.t ?? -1, 719.0 / 30.0, accuracy: 0.001, "钳制到最后一帧录制时间")
+        XCTAssertEqual(tailSample?.gear, "P")
+
+        var progress = RoadTestExportProgress(plan: plan)
+        for _ in 0..<720 { progress.advanceFrame() }
+        XCTAssertTrue(progress.isDataPagePhase)
+        XCTAssertEqual(progress.dataPageCompletedFrames, 0)
+        XCTAssertEqual(progress.currentTime, 719.0 / 30.0, accuracy: 0.001)
+        for _ in 0..<30 { progress.advanceFrame() }
+        XCTAssertEqual(progress.dataPageCompletedFrames, 30)
+        XCTAssertEqual(progress.fraction, 750.0 / 780.0, accuracy: 0.0001)
+        for _ in 0..<30 { progress.advanceFrame() }
+        XCTAssertTrue(progress.isFinished)
+        XCTAssertFalse(progress.isDataPagePhase)
+    }
+
     // MARK: - Export progress state machine
 
     func testExportProgressStateMachine() {

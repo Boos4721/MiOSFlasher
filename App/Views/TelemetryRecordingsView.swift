@@ -10,6 +10,13 @@ private struct CompositeExportRequest: Identifiable {
     let themeData: Data
 }
 
+/// 路测数据看板打开请求（录制 + 其历史对比上下文）。
+private struct RoadTestDashboardSelection: Identifiable {
+    let recording: TelemetryRecording
+    let comparison: RoadTestComparison
+    var id: UUID { recording.id }
+}
+
 /// F6 + W1 + W2 录制 / 回放 / 副仪表 / 路测 GPS 管理页。
 struct TelemetryRecordingsView: View {
     @EnvironmentObject private var model: AppModel
@@ -20,6 +27,7 @@ struct TelemetryRecordingsView: View {
     @State private var selectedRecording: TelemetryRecording?
     @State private var compositeRecording: TelemetryRecording?
     @State private var compositeExport: CompositeExportRequest?
+    @State private var dashboardSelection: RoadTestDashboardSelection?
     /// 1 s ticker for the "最近采样 Xs 前" age label.
     @State private var ageTicker = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
     @State private var now = Date()
@@ -38,6 +46,7 @@ struct TelemetryRecordingsView: View {
                             .id("telemetry-discovery-scan")
                         gpsCard
                         recordingsSection
+                            .id("telemetry-recordings")
                         AppButton(title: "关闭", icon: "xmark", tone: .neutral) {
                             dismiss()
                         }
@@ -54,6 +63,31 @@ struct TelemetryRecordingsView: View {
                             withAnimation(nil) {
                                 proxy.scrollTo("telemetry-discovery-scan", anchor: .top)
                             }
+                        }
+                    }
+                    if demo.hasPrefix("dashboard") || demo == "export" {
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
+                            withAnimation(nil) {
+                                proxy.scrollTo("telemetry-recordings", anchor: .top)
+                            }
+                        }
+                    }
+                    if demo == "dashboard" {
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 1.1) {
+                            let comparisons = RoadTestAnalytics.comparisons(for: model.telemetryRecordings)
+                            if let comparison = comparisons.first(where: { $0.summary.isSynthetic }) ?? comparisons.first {
+                                openDashboard(comparison: comparison)
+                            }
+                        }
+                    }
+                    if demo == "export" {
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 1.1) {
+                            guard let recording = model.telemetryRecordings.first(where: { $0.isSynthetic }),
+                                  let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first,
+                                  let data = try? Data(contentsOf: docs.appendingPathComponent("roadtest_probe_theme.ntm")) else { return }
+                            compositeExport = CompositeExportRequest(recording: recording,
+                                                                     themeName: "简约 · pure_minimal",
+                                                                     themeData: data)
                         }
                     }
                     #endif
@@ -88,6 +122,10 @@ struct TelemetryRecordingsView: View {
         }
         .sheet(item: $compositeRecording) { recording in
             compositeThemePicker(recording)
+        }
+        .sheet(item: $dashboardSelection) { selection in
+            RoadTestDashboardDetailView(recording: selection.recording,
+                                        comparison: selection.comparison)
         }
         .sheet(item: $compositeExport) { request in
             RoadTestCompositeExportView(recording: request.recording,
@@ -432,12 +470,13 @@ struct TelemetryRecordingsView: View {
     }
 
     private var recordingsSection: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        let comparisons = RoadTestAnalytics.comparisons(for: model.telemetryRecordings)
+        return VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 8) {
-                Image(systemName: "list.bullet.rectangle")
+                Image(systemName: "chart.bar.xaxis")
                     .font(.footnote.weight(.semibold))
                     .foregroundColor(Palette.toneA)
-                Text("录制列表（\(model.telemetryRecordings.count)）")
+                Text("路测数据看板 · 录制（\(model.telemetryRecordings.count)）")
                     .font(.footnote.weight(.semibold))
                     .foregroundColor(Palette.text)
                 Spacer(minLength: 0)
@@ -446,12 +485,24 @@ struct TelemetryRecordingsView: View {
                 }
             }
             if model.telemetryRecordings.isEmpty {
-                Text("暂无录制。开始录制或使用下方合成示例。")
+                Text("暂无录制。完成一次带 GPS 的路测录制后，这里会出现里程、速度、电量与档位统计。")
                     .font(.caption)
                     .foregroundColor(Palette.textSecondary)
             } else {
+                RoadTestDashboardOverview(comparisons: comparisons)
+                Text("历史对比（最新在前，点按打开单次看板）")
+                    .font(.caption.weight(.semibold))
+                    .foregroundColor(Palette.textSecondary)
+                ForEach(comparisons, id: \.summary.recordingID) { comparison in
+                    RoadTestHistoryRow(comparison: comparison) {
+                        openDashboard(comparison: comparison)
+                    }
+                }
+                Text("录制管理（回放 / 导出 / 删除）")
+                    .font(.caption.weight(.semibold))
+                    .foregroundColor(Palette.textSecondary)
                 ForEach(model.telemetryRecordings) { recording in
-                    recordingRow(recording)
+                    recordingRow(recording, comparisons: comparisons)
                 }
             }
         }
@@ -461,7 +512,13 @@ struct TelemetryRecordingsView: View {
         .overlay(RoundedRectangle(cornerRadius: Layout.cardRadius, style: .continuous).stroke(Palette.border, lineWidth: 1))
     }
 
-    private func recordingRow(_ recording: TelemetryRecording) -> some View {
+    private func openDashboard(comparison: RoadTestComparison) {
+        guard let recording = model.telemetryRecordings.first(where: { $0.id == comparison.summary.recordingID }) else { return }
+        dashboardSelection = RoadTestDashboardSelection(recording: recording, comparison: comparison)
+    }
+
+    private func recordingRow(_ recording: TelemetryRecording,
+                              comparisons: [RoadTestComparison]) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(alignment: .top, spacing: 8) {
                 VStack(alignment: .leading, spacing: 2) {
@@ -483,20 +540,32 @@ struct TelemetryRecordingsView: View {
                     StatusBadge(text: "含 GPS", icon: "location.fill", color: Palette.green)
                 }
             }
-            AdaptiveActionRow {
-                AppButton(title: "在模拟器回放", icon: "play.fill", tone: .accent, filled: true,
-                          compact: true, expand: true) {
-                    selectedRecording = recording
-                }
-                if recording.hasGPS {
-                    AppButton(title: "导出路测合成视频", icon: "film.stack", tone: .secondary,
+            VStack(spacing: 6) {
+                AdaptiveActionRow {
+                    AppButton(title: "数据看板", icon: "chart.bar.xaxis", tone: .accent, filled: true,
                               compact: true, expand: true) {
-                        compositeRecording = recording
+                        if let comparison = comparisons.first(where: { $0.summary.recordingID == recording.id }) {
+                            openDashboard(comparison: comparison)
+                        }
+                    }
+                    AppButton(title: "在模拟器回放", icon: "play.fill", tone: .secondary,
+                              compact: true, expand: true) {
+                        selectedRecording = recording
                     }
                 }
-                if !recording.isSynthetic {
-                    AppButton(title: "删除", icon: "trash", tone: .danger, compact: true, expand: false) {
-                        model.deleteTelemetryRecording(recording)
+                if recording.hasGPS || !recording.isSynthetic {
+                    AdaptiveActionRow {
+                        if recording.hasGPS {
+                            AppButton(title: "导出路测合成视频", icon: "film.stack", tone: .secondary,
+                                      compact: true, expand: true) {
+                                compositeRecording = recording
+                            }
+                        }
+                        if !recording.isSynthetic {
+                            AppButton(title: "删除", icon: "trash", tone: .danger, compact: true, expand: false) {
+                                model.deleteTelemetryRecording(recording)
+                            }
+                        }
                     }
                 }
             }

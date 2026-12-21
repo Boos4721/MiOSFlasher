@@ -58,15 +58,18 @@ final class RoadTestCompositeExporter: ObservableObject {
     }
 
     /// 导出合成视频。`maxFrames` 仅用于 DEBUG 读回验证（导出短片段）。
+    /// `includeDataPage` 为 true 时在片尾追加静态数据图表页（build47 路测看板）。
     func export(recording: TelemetryRecording,
                 themeData: Data,
                 themeTitle: String,
                 fps: Int = TourVideoFPS.defaultValue.rawValue,
+                includeDataPage: Bool = false,
                 maxFrames: Int? = nil) {
         guard !isExporting else { return }
         let plan: RoadTestVideoPlan
         do {
-            plan = try RoadTestVideoPlan(recording: recording, fps: fps)
+            plan = try RoadTestVideoPlan(recording: recording, fps: fps,
+                                         includeDataPage: includeDataPage)
         } catch {
             errorMessage = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
             return
@@ -116,7 +119,7 @@ final class RoadTestCompositeExporter: ObservableObject {
         guard let track = recording.gpsTrack,
               var camera = RoadTestMapFollow.initialCamera(for: track) else { return }
         var cameras: [RoadTestMapCamera] = [camera]
-        for frame in 0..<plan.frameCount {
+        for frame in 0..<plan.recordingFrameCount {
             guard let pos = plan.gpsPosition(in: recording, forFrame: frame) else { continue }
             let updated = RoadTestMapFollow.updatedCamera(current: camera,
                                                          latitude: pos.latitude,
@@ -257,7 +260,9 @@ final class RoadTestCompositeExporter: ObservableObject {
                              maxFrames: Int?,
                              engine: ThemeSimulatorEngine,
                              composer: CompositeFrameComposer) async {
-        let totalFrames = maxFrames.map { min(plan.frameCount, max(1, $0)) } ?? plan.frameCount
+        // maxFrames 只截断录制段（DEBUG 短片验证）；数据页帧在录制段之后单独追加。
+        let recordingFrames = maxFrames.map { min(plan.recordingFrameCount, max(1, $0)) } ?? plan.recordingFrameCount
+        let totalFrames = recordingFrames
         let batchSize = 10
         var camera = recording.gpsTrack.flatMap { RoadTestMapFollow.initialCamera(for: $0) }
         var staticCache: [String: CGImage] = [:]
@@ -292,8 +297,9 @@ final class RoadTestCompositeExporter: ObservableObject {
                     camera: camera,
                     overlay: RoadTestOverlayFormatter.format(sample: sample,
                                                              elapsed: plan.time(forFrame: frame),
-                                                             duration: plan.duration),
-                    progressFraction: plan.progress(forFrame: frame),
+                                                             duration: plan.recordingDuration),
+                    progressFraction: recordingFrames > 0
+                        ? Double(frame) / Double(recordingFrames) : 0,
                     presentationTime: plan.presentationTime(forFrame: frame),
                     isPreviewFrame: frame % max(1, plan.fps / 2) == 0 || frame == totalFrames - 1))
             }
@@ -350,6 +356,35 @@ final class RoadTestCompositeExporter: ObservableObject {
                 return
             }
             start = nextStart
+        }
+        if plan.includeDataPage {
+            if cancelled {
+                finishCancelled()
+                return
+            }
+            let summary = RoadTestAnalytics.summary(for: recording)
+            let dataPage = RoadTestDataPageRenderer.render(summary: summary, themeTitle: themeTitle)
+            guard let dataPageImage = dataPage.cgImage else {
+                fail("数据图表页渲染失败")
+                return
+            }
+            let outcome = await composer.appendStatic(image: dataPageImage,
+                                                      frameCount: plan.dataPageFrameCount,
+                                                      startFrame: recordingFrames,
+                                                      fps: plan.fps)
+            addStage("dataPage", outcome.composeSeconds)
+            addStage("appendWait", outcome.appendWaitSeconds)
+            switch outcome.status {
+            case .success:
+                for _ in 0..<plan.dataPageFrameCount { progress?.advanceFrame() }
+                previewImage = dataPage
+            case .cancelled:
+                finishCancelled()
+                return
+            case .failure(let message):
+                fail(message)
+                return
+            }
         }
         finishWriting()
     }
@@ -599,6 +634,78 @@ final class CompositeFrameComposer: @unchecked Sendable {
         }
     }
 
+    /// 追加静态帧段（片尾数据图表页）：同一张图按 fps 重复写入，
+    /// 呈现时间从 `startFrame` 起严格递增。
+    func appendStatic(image: CGImage, frameCount: Int, startFrame: Int, fps: Int) async -> Outcome {
+        await withCheckedContinuation { continuation in
+            queue.async {
+                continuation.resume(returning: self.appendStaticFrames(image: image,
+                                                                       frameCount: frameCount,
+                                                                       startFrame: startFrame,
+                                                                       fps: fps))
+            }
+        }
+    }
+
+    private func appendStaticFrames(image: CGImage, frameCount: Int,
+                                    startFrame: Int, fps: Int) -> Outcome {
+        let started = CFAbsoluteTimeGetCurrent()
+        var appendWaitSeconds = 0.0
+        let preview = UIImage(cgImage: image)
+        for offset in 0..<frameCount {
+            if cancelFlag.isSet {
+                return Outcome(status: .cancelled, preview: preview,
+                               composeSeconds: CFAbsoluteTimeGetCurrent() - started,
+                               decodeSeconds: 0, appendWaitSeconds: appendWaitSeconds)
+            }
+            guard let buffer = makeBuffer() else {
+                return Outcome(status: .failure("数据图表页第 \(offset) 帧像素缓冲创建失败"),
+                               preview: preview,
+                               composeSeconds: CFAbsoluteTimeGetCurrent() - started,
+                               decodeSeconds: 0, appendWaitSeconds: appendWaitSeconds)
+            }
+            drawStatic(image: image, into: buffer)
+            let w0 = CFAbsoluteTimeGetCurrent()
+            while !input.isReadyForMoreMediaData {
+                if cancelFlag.isSet {
+                    return Outcome(status: .cancelled, preview: preview,
+                                   composeSeconds: CFAbsoluteTimeGetCurrent() - started,
+                                   decodeSeconds: 0,
+                                   appendWaitSeconds: appendWaitSeconds + CFAbsoluteTimeGetCurrent() - w0)
+                }
+                Thread.sleep(forTimeInterval: 0.002)
+            }
+            appendWaitSeconds += CFAbsoluteTimeGetCurrent() - w0
+            let presentationTime = CMTime(value: CMTimeValue(startFrame + offset),
+                                          timescale: CMTimeScale(max(1, fps)))
+            if !adaptor.append(buffer, withPresentationTime: presentationTime) {
+                return Outcome(status: .failure("数据图表页第 \(offset) 帧写入失败"),
+                               preview: preview,
+                               composeSeconds: CFAbsoluteTimeGetCurrent() - started,
+                               decodeSeconds: 0, appendWaitSeconds: appendWaitSeconds)
+            }
+        }
+        return Outcome(status: .success, preview: preview,
+                       composeSeconds: CFAbsoluteTimeGetCurrent() - started,
+                       decodeSeconds: 0, appendWaitSeconds: appendWaitSeconds)
+    }
+
+    private func drawStatic(image: CGImage, into buffer: CVPixelBuffer) {
+        CVPixelBufferLockBaseAddress(buffer, [])
+        defer { CVPixelBufferUnlockBaseAddress(buffer, []) }
+        let width = Int(RoadTestCompositeLayout.canvasWidth)
+        let height = Int(RoadTestCompositeLayout.canvasHeight)
+        guard let context = CGContext(data: CVPixelBufferGetBaseAddress(buffer),
+                                      width: width, height: height,
+                                      bitsPerComponent: 8,
+                                      bytesPerRow: CVPixelBufferGetBytesPerRow(buffer),
+                                      space: colorSpace,
+                                      bitmapInfo: CGImageAlphaInfo.noneSkipFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue
+        ) else { return }
+        context.interpolationQuality = .none
+        context.draw(image, in: layout.canvas)
+    }
+
     private func composeBatch(jobs: [RoadTestCompositeExporter.FrameJob],
                               payloads: [String?]) -> Outcome {
         var composeSeconds = 0.0
@@ -838,9 +945,13 @@ enum RoadTestCompositeProbe {
     private static func runOne(fps: Int) async {
         let fm = FileManager.default
         guard let docs = fm.urls(for: .documentDirectory, in: .userDomainMask).first else { return }
-        guard let themeURL = AppModel.effectiveBuiltinThemeURL(for: .eva),
-              let themeData = try? Data(contentsOf: themeURL) else {
-            writeResult(["fps": fps, "passed": false, "error": "内置主题不可用"], docs: docs)
+        // build44 起不再内置主题：探针优先用内置（若有），否则用测试注入到
+        // Documents 的 roadtest_probe_theme.ntm（干净检出下探针仍可运行）。
+        let injectedTheme = docs.appendingPathComponent("roadtest_probe_theme.ntm")
+        let themeData = AppModel.effectiveBuiltinThemeURL(for: .eva).flatMap { try? Data(contentsOf: $0) }
+            ?? (try? Data(contentsOf: injectedTheme))
+        guard let themeData else {
+            writeResult(["fps": fps, "passed": false, "error": "无可用主题（内置缺失且 Documents/roadtest_probe_theme.ntm 不存在）"], docs: docs)
             return
         }
         let recording = SyntheticTelemetryRecording.make()
@@ -852,6 +963,7 @@ enum RoadTestCompositeProbe {
                         themeData: themeData,
                         themeTitle: "简约 · pure_minimal",
                         fps: fps,
+                        includeDataPage: true,
                         maxFrames: frames)
         let start = Date()
         while exporter.isExporting, Date().timeIntervalSince(start) < 240 {
@@ -870,11 +982,17 @@ enum RoadTestCompositeProbe {
         do {
             let info = try TourVideoFileProbe.inspect(url: url)
             let fpsMatched = abs(Double(info.nominalFrameRate) - Double(fps)) < 1.0
-            let countMatched = info.frameCount == frames
+            // 数据页默认 4 秒：总帧数 = 录制短片帧数 + 数据页帧数。
+            let dataPageFrames = fps * Int(RoadTestVideoPlan.defaultDataPageDuration)
+            let expectedFrames = frames + dataPageFrames
+            let countMatched = info.frameCount == expectedFrames
             let sizeMatched = Int(info.naturalWidth) == 1280 && Int(info.naturalHeight) == 720
             var result: [String: Any] = [
                 "fps": fps,
-                "expectedFrames": frames,
+                "expectedFrames": expectedFrames,
+                "recordingFrames": frames,
+                "dataPageIncluded": true,
+                "dataPageFrames": dataPageFrames,
                 "nominalFrameRate": Double(info.nominalFrameRate),
                 "frameCount": info.frameCount,
                 "durationSeconds": info.durationSeconds,
@@ -896,7 +1014,7 @@ enum RoadTestCompositeProbe {
             let kept = docs.appendingPathComponent("roadtest_probe.mp4")
             try? fm.removeItem(at: kept)
             try? fm.copyItem(at: url, to: kept)
-            // Extract a mid frame for visual evidence.
+            // Extract a mid frame and a data-page frame for visual evidence.
             let asset = AVURLAsset(url: kept)
             let generator = AVAssetImageGenerator(asset: asset)
             generator.appliesPreferredTrackTransform = true
@@ -904,6 +1022,11 @@ enum RoadTestCompositeProbe {
             if let cg = try? generator.copyCGImage(at: time, actualTime: nil) {
                 let png = UIImage(cgImage: cg).pngData()
                 try? png?.write(to: docs.appendingPathComponent("roadtest_probe_frame.png"))
+            }
+            let dataPageTime = CMTime(seconds: Double(seconds) + 2, preferredTimescale: 600)
+            if let cg = try? generator.copyCGImage(at: dataPageTime, actualTime: nil) {
+                let png = UIImage(cgImage: cg).pngData()
+                try? png?.write(to: docs.appendingPathComponent("roadtest_probe_datapage.png"))
             }
         } catch {
             writeResult(["fps": fps, "passed": false, "error": error.localizedDescription], docs: docs)
