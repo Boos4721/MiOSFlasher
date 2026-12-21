@@ -96,6 +96,54 @@ final class VehicleHealthCheckTests: XCTestCase {
         XCTAssertFalse(atTwenty.requiresExplicitConfirmation)
     }
 
+    func testBatteryZeroWithMeteringAbsentIsWarningNotBlock() {
+        // 换电车型：无计量模块，电量寄存器读 0%，其他寄存器正常应答。
+        var flash = greenInput(purpose: .firmwareFlash)
+        flash.batteryPercent = 0
+        let report = VehicleHealthEvaluator.evaluate(flash)
+        XCTAssertEqual(item(report, .battery).status, .warning)
+        XCTAssertTrue(item(report, .battery).detail.contains("未检测到电量计量（换电车型）"))
+        XCTAssertTrue(item(report, .battery).detail.contains("请自行确认电量充足"))
+        XCTAssertFalse(item(report, .battery).isBlocking)
+        XCTAssertFalse(report.isBlocked, "no-metering 0% must not hard-block the flash")
+        XCTAssertTrue(report.requiresExplicitConfirmation, "swap-battery warning still needs explicit confirmation")
+
+        var theme = greenInput(purpose: .themeEnable)
+        theme.batteryPercent = 0
+        let themeReport = VehicleHealthEvaluator.evaluate(theme)
+        XCTAssertEqual(item(themeReport, .battery).status, .warning)
+        XCTAssertTrue(item(themeReport, .battery).detail.contains("换电车型"))
+        XCTAssertFalse(themeReport.isBlocked)
+    }
+
+    func testBatteryZeroWithoutOtherResponsesStillWarnsNotBlocks() {
+        var input = VehicleHealthInput(purpose: .firmwareFlash, batteryPercent: 0)
+        input.charging = nil
+        let report = VehicleHealthEvaluator.evaluate(input)
+        XCTAssertEqual(item(report, .battery).status, .warning)
+        XCTAssertTrue(item(report, .battery).detail.contains("无法确认计量状态"))
+        XCTAssertFalse(report.isBlocked)
+    }
+
+    func testMeteredBatteryFivePercentStillHardBlocksFlash() {
+        var flash = greenInput(purpose: .firmwareFlash)
+        flash.batteryPercent = 5
+        let blocked = VehicleHealthEvaluator.evaluate(flash)
+        XCTAssertEqual(item(blocked, .battery).status, .abnormal)
+        XCTAssertTrue(item(blocked, .battery).detail.contains("低于 10%"))
+        XCTAssertTrue(item(blocked, .battery).isBlocking)
+        XCTAssertTrue(blocked.isBlocked)
+    }
+
+    func testMeteredBatteryFiftyPercentIsOK() {
+        var flash = greenInput(purpose: .firmwareFlash)
+        flash.batteryPercent = 50
+        let report = VehicleHealthEvaluator.evaluate(flash)
+        XCTAssertEqual(item(report, .battery).status, .ok)
+        XCTAssertEqual(item(report, .battery).detail, "50%")
+        XCTAssertFalse(report.isBlocked)
+    }
+
     func testBatteryNilIsUnverified() {
         var input = greenInput()
         input.batteryPercent = nil

@@ -799,4 +799,15 @@ public enum ThemeSimulatorBridge {
         let safeFrames = Swift.max(1, frames)
         return "NTMSim.captureSessionStep(\(jsStringLiteral(telemetryJSON)), \(safeFrames), \(dt), \(jsStringLiteral(optionsJSON)))"
     }
+
+    /// 批量帧捕获脚本（build41）：一次往返渲染多帧，JS 返回原始 RGBA 像素
+    /// base64（每行一帧，空行表示与上一帧相同）。`telemetryJSONs` 每项须为
+    /// `encodeTelemetry` 产出的 JSON 对象文本。
+    public static func captureSessionBatchScript(telemetryJSONs: [String],
+                                                 optionsJSONs: [String],
+                                                 dt: Double = defaultFrameInterval) -> String {
+        let telemArray = "[" + telemetryJSONs.joined(separator: ",") + "]"
+        let optsArray = "[" + optionsJSONs.joined(separator: ",") + "]"
+        return "NTMSim.captureSessionBatch(\(jsStringLiteral(telemArray)), \(dt), \(jsStringLiteral(optsArray)))"
+    }
 }

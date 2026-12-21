@@ -240,6 +240,13 @@ final class ThemeSimulatorEngine: NSObject, ObservableObject {
         }
     }
 
+    func captureTimings(completion: @escaping (String?) -> Void) {
+        guard isReady else { completion(nil); return }
+        webView.evaluateJavaScript("NTMSim.captureTimings()") { result, _ in
+            completion(result as? String)
+        }
+    }
+
     func liveSnapshot(completion: @escaping (String?) -> Void) {
         guard isReady else { completion(nil); return }
         webView.evaluateJavaScript("NTMSim.snapshotDataURL()") { result, _ in
@@ -278,6 +285,40 @@ final class ThemeSimulatorEngine: NSObject, ObservableObject {
                     return
                 }
                 completion(dataURL)
+            }
+        }
+    }
+
+    /// 批量帧捕获（build41）：一次 JS 往返渲染多帧，返回每帧原始 RGBA 像素
+    /// 的 base64；元素为 nil 表示该帧与上一帧像素相同（复用）。整体失败返回 nil。
+    func captureSessionBatch(telemetryJSONs: [String],
+                             optionsJSONs: [String],
+                             dt: Double = ThemeSimulatorBridge.defaultFrameInterval,
+                             completion: @escaping ([String?]?) -> Void) {
+        guard isReady, !telemetryJSONs.isEmpty, telemetryJSONs.count == optionsJSONs.count else {
+            completion(nil)
+            return
+        }
+        let script = ThemeSimulatorBridge.captureSessionBatchScript(telemetryJSONs: telemetryJSONs,
+                                                                    optionsJSONs: optionsJSONs,
+                                                                    dt: dt)
+        webView.evaluateJavaScript(script) { [weak self] result, error in
+            Task { @MainActor in
+                if let error = error {
+                    self?.errorMessage = "批量帧捕获失败: \(error.localizedDescription)"
+                    completion(nil)
+                    return
+                }
+                guard let text = result as? String, !text.isEmpty else {
+                    completion(nil)
+                    return
+                }
+                let lines = text.components(separatedBy: "\n")
+                guard lines.count == telemetryJSONs.count else {
+                    completion(nil)
+                    return
+                }
+                completion(lines.map { $0.isEmpty ? nil : $0 })
             }
         }
     }

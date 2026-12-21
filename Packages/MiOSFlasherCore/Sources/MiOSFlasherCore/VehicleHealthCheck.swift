@@ -224,7 +224,12 @@ public struct VehicleHealthReport: Equatable, Sendable {
 ///
 /// Rules:
 /// - Red (abnormal, blocks) only for hard facts: wrong TFT version, SN mismatch,
-///   and battery critically low (<10%) for firmware flash.
+///   and metered battery critically low (0% < battery <10%) for firmware flash.
+/// - A battery reading of exactly 0% means no metering module answered with a
+///   real charge level (swap-battery models read 0% while every other register
+///   responds normally). That is a warning requiring explicit confirmation,
+///   never a hard block: a truly empty battery could not power the BLE link
+///   that produced the reading.
 /// - Missing/unverified observations are marked 未验证 and never hard-block;
 ///   they downgrade the verdict to warning, which requires explicit confirmation.
 /// - Warnings (low battery 10-19%, weak BLE RSSI, not charging for flash) also
@@ -239,7 +244,7 @@ public enum VehicleHealthEvaluator {
                                 now: Date = Date()) -> VehicleHealthReport {
         let items: [VehicleHealthItem] = [
             tftVersionItem(input.tftVersionRaw),
-            batteryItem(percent: input.batteryPercent, purpose: input.purpose),
+            batteryItem(input),
             linkQualityItem(input.rssi),
             serialMatchItem(connectedSN: input.connectedSN, targetSN: input.targetSN),
             activeSlotItem(slot: input.activeSlot, title: input.activeSlotTitle),
@@ -287,7 +292,9 @@ public enum VehicleHealthEvaluator {
                                  hardBlock: true)
     }
 
-    private static func batteryItem(percent: Double?, purpose: VehicleHealthPurpose) -> VehicleHealthItem {
+    private static func batteryItem(_ input: VehicleHealthInput) -> VehicleHealthItem {
+        let percent = input.batteryPercent
+        let purpose = input.purpose
         guard let percent, percent.isFinite else {
             return VehicleHealthItem(kind: .battery,
                                      status: .unverified,
@@ -295,6 +302,23 @@ public enum VehicleHealthEvaluator {
         }
         let clamped = Swift.min(100, Swift.max(0, percent))
         let label = String(format: "%.0f%%", clamped)
+        // 读数恰为 0%：无计量模块（换电车型）的特征读数。其他寄存器正常应答
+        // 时判定为换电车型；即使其他寄存器也未应答，0% 读数本身来自一次成功
+        // 的 BLE 读取，真没电的车辆无法给出该读数。两种情况都只警告、需显式
+        // 确认，绝不硬阻止；硬阻止只针对有计量读数且低于 10%。
+        if clamped <= 0 {
+            let othersRespond = input.tftVersionRaw != nil
+                || input.charging != nil
+                || input.activeSlot != nil
+                || input.rssi != nil
+                || !(input.connectedSN?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
+            return VehicleHealthItem(
+                kind: .battery,
+                status: .warning,
+                detail: othersRespond
+                    ? "未检测到电量计量（换电车型），请自行确认电量充足"
+                    : "电量读数为 0 且其他寄存器未应答，无法确认计量状态，请自行确认电量充足")
+        }
         switch purpose {
         case .firmwareFlash:
             if clamped < batteryCriticalFlashPercent {

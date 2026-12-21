@@ -2,6 +2,7 @@ import Foundation
 import AVFoundation
 import MapKit
 import UIKit
+import ImageIO
 import MiOSFlasherCore
 
 /// 路测合成视频导出（build36）：地图轨迹 + 仪表主题帧合成 1280×720 MP4。
@@ -29,8 +30,15 @@ final class RoadTestCompositeExporter: ObservableObject {
     private var adaptor: AVAssetWriterInputPixelBufferAdaptor?
     private var cancelled = false
     private var tempURL: URL?
+    private var cancelFlag: CompositeCancelFlag?
+    private var composer: CompositeFrameComposer?
     private var mapCache: [String: UIImage] = [:]
     private var snapshotter: MKMapSnapshotter?
+    // 分段计时（秒累计）：JS 往返 / PNG 解码 / 合成 / 像素缓冲 / 编码等待。
+    private(set) var stageSeconds: [String: Double] = [:]
+    private func addStage(_ key: String, _ seconds: Double) {
+        stageSeconds[key, default: 0] += seconds
+    }
 
     #if DEBUG
     /// 仅 DEBUG 截图演示：直接展示导出完成状态（不实际编码视频）。
@@ -44,6 +52,7 @@ final class RoadTestCompositeExporter: ObservableObject {
 
     func cancel() {
         cancelled = true
+        cancelFlag?.set()
         progress?.cancel()
         snapshotter?.cancel()
     }
@@ -83,7 +92,9 @@ final class RoadTestCompositeExporter: ObservableObject {
                     ?? ThemeSimulatorDockProbe.probe(programs: [], flags: 0)
                 var base = ThemeSimulatorState.cockpitDefault
                 base.applyDockLayout(layout)
+                let _ms0 = CFAbsoluteTimeGetCurrent()
                 await self.prepareMapSnapshots(recording: recording, plan: plan)
+                self.addStage("mapSnapshots", CFAbsoluteTimeGetCurrent() - _ms0)
                 guard !self.cancelled else {
                     self.finishCancelled()
                     return
@@ -167,6 +178,7 @@ final class RoadTestCompositeExporter: ObservableObject {
                 AVVideoCompressionPropertiesKey: [
                     AVVideoAverageBitRateKey: 4_500_000,
                     AVVideoMaxKeyFrameIntervalKey: plan.fps * 2,
+                    AVVideoExpectedSourceFrameRateKey: plan.fps,
                     AVVideoProfileLevelKey: AVVideoProfileLevelH264HighAutoLevel
                 ]
             ]
@@ -175,7 +187,9 @@ final class RoadTestCompositeExporter: ObservableObject {
             let attributes: [String: Any] = [
                 kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
                 kCVPixelBufferWidthKey as String: Int(RoadTestCompositeLayout.canvasWidth),
-                kCVPixelBufferHeightKey as String: Int(RoadTestCompositeLayout.canvasHeight)
+                kCVPixelBufferHeightKey as String: Int(RoadTestCompositeLayout.canvasHeight),
+                kCVPixelBufferCGImageCompatibilityKey as String: true,
+                kCVPixelBufferCGBitmapContextCompatibilityKey as String: true
             ]
             let adaptor = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: input,
                                                                sourcePixelBufferAttributes: attributes)
@@ -192,18 +206,20 @@ final class RoadTestCompositeExporter: ObservableObject {
             self.writer = writer
             self.writerInput = input
             self.adaptor = adaptor
-            let camera = recording.gpsTrack.flatMap { RoadTestMapFollow.initialCamera(for: $0) }
+            let cancelFlag = CompositeCancelFlag()
+            self.cancelFlag = cancelFlag
+            let composer = CompositeFrameComposer(input: input, adaptor: adaptor, cancelFlag: cancelFlag)
+            self.composer = composer
             engine.resetCaptureSession { [weak self] _ in
                 Task { @MainActor in
                     guard let self, !self.cancelled else { return }
-                    self.frameLoop(plan: plan,
-                                   recording: recording,
-                                   baseState: baseState,
-                                   themeTitle: themeTitle,
-                                   camera: camera,
-                                   engine: engine,
-                                   frame: 0,
-                                   maxFrames: maxFrames)
+                    await self.runPipeline(plan: plan,
+                                           recording: recording,
+                                           baseState: baseState,
+                                           themeTitle: themeTitle,
+                                           maxFrames: maxFrames,
+                                           engine: engine,
+                                           composer: composer)
                 }
             }
         } catch {
@@ -211,116 +227,165 @@ final class RoadTestCompositeExporter: ObservableObject {
         }
     }
 
-    private func frameLoop(plan: RoadTestVideoPlan,
-                           recording: TelemetryRecording,
-                           baseState: ThemeSimulatorState,
-                           themeTitle: String,
-                           camera: RoadTestMapCamera?,
-                           engine: ThemeSimulatorEngine,
-                           frame: Int,
-                           maxFrames: Int?) {
-        guard !cancelled else {
-            finishCancelled()
-            return
-        }
-        let lastFrame = maxFrames.map { min(plan.frameCount, max(1, $0)) } ?? plan.frameCount
-        guard frame < lastFrame else {
-            finishWriting()
-            return
-        }
-        guard let writerInput, let adaptor else {
-            fail("视频写入器未就绪")
-            return
-        }
-        if !writerInput.isReadyForMoreMediaData {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.005) { [weak self] in
-                self?.frameLoop(plan: plan, recording: recording, baseState: baseState,
-                                themeTitle: themeTitle, camera: camera, engine: engine,
-                                frame: frame, maxFrames: maxFrames)
-            }
-            return
-        }
-        let sample = plan.sample(in: recording, forFrame: frame)
-        let state = sample.map { TelemetryReplayInterpolator.state(from: $0, base: baseState) } ?? baseState
-        let (telemetryJSON, optionsJSON) = ThemeSimulatorBridge.encodeState(state)
-        var nextCamera = camera
-        if let pos = plan.gpsPosition(in: recording, forFrame: frame), let cam = camera {
-            nextCamera = RoadTestMapFollow.updatedCamera(current: cam,
-                                                         latitude: pos.latitude,
-                                                         longitude: pos.longitude)
-        }
-        engine.captureSessionStep(telemetryJSON: telemetryJSON,
-                                  optionsJSON: optionsJSON,
-                                  frames: 1,
-                                  dt: plan.frameInterval) { [weak self] dataURL in
-            Task { @MainActor in
-                guard let self else { return }
-                guard !self.cancelled else {
-                    self.finishCancelled()
-                    return
-                }
-                guard let dataURL,
-                      let pngData = ThemeHealthChecker.decodeDataURL(dataURL),
-                      let dashboard = UIImage(data: pngData) else {
-                    self.fail("第 \(frame) 帧仪表渲染失败")
-                    return
-                }
-                let composed = self.composeFrame(plan: plan,
-                                                 recording: recording,
-                                                 themeTitle: themeTitle,
-                                                 frame: frame,
-                                                 sample: sample,
-                                                 camera: nextCamera,
-                                                 dashboard: dashboard)
-                guard let buffer = self.makePixelBuffer(from: composed) else {
-                    self.fail("第 \(frame) 帧合成失败")
-                    return
-                }
-                if frame % max(1, plan.fps / 2) == 0 || frame == lastFrame - 1 {
-                    self.previewImage = composed
-                }
-                if !adaptor.append(buffer, withPresentationTime: plan.presentationTime(forFrame: frame)) {
-                    self.fail(self.writer?.error?.localizedDescription ?? "写入帧失败")
-                    return
-                }
-                self.progress?.advanceFrame()
-                self.frameLoop(plan: plan, recording: recording, baseState: baseState,
-                               themeTitle: themeTitle, camera: nextCamera, engine: engine,
-                               frame: frame + 1, maxFrames: maxFrames)
-            }
-        }
+    // MARK: - Fast pipeline (build41)
+    //
+    // 旧流水线逐帧串行：JS 往返 + PNG 编码（约 14.5ms/帧）+ 全帧重绘合成
+    // （约 24.5ms/帧）+ 每帧新建像素缓冲再整图拷贝（约 17.3ms/帧），
+    // 180 帧约 13 秒。新流水线：
+    // - JS 批量渲染（10 帧/往返），返回原始 RGBA 像素，像素未变帧只回标记；
+    // - 静态层（背景/地图面板/轨迹/标题条/叠加条底）按相机分段预渲染一次；
+    // - 合成直接写入 adaptor 像素缓冲池，文字渲染按字符串缓存；
+    // - JS 渲染（主线程）与合成/编码（后台队列）以一批为单位重叠流水。
+
+    struct FrameJob {
+        let index: Int
+        let telemetryJSON: String
+        let optionsJSON: String
+        let staticLayer: CGImage
+        let position: (latitude: Double, longitude: Double)?
+        let camera: RoadTestMapCamera?
+        let overlay: RoadTestOverlay
+        let progressFraction: Double
+        let presentationTime: CMTime
+        let isPreviewFrame: Bool
     }
 
-    // MARK: - Composition
+    private func runPipeline(plan: RoadTestVideoPlan,
+                             recording: TelemetryRecording,
+                             baseState: ThemeSimulatorState,
+                             themeTitle: String,
+                             maxFrames: Int?,
+                             engine: ThemeSimulatorEngine,
+                             composer: CompositeFrameComposer) async {
+        let totalFrames = maxFrames.map { min(plan.frameCount, max(1, $0)) } ?? plan.frameCount
+        let batchSize = 10
+        var camera = recording.gpsTrack.flatMap { RoadTestMapFollow.initialCamera(for: $0) }
+        var staticCache: [String: CGImage] = [:]
 
-    private func composeFrame(plan: RoadTestVideoPlan,
-                              recording: TelemetryRecording,
-                              themeTitle: String,
-                              frame: Int,
-                              sample: TelemetrySample?,
-                              camera: RoadTestMapCamera?,
-                              dashboard: UIImage) -> UIImage {
+        func staticLayer(for camera: RoadTestMapCamera?) -> CGImage {
+            let key = camera?.cacheKey ?? "no-camera"
+            if let cached = staticCache[key] { return cached }
+            let layer = buildStaticLayer(recording: recording, camera: camera, themeTitle: themeTitle)
+            staticCache[key] = layer
+            return layer
+        }
+
+        func makeJobs(from start: Int) -> [FrameJob] {
+            let end = min(start + batchSize, totalFrames)
+            var jobs: [FrameJob] = []
+            jobs.reserveCapacity(max(0, end - start))
+            for frame in start..<end {
+                let sample = plan.sample(in: recording, forFrame: frame)
+                let state = sample.map { TelemetryReplayInterpolator.state(from: $0, base: baseState) } ?? baseState
+                let (telemetryJSON, optionsJSON) = ThemeSimulatorBridge.encodeState(state)
+                if let pos = plan.gpsPosition(in: recording, forFrame: frame), let cam = camera {
+                    camera = RoadTestMapFollow.updatedCamera(current: cam,
+                                                             latitude: pos.latitude,
+                                                             longitude: pos.longitude)
+                }
+                jobs.append(FrameJob(
+                    index: frame,
+                    telemetryJSON: telemetryJSON,
+                    optionsJSON: optionsJSON,
+                    staticLayer: staticLayer(for: camera),
+                    position: plan.gpsPosition(in: recording, forFrame: frame),
+                    camera: camera,
+                    overlay: RoadTestOverlayFormatter.format(sample: sample,
+                                                             elapsed: plan.time(forFrame: frame),
+                                                             duration: plan.duration),
+                    progressFraction: plan.progress(forFrame: frame),
+                    presentationTime: plan.presentationTime(forFrame: frame),
+                    isPreviewFrame: frame % max(1, plan.fps / 2) == 0 || frame == totalFrames - 1))
+            }
+            return jobs
+        }
+
+        func fetchBatch(from start: Int) async -> (jobs: [FrameJob], payloads: [String?]?) {
+            let jobs = makeJobs(from: start)
+            let js0 = CFAbsoluteTimeGetCurrent()
+            let payloads: [String?]? = await withCheckedContinuation { continuation in
+                engine.captureSessionBatch(telemetryJSONs: jobs.map(\.telemetryJSON),
+                                           optionsJSONs: jobs.map(\.optionsJSON),
+                                           dt: plan.frameInterval) { result in
+                    continuation.resume(returning: result)
+                }
+            }
+            addStage("jsBatch", CFAbsoluteTimeGetCurrent() - js0)
+            return (jobs, payloads)
+        }
+
+        var start = 0
+        var pendingFetch: Task<(jobs: [FrameJob], payloads: [String?]?), Never>?
+        while start < totalFrames {
+            if cancelled {
+                finishCancelled()
+                return
+            }
+            let fetchTask = pendingFetch ?? Task { await fetchBatch(from: start) }
+            pendingFetch = nil
+            let batch = await fetchTask.value
+            guard let payloads = batch.payloads else {
+                fail("第 \(start) 帧起仪表批量渲染失败")
+                return
+            }
+            let nextStart = start + batch.jobs.count
+            if nextStart < totalFrames, !cancelled {
+                pendingFetch = Task { await fetchBatch(from: nextStart) }
+            }
+            let outcome = await composer.compose(jobs: batch.jobs, payloads: payloads)
+            addStage("compose", outcome.composeSeconds)
+            addStage("pixelDecode", outcome.decodeSeconds)
+            addStage("appendWait", outcome.appendWaitSeconds)
+            switch outcome.status {
+            case .success:
+                for _ in batch.jobs { progress?.advanceFrame() }
+                if let preview = outcome.preview {
+                    previewImage = preview
+                }
+            case .cancelled:
+                finishCancelled()
+                return
+            case .failure(let message):
+                fail(message)
+                return
+            }
+            start = nextStart
+        }
+        finishWriting()
+    }
+
+    /// 静态层：背景 + 地图面板（底图/网格/轨迹/起终点/分隔线）+ 标题条 +
+    /// 叠加条底与进度轨。按相机分段缓存，逐帧只叠加仪表、标记与动态文字。
+    private func buildStaticLayer(recording: TelemetryRecording,
+                                  camera: RoadTestMapCamera?,
+                                  themeTitle: String) -> CGImage {
         let layout = RoadTestCompositeLayout()
-        let renderer = UIGraphicsImageRenderer(size: layout.canvas.size)
-        return renderer.image { ctx in
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        format.opaque = true
+        let renderer = UIGraphicsImageRenderer(size: layout.canvas.size, format: format)
+        let image = renderer.image { ctx in
             let cg = ctx.cgContext
-            // Canvas background (letterbox).
             UIColor(red: 0.03, green: 0.04, blue: 0.06, alpha: 1).setFill()
             cg.fill(layout.canvas)
-            drawMapPanel(in: cg, layout: layout, recording: recording, camera: camera,
-                         position: plan.gpsPosition(in: recording, forFrame: frame))
-            // Dashboard native frame.
-            dashboard.draw(in: layout.dashboardRect)
+            drawMapPanelStatic(in: cg, layout: layout, recording: recording, camera: camera)
             drawTitleStrip(layout: layout, themeTitle: themeTitle, recording: recording)
-            drawOverlayStrip(layout: layout, plan: plan, frame: frame, sample: sample)
+            // Overlay strip background + progress track.
+            let strip = layout.overlayStrip
+            UIColor(red: 0.06, green: 0.08, blue: 0.11, alpha: 1).setFill()
+            UIBezierPath(rect: strip).fill()
+            let barRect = CGRect(x: strip.minX + 22, y: strip.maxY - 22,
+                                 width: strip.width - 44, height: 6)
+            UIColor.white.withAlphaComponent(0.15).setFill()
+            UIBezierPath(roundedRect: barRect, cornerRadius: 3).fill()
         }
+        return image.cgImage!
     }
 
-    private func drawMapPanel(in cg: CGContext,
-                              layout: RoadTestCompositeLayout,
-                              recording: TelemetryRecording,
-                              camera: RoadTestMapCamera?,
-                              position: (latitude: Double, longitude: Double)?) {
+    private func drawMapPanelStatic(in cg: CGContext,
+                                    layout: RoadTestCompositeLayout,
+                                    recording: TelemetryRecording,
+                                    camera: RoadTestMapCamera?) {
         let panel = layout.mapPanel
         cg.saveGState()
         cg.clip(to: panel)
@@ -370,15 +435,6 @@ final class RoadTestCompositeExporter: ObservableObject {
             if let end = points.last, points.count > 1 {
                 drawPin(at: end, color: UIColor(red: 1.0, green: 0.30, blue: 0.30, alpha: 1), in: cg)
             }
-            if let position {
-                let marker = RoadTestMapFollow.panelPoint(latitude: position.latitude,
-                                                          longitude: position.longitude,
-                                                          camera: camera, panelSize: size)
-                UIColor.white.setFill()
-                cg.fillEllipse(in: CGRect(x: marker.x - 10, y: marker.y - 10, width: 20, height: 20))
-                UIColor(red: 1.0, green: 0.48, blue: 0.10, alpha: 1).setFill()
-                cg.fillEllipse(in: CGRect(x: marker.x - 6.5, y: marker.y - 6.5, width: 13, height: 13))
-            }
         }
         cg.restoreGState()
         // Panel separator.
@@ -407,75 +463,11 @@ final class RoadTestCompositeExporter: ObservableObject {
                  color: UIColor.white.withAlphaComponent(0.6))
     }
 
-    private func drawOverlayStrip(layout: RoadTestCompositeLayout,
-                                  plan: RoadTestVideoPlan,
-                                  frame: Int,
-                                  sample: TelemetrySample?) {
-        let strip = layout.overlayStrip
-        UIColor(red: 0.06, green: 0.08, blue: 0.11, alpha: 1).setFill()
-        UIBezierPath(rect: strip).fill()
-        let overlay = RoadTestOverlayFormatter.format(sample: sample,
-                                                      elapsed: plan.time(forFrame: frame),
-                                                      duration: plan.duration)
-        let y = strip.minY + 18
-        drawText(overlay.speedText, at: CGPoint(x: strip.minX + 22, y: y),
-                 font: .systemFont(ofSize: 44, weight: .bold), color: .white)
-        drawText("档位 \(overlay.gearText)", at: CGPoint(x: strip.minX + 250, y: y + 8),
-                 font: .systemFont(ofSize: 30, weight: .semibold),
-                 color: UIColor(red: 1.0, green: 0.48, blue: 0.10, alpha: 1))
-        drawText("电量 \(overlay.batteryText)", at: CGPoint(x: strip.minX + 420, y: y + 8),
-                 font: .systemFont(ofSize: 30, weight: .semibold), color: .white)
-        drawText(overlay.elapsedText, at: CGPoint(x: strip.maxX - 190, y: y + 8),
-                 font: .monospacedDigitSystemFont(ofSize: 30, weight: .semibold), color: .white)
-        // Progress bar.
-        let barRect = CGRect(x: strip.minX + 22, y: strip.maxY - 22,
-                             width: strip.width - 44, height: 6)
-        UIColor.white.withAlphaComponent(0.15).setFill()
-        UIBezierPath(roundedRect: barRect, cornerRadius: 3).fill()
-        var fill = barRect
-        fill.size.width = barRect.width * CGFloat(plan.progress(forFrame: frame))
-        UIColor(red: 1.0, green: 0.48, blue: 0.10, alpha: 1).setFill()
-        UIBezierPath(roundedRect: fill, cornerRadius: 3).fill()
-        drawText(overlay.progressText, at: CGPoint(x: strip.maxX - 190, y: strip.maxY - 52),
-                 font: .systemFont(ofSize: 15, weight: .regular),
-                 color: UIColor.white.withAlphaComponent(0.55))
-    }
-
     private func drawText(_ text: String, at point: CGPoint, font: UIFont, color: UIColor) {
         (text as NSString).draw(at: point, withAttributes: [
             .font: font,
             .foregroundColor: color
         ])
-    }
-
-    private func makePixelBuffer(from image: UIImage) -> CVPixelBuffer? {
-        let width = Int(RoadTestCompositeLayout.canvasWidth)
-        let height = Int(RoadTestCompositeLayout.canvasHeight)
-        var buffer: CVPixelBuffer?
-        let attributes: [String: Any] = [
-            kCVPixelBufferCGImageCompatibilityKey as String: true,
-            kCVPixelBufferCGBitmapContextCompatibilityKey as String: true
-        ]
-        let status = CVPixelBufferCreate(kCFAllocatorDefault, width, height,
-                                         kCVPixelFormatType_32BGRA,
-                                         attributes as CFDictionary, &buffer)
-        guard status == kCVReturnSuccess, let pixelBuffer = buffer else { return nil }
-        CVPixelBufferLockBaseAddress(pixelBuffer, [])
-        defer { CVPixelBufferUnlockBaseAddress(pixelBuffer, []) }
-        guard let context = CGContext(data: CVPixelBufferGetBaseAddress(pixelBuffer),
-                                      width: width, height: height,
-                                      bitsPerComponent: 8,
-                                      bytesPerRow: CVPixelBufferGetBytesPerRow(pixelBuffer),
-                                      space: CGColorSpaceCreateDeviceRGB(),
-                                      bitmapInfo: CGImageAlphaInfo.noneSkipFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue
-        ) else { return nil }
-        let rect = CGRect(x: 0, y: 0, width: CGFloat(width), height: CGFloat(height))
-        context.setFillColor(UIColor.black.cgColor)
-        context.fill(rect)
-        if let cgImage = image.cgImage {
-            context.draw(cgImage, in: rect)
-        }
-        return pixelBuffer
     }
 
     // MARK: - Finish
@@ -493,6 +485,8 @@ final class RoadTestCompositeExporter: ObservableObject {
                     self.writer = nil
                     self.writerInput = nil
                     self.adaptor = nil
+                    self.composer = nil
+                    self.cancelFlag = nil
                     self.outputInfo = try? TourVideoFileProbe.inspect(url: url)
                 } else {
                     self.fail(writer.error?.localizedDescription ?? "导出失败")
@@ -507,18 +501,30 @@ final class RoadTestCompositeExporter: ObservableObject {
         writer = nil
         writerInput = nil
         adaptor = nil
+        composer = nil
+        cancelFlag = nil
         isExporting = false
         errorMessage = nil
     }
 
     private func fail(_ message: String) {
+        cancelFlag?.set()
         writer?.cancelWriting()
         cleanupTempFile()
         writer = nil
         writerInput = nil
         adaptor = nil
+        composer = nil
+        cancelFlag = nil
         isExporting = false
         errorMessage = message
+    }
+
+    func fetchJSTimings() async -> String? {
+        guard let engine else { return nil }
+        return await withCheckedContinuation { continuation in
+            engine.captureTimings { continuation.resume(returning: $0) }
+        }
     }
 
     func cleanupTempFile() {
@@ -526,6 +532,286 @@ final class RoadTestCompositeExporter: ObservableObject {
             try? FileManager.default.removeItem(at: tempURL)
         }
         tempURL = nil
+    }
+}
+
+
+// MARK: - Frame composer (build41)
+
+/// 跨线程取消标志（主线程置位、合成队列读取）。
+final class CompositeCancelFlag: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value = false
+    func set() {
+        lock.lock()
+        value = true
+        lock.unlock()
+    }
+    var isSet: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return value
+    }
+}
+
+/// 后台合成器：在独立串行队列上把仪表帧 + 静态层 + 动态叠加直接绘制进
+/// adaptor 的像素缓冲池并追加到写入器，与主线程 JS 批量渲染重叠流水。
+final class CompositeFrameComposer: @unchecked Sendable {
+    struct Outcome {
+        enum Status {
+            case success
+            case cancelled
+            case failure(String)
+        }
+        let status: Status
+        let preview: UIImage?
+        let composeSeconds: Double
+        let decodeSeconds: Double
+        let appendWaitSeconds: Double
+    }
+
+    private let queue = DispatchQueue(label: "com.mios.flasher.composite-compose", qos: .userInitiated)
+    private let input: AVAssetWriterInput
+    private let adaptor: AVAssetWriterInputPixelBufferAdaptor
+    private let cancelFlag: CompositeCancelFlag
+    private let layout = RoadTestCompositeLayout()
+    private let colorSpace = CGColorSpaceCreateDeviceRGB()
+    private let ciContext = CIContext()
+    private var lastDashboard: CGImage?
+    private var dashboardContext: CGContext?
+    private var dashboardStorage: Data?
+    private var textCache: [String: CGImage] = [:]
+
+    init(input: AVAssetWriterInput,
+         adaptor: AVAssetWriterInputPixelBufferAdaptor,
+         cancelFlag: CompositeCancelFlag) {
+        self.input = input
+        self.adaptor = adaptor
+        self.cancelFlag = cancelFlag
+    }
+
+    func compose(jobs: [RoadTestCompositeExporter.FrameJob],
+                 payloads: [String?]) async -> Outcome {
+        await withCheckedContinuation { continuation in
+            queue.async {
+                continuation.resume(returning: self.composeBatch(jobs: jobs, payloads: payloads))
+            }
+        }
+    }
+
+    private func composeBatch(jobs: [RoadTestCompositeExporter.FrameJob],
+                              payloads: [String?]) -> Outcome {
+        var composeSeconds = 0.0
+        var decodeSeconds = 0.0
+        var appendWaitSeconds = 0.0
+        var preview: UIImage?
+        for (job, payload) in zip(jobs, payloads) {
+            if cancelFlag.isSet {
+                return Outcome(status: .cancelled, preview: preview,
+                               composeSeconds: composeSeconds, decodeSeconds: decodeSeconds,
+                               appendWaitSeconds: appendWaitSeconds)
+            }
+            let d0 = CFAbsoluteTimeGetCurrent()
+            let dashboard: CGImage?
+            if let payload {
+                dashboard = applyDashboardDiff(payload)
+            } else {
+                dashboard = lastDashboard
+            }
+            decodeSeconds += CFAbsoluteTimeGetCurrent() - d0
+            guard let dashboard else {
+                return Outcome(status: .failure("第 \(job.index) 帧仪表像素解码失败"), preview: preview,
+                               composeSeconds: composeSeconds, decodeSeconds: decodeSeconds,
+                               appendWaitSeconds: appendWaitSeconds)
+            }
+            let c0 = CFAbsoluteTimeGetCurrent()
+            guard let buffer = makeBuffer() else {
+                return Outcome(status: .failure("第 \(job.index) 帧像素缓冲创建失败"), preview: preview,
+                               composeSeconds: composeSeconds, decodeSeconds: decodeSeconds,
+                               appendWaitSeconds: appendWaitSeconds)
+            }
+            drawFrame(job: job, dashboard: dashboard, into: buffer)
+            composeSeconds += CFAbsoluteTimeGetCurrent() - c0
+            if job.isPreviewFrame {
+                preview = previewImage(from: buffer)
+            }
+            let w0 = CFAbsoluteTimeGetCurrent()
+            while !input.isReadyForMoreMediaData {
+                if cancelFlag.isSet {
+                    return Outcome(status: .cancelled, preview: preview,
+                                   composeSeconds: composeSeconds, decodeSeconds: decodeSeconds,
+                                   appendWaitSeconds: appendWaitSeconds + CFAbsoluteTimeGetCurrent() - w0)
+                }
+                Thread.sleep(forTimeInterval: 0.002)
+            }
+            appendWaitSeconds += CFAbsoluteTimeGetCurrent() - w0
+            if !adaptor.append(buffer, withPresentationTime: job.presentationTime) {
+                return Outcome(status: .failure("第 \(job.index) 帧写入失败"), preview: preview,
+                               composeSeconds: composeSeconds, decodeSeconds: decodeSeconds,
+                               appendWaitSeconds: appendWaitSeconds)
+            }
+        }
+        return Outcome(status: .success, preview: preview,
+                       composeSeconds: composeSeconds, decodeSeconds: decodeSeconds,
+                       appendWaitSeconds: appendWaitSeconds)
+    }
+
+    private func makeBuffer() -> CVPixelBuffer? {
+        if let pool = adaptor.pixelBufferPool {
+            var buffer: CVPixelBuffer?
+            if CVPixelBufferPoolCreatePixelBuffer(kCFAllocatorDefault, pool, &buffer) == kCVReturnSuccess,
+               let buffer {
+                return buffer
+            }
+        }
+        var buffer: CVPixelBuffer?
+        let attributes: [String: Any] = [
+            kCVPixelBufferCGImageCompatibilityKey as String: true,
+            kCVPixelBufferCGBitmapContextCompatibilityKey as String: true
+        ]
+        let status = CVPixelBufferCreate(kCFAllocatorDefault,
+                                         Int(RoadTestCompositeLayout.canvasWidth),
+                                         Int(RoadTestCompositeLayout.canvasHeight),
+                                         kCVPixelFormatType_32BGRA,
+                                         attributes as CFDictionary, &buffer)
+        return status == kCVReturnSuccess ? buffer : nil
+    }
+
+    /// CGContext 坐标（左下原点）下把左上原点的矩形翻转。
+    private func flipped(_ rect: CGRect) -> CGRect {
+        CGRect(x: rect.minX,
+               y: layout.canvas.height - rect.maxY,
+               width: rect.width,
+               height: rect.height)
+    }
+
+    private func drawFrame(job: RoadTestCompositeExporter.FrameJob,
+                           dashboard: CGImage,
+                           into buffer: CVPixelBuffer) {
+        CVPixelBufferLockBaseAddress(buffer, [])
+        defer { CVPixelBufferUnlockBaseAddress(buffer, []) }
+        let width = Int(RoadTestCompositeLayout.canvasWidth)
+        let height = Int(RoadTestCompositeLayout.canvasHeight)
+        guard let context = CGContext(data: CVPixelBufferGetBaseAddress(buffer),
+                                      width: width, height: height,
+                                      bitsPerComponent: 8,
+                                      bytesPerRow: CVPixelBufferGetBytesPerRow(buffer),
+                                      space: colorSpace,
+                                      bitmapInfo: CGImageAlphaInfo.noneSkipFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue
+        ) else { return }
+        context.interpolationQuality = .none
+        context.draw(job.staticLayer, in: layout.canvas)
+        context.draw(dashboard, in: flipped(layout.dashboardRect))
+        drawMarker(job: job, in: context)
+        drawOverlay(job: job, in: context)
+    }
+
+    private func drawMarker(job: RoadTestCompositeExporter.FrameJob, in context: CGContext) {
+        guard let position = job.position, let camera = job.camera else { return }
+        let marker = RoadTestMapFollow.panelPoint(latitude: position.latitude,
+                                                  longitude: position.longitude,
+                                                  camera: camera,
+                                                  panelSize: layout.mapPanel.size)
+        context.saveGState()
+        context.clip(to: flipped(layout.mapPanel))
+        context.setFillColor(UIColor.white.cgColor)
+        context.fillEllipse(in: flipped(CGRect(x: marker.x - 10, y: marker.y - 10, width: 20, height: 20)))
+        context.setFillColor(UIColor(red: 1.0, green: 0.48, blue: 0.10, alpha: 1).cgColor)
+        context.fillEllipse(in: flipped(CGRect(x: marker.x - 6.5, y: marker.y - 6.5, width: 13, height: 13)))
+        context.restoreGState()
+    }
+
+    private func drawOverlay(job: RoadTestCompositeExporter.FrameJob, in context: CGContext) {
+        let strip = layout.overlayStrip
+        let overlay = job.overlay
+        let y = strip.minY + 18
+        drawCachedText(overlay.speedText, at: CGPoint(x: strip.minX + 22, y: y),
+                       font: .systemFont(ofSize: 44, weight: .bold), color: .white, in: context)
+        drawCachedText("档位 \(overlay.gearText)", at: CGPoint(x: strip.minX + 250, y: y + 8),
+                       font: .systemFont(ofSize: 30, weight: .semibold),
+                       color: UIColor(red: 1.0, green: 0.48, blue: 0.10, alpha: 1), in: context)
+        drawCachedText("电量 \(overlay.batteryText)", at: CGPoint(x: strip.minX + 420, y: y + 8),
+                       font: .systemFont(ofSize: 30, weight: .semibold), color: .white, in: context)
+        drawCachedText(overlay.elapsedText, at: CGPoint(x: strip.maxX - 190, y: y + 8),
+                       font: .monospacedDigitSystemFont(ofSize: 30, weight: .semibold), color: .white, in: context)
+        // Progress fill (track is in the static layer).
+        let barRect = CGRect(x: strip.minX + 22, y: strip.maxY - 22,
+                             width: strip.width - 44, height: 6)
+        var fill = barRect
+        fill.size.width = barRect.width * CGFloat(job.progressFraction)
+        if fill.width > 0 {
+            context.setFillColor(UIColor(red: 1.0, green: 0.48, blue: 0.10, alpha: 1).cgColor)
+            context.addPath(CGPath(roundedRect: flipped(fill), cornerWidth: 3, cornerHeight: 3, transform: nil))
+            context.fillPath()
+        }
+        drawCachedText(overlay.progressText, at: CGPoint(x: strip.maxX - 190, y: strip.maxY - 52),
+                       font: .systemFont(ofSize: 15, weight: .regular),
+                       color: UIColor.white.withAlphaComponent(0.55), in: context)
+    }
+
+    private func drawCachedText(_ text: String, at point: CGPoint, font: UIFont, color: UIColor, in context: CGContext) {
+        var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+        color.getRed(&r, green: &g, blue: &b, alpha: &a)
+        let key = "\(text)|\(font.fontName)|\(font.pointSize)|\(r),\(g),\(b),\(a)"
+        let image: CGImage
+        if let cached = textCache[key] {
+            image = cached
+        } else {
+            let attributes: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: color]
+            let size = (text as NSString).size(withAttributes: attributes)
+            let format = UIGraphicsImageRendererFormat()
+            format.scale = 1
+            format.opaque = false
+            let renderer = UIGraphicsImageRenderer(size: CGSize(width: ceil(size.width), height: ceil(size.height)), format: format)
+            let rendered = renderer.image { _ in
+                (text as NSString).draw(at: .zero, withAttributes: attributes)
+            }
+            guard let cg = rendered.cgImage else { return }
+            if textCache.count > 512 { textCache.removeAll() }
+            textCache[key] = cg
+            image = cg
+        }
+        let rect = CGRect(x: point.x, y: point.y,
+                          width: CGFloat(image.width), height: CGFloat(image.height))
+        context.draw(image, in: flipped(rect))
+    }
+
+    private func previewImage(from buffer: CVPixelBuffer) -> UIImage? {
+        let ci = CIImage(cvPixelBuffer: buffer)
+        guard let cg = ciContext.createCGImage(ci, from: ci.extent) else { return nil }
+        return UIImage(cgImage: cg)
+    }
+
+    /// 应用 JS 差分区域（"x,y,w,h,base64png"）到持久仪表缓冲，返回整帧快照。
+    private func applyDashboardDiff(_ payload: String) -> CGImage? {
+        let parts = payload.split(separator: ",", maxSplits: 4, omittingEmptySubsequences: false)
+        guard parts.count == 5,
+              let x = Int(parts[0]), let y = Int(parts[1]),
+              let w = Int(parts[2]), let h = Int(parts[3]),
+              w > 0, h > 0,
+              let pngData = Data(base64Encoded: String(parts[4])),
+              let source = CGImageSourceCreateWithData(pngData as CFData, nil),
+              let region = CGImageSourceCreateImageAtIndex(source, 0, nil) else { return nil }
+        if dashboardContext == nil {
+            var storage = Data(count: 854 * 480 * 4)
+            let context = storage.withUnsafeMutableBytes { raw -> CGContext? in
+                CGContext(data: raw.baseAddress,
+                          width: 854, height: 480,
+                          bitsPerComponent: 8,
+                          bytesPerRow: 854 * 4,
+                          space: colorSpace,
+                          bitmapInfo: CGImageAlphaInfo.noneSkipFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue)
+            }
+            guard let context else { return nil }
+            context.interpolationQuality = .none
+            dashboardStorage = storage
+            dashboardContext = context
+        }
+        guard let context = dashboardContext else { return nil }
+        let rect = CGRect(x: x, y: 480 - y - h, width: w, height: h)
+        context.draw(region, in: rect)
+        lastDashboard = context.makeImage()
+        return lastDashboard
     }
 }
 
@@ -558,7 +844,8 @@ enum RoadTestCompositeProbe {
             return
         }
         let recording = SyntheticTelemetryRecording.make()
-        let frames = fps * 3
+        let seconds = Int(ProcessInfo.processInfo.environment["MIOS_ROADTEST_PROBE_SECONDS"] ?? "") ?? 3
+        let frames = fps * seconds
         let exporter = RoadTestCompositeExporter()
         retained = exporter
         exporter.export(recording: recording,
@@ -572,7 +859,11 @@ enum RoadTestCompositeProbe {
         }
         let exportSeconds = Date().timeIntervalSince(start)
         guard let url = exporter.outputURL else {
-            writeResult(["fps": fps, "passed": false, "error": exporter.errorMessage ?? "导出失败"], docs: docs)
+            writeResult(["fps": fps, "passed": false,
+                         "error": exporter.errorMessage ?? "导出失败",
+                         "exportSeconds": exportSeconds,
+                         "completedFrames": exporter.progress?.completedFrames ?? -1,
+                         "stageSeconds": exporter.stageSeconds], docs: docs)
             retained = nil
             return
         }
@@ -581,7 +872,7 @@ enum RoadTestCompositeProbe {
             let fpsMatched = abs(Double(info.nominalFrameRate) - Double(fps)) < 1.0
             let countMatched = info.frameCount == frames
             let sizeMatched = Int(info.naturalWidth) == 1280 && Int(info.naturalHeight) == 720
-            let result: [String: Any] = [
+            var result: [String: Any] = [
                 "fps": fps,
                 "expectedFrames": frames,
                 "nominalFrameRate": Double(info.nominalFrameRate),
@@ -596,6 +887,11 @@ enum RoadTestCompositeProbe {
                 "exportSeconds": exportSeconds,
                 "passed": fpsMatched && countMatched && sizeMatched,
             ]
+            result["stageSeconds"] = exporter.stageSeconds
+            result["probeSeconds"] = seconds
+            if let jsTimings = await exporter.fetchJSTimings() {
+                result["jsTimings"] = jsTimings
+            }
             writeResult(result, docs: docs)
             let kept = docs.appendingPathComponent("roadtest_probe.mp4")
             try? fm.removeItem(at: kept)
