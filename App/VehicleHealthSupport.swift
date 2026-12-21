@@ -91,7 +91,6 @@ extension AppModel {
     private func collectVehicleHealthInput(purpose: VehicleHealthPurpose,
                                            targetSN: String?) async -> VehicleHealthInput {
         var tftVersion: Int?
-        var battery: Double?
         var charging: Bool?
         let authenticatedNow = authenticated
         if authenticatedNow {
@@ -104,10 +103,9 @@ extension AppModel {
             if let dis = versions.dis {
                 disVersionRaw = dis
             }
-            // F6 probe 管线：仅探测并解码应答的电量/充电候选寄存器，绝不写入。
-            let probed = await AppModel.probeHealthRegisters(session: telemetryVehicleSession)
-            battery = probed.battery
-            charging = probed.charging
+            // F6 probe 管线：仅探测并解码应答的充电候选寄存器，绝不写入。
+            // 电量寄存器不再读取（build46 起体检不查电量）。
+            charging = await AppModel.probeHealthCharging(session: telemetryVehicleSession)
         }
 
         // BLE 链路 RSSI（只读）。
@@ -118,7 +116,6 @@ extension AppModel {
 
         return VehicleHealthInput(purpose: purpose,
                                   tftVersionRaw: tftVersion,
-                                  batteryPercent: battery,
                                   rssi: rssi,
                                   connectedSN: identity?.serial,
                                   targetSN: targetSN,
@@ -127,14 +124,12 @@ extension AppModel {
                                   charging: charging)
     }
 
-    /// F6 probe pipeline subset for battery / charging. Uses the shared
+    /// F6 probe pipeline subset for charging state only. Uses the shared
     /// candidate table and `TelemetryRegisterProbe` so only verified registers
     /// are decoded; a missing answer becomes nil (未验证), never a failure.
-    private nonisolated static func probeHealthRegisters(session: VehicleSession) async
-        -> (battery: Double?, charging: Bool?) {
-        var candidates: [TelemetryRegisterCandidate] = []
-        candidates.append(contentsOf: TelemetryRegisterTable.candidates(for: .batteryPercent))
-        candidates.append(contentsOf: TelemetryRegisterTable.candidates(for: .charging))
+    /// Battery charge is intentionally not probed (build46).
+    private nonisolated static func probeHealthCharging(session: VehicleSession) async -> Bool? {
+        let candidates = TelemetryRegisterTable.candidates(for: .charging)
         var responses: [String: [UInt8]?] = [:]
         for candidate in candidates {
             let raw: [UInt8]?
@@ -149,21 +144,15 @@ extension AppModel {
             responses[candidate.key] = raw
         }
         let result = TelemetryRegisterProbe.filter(candidates: candidates, responses: responses)
-        var battery: Double?
-        var charging: Bool?
         for entry in result.verified {
             guard let candidate = candidates.first(where: {
                 $0.field == entry.field && $0.board == entry.board && $0.register == entry.register
             }) else { continue }
             let bytes = Hex.decode(entry.rawHex)
             guard let value = TelemetryRegisterProbe.decode(candidate: candidate, bytes: bytes) else { continue }
-            switch entry.field {
-            case .batteryPercent: battery = value
-            case .charging: charging = value >= 0.5
-            default: break
-            }
+            return value >= 0.5
         }
-        return (battery, charging)
+        return nil
     }
 
     private func resolveActiveSlotForHealthCheck() async -> (slot: Int?, title: String?) {
@@ -205,7 +194,6 @@ extension AppModel {
     func applyDemoVehicleHealthCheck(_ mode: String) {
         var input = VehicleHealthInput(purpose: .firmwareFlash,
                                        tftVersionRaw: NinebotVersion.tft215Raw,
-                                       batteryPercent: 78,
                                        rssi: -52,
                                        connectedSN: "2PDE1234567890",
                                        targetSN: "2PDE1234567890",
@@ -214,7 +202,6 @@ extension AppModel {
                                        charging: true)
         switch mode {
         case "yellow":
-            input.batteryPercent = 15
             input.rssi = -78
             input.charging = false
             input.activeSlot = nil
@@ -223,7 +210,6 @@ extension AppModel {
             input.tftVersionRaw = 0x0250
             input.connectedSN = "2PDE1234567890"
             input.targetSN = "2PDE0000000000"
-            input.batteryPercent = 6
         default:
             break
         }

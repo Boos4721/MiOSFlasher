@@ -82,7 +82,7 @@ struct VehicleHealthCheckView: View {
                     Text("正在只读探测车辆…")
                         .font(.footnote.weight(.semibold))
                         .foregroundColor(Palette.text)
-                    Text("读取 TFT 版本、F6 电量/充电候选寄存器、BLE RSSI 与激活槽位（不写入任何寄存器）。")
+                    Text("读取 TFT 版本、F6 充电候选寄存器、BLE RSSI 与激活槽位（不写入任何寄存器；体检不读取车辆电量）。")
                         .font(.caption2)
                         .foregroundColor(Palette.textSecondary)
                         .fixedSize(horizontal: false, vertical: true)
@@ -203,7 +203,7 @@ struct VehicleHealthCheckView: View {
                         .font(.footnote.weight(.semibold))
                         .foregroundColor(Palette.text)
                     Text(report.hasUnverifiedItems
-                         ? "未验证项不代表异常，但请自行确认车辆电量、TFT 版本与连接状态后再继续。"
+                         ? "未验证项不代表异常；体检不读取车辆电量，请自行确认电量充足、TFT 版本与连接状态后再继续。"
                          : "请确认已了解以上警告内容后再继续。")
                         .font(.caption2)
                         .foregroundColor(Palette.textSecondary)

@@ -116,27 +116,41 @@ final class TelemetryRecordingTests: XCTestCase {
         XCTAssertTrue(fallbackResult.missing.isEmpty)
     }
 
-    func testBMSBatteryCandidatePrecedesDISFallback() {
+    func testBMSIsTheOnlyBatteryCandidate() {
+        // build46: the DIS 0x37 heuristic fallback answered 9 on a vehicle
+        // at 89% charge; battery now comes only from the evidence-based
+        // BMS/BFG register (NinebotDebug BFGRegister.charge).
         let battery = TelemetryRegisterTable.candidates(for: .batteryPercent)
+        XCTAssertEqual(battery.count, 1)
         XCTAssertEqual(battery.first?.board, "BMS")
         XCTAssertEqual(battery.first?.boardAddress, 0x10)
         XCTAssertEqual(battery.first?.register, 0x02)
         XCTAssertEqual(battery.first?.length, 1)
         XCTAssertEqual(battery.first?.decode, .u8)
-        XCTAssertTrue(battery.dropFirst().contains { $0.board == "DIS" }, "DIS heuristic remains a fallback")
         XCTAssertEqual(TelemetryRegisterTable.candidates.first?.field, .batteryPercent)
 
-        let bmsWins = TelemetryRegisterProbe.filter(candidates: battery,
-                                                    responses: ["BMS2:batteryPercent": [76], "DIS55:batteryPercent": [80]])
-        XCTAssertEqual(bmsWins.verified.count, 1)
-        XCTAssertEqual(bmsWins.verified.first?.board, "BMS")
-        XCTAssertEqual(bmsWins.verified.first?.rawHex, "4c")
+        let verified = TelemetryRegisterProbe.filter(candidates: battery,
+                                                     responses: ["BMS2:batteryPercent": [89]])
+        XCTAssertEqual(verified.verified.count, 1)
+        XCTAssertEqual(verified.verified.first?.board, "BMS")
+        XCTAssertEqual(verified.verified.first?.rawHex, "59")
+        XCTAssertTrue(verified.missing.isEmpty)
 
-        let disFallback = TelemetryRegisterProbe.filter(candidates: battery,
-                                                        responses: ["BMS2:batteryPercent": nil, "DIS55:batteryPercent": [80]])
-        XCTAssertEqual(disFallback.verified.first?.board, "DIS")
-        XCTAssertEqual(disFallback.verified.first?.rawHex, "50")
-        XCTAssertTrue(disFallback.missing.isEmpty)
+        // No BMS answer -> battery is missing, never invented from DIS.
+        let noAnswer = TelemetryRegisterProbe.filter(candidates: battery,
+                                                     responses: ["BMS2:batteryPercent": nil])
+        XCTAssertTrue(noAnswer.verified.isEmpty)
+        XCTAssertEqual(noAnswer.missing, [.batteryPercent])
+
+        // BFG sentinel 255 (no-meter/swap models) is not a percentage.
+        let sentinel = TelemetryRegisterProbe.filter(candidates: battery,
+                                                     responses: ["BMS2:batteryPercent": [255]])
+        XCTAssertTrue(sentinel.verified.isEmpty)
+        XCTAssertEqual(sentinel.missing, [.batteryPercent])
+        XCTAssertNil(TelemetryRegisterProbe.decode(candidate: battery[0], bytes: [255]))
+        XCTAssertNil(TelemetryRegisterProbe.decode(candidate: battery[0], bytes: [101]))
+        XCTAssertEqual(TelemetryRegisterProbe.decode(candidate: battery[0], bytes: [100]) ?? -1, 100, accuracy: 0.001)
+        XCTAssertEqual(TelemetryRegisterProbe.decode(candidate: battery[0], bytes: [0]) ?? -1, 0, accuracy: 0.001)
     }
 
     func testGroupedReadsShareOnePayloadForFiveBitFields() {

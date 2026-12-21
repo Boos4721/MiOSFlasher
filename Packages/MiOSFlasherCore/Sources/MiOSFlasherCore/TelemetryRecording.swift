@@ -196,12 +196,15 @@ public enum TelemetryRegisterTable {
     /// candidates — the probe result manifest is the source of truth per vehicle.
     public static let candidates: [TelemetryRegisterCandidate] = [
         // Evidence: NinebotDebug BFGRegister.charge — BMS module 0x10, register 0x02
-        // returns battery percentage as u8. Probed first; heuristic DIS candidates
-        // below remain as fallbacks (first responder per field still wins).
+        // returns battery percentage as u8 (values >100 are the no-meter
+        // sentinel, e.g. 255, and decode to nil). This is the ONLY battery
+        // candidate: the former DIS 0x37 fallback was an unverified heuristic
+        // guess that answered 9 on a vehicle at 89% charge and, under
+        // first-responder-wins, poisoned the health check, telemetry samples
+        // and the composite-video overlay alike. Removed in build46.
         .init(field: .batteryPercent, board: "BMS", boardAddress: 0x10, register: 0x02, length: 1, decode: .u8, scale: 1),
         .init(field: .speedKmh, board: "DIS", boardAddress: 1, register: 0x35, length: 2, decode: .u16le, scale: 0.1),
         .init(field: .gear, board: "DIS", boardAddress: 1, register: 0x36, length: 1, decode: .gearCode),
-        .init(field: .batteryPercent, board: "DIS", boardAddress: 1, register: 0x37, length: 1, decode: .u8, scale: 1),
         .init(field: .voltageV, board: "DIS", boardAddress: 1, register: 0x38, length: 2, decode: .u16le, scale: 0.01),
         .init(field: .motorTempC, board: "DIS", boardAddress: 1, register: 0x3A, length: 1, decode: .u8, offset: -40),
         .init(field: .odometerKm, board: "DIS", boardAddress: 1, register: 0x40, length: 4, decode: .u32le, scale: 0.1),
@@ -266,10 +269,13 @@ public enum TelemetryRegisterProbe {
         var missing: [TelemetryRegisterCandidate.Field] = []
         var seenFields: Set<TelemetryRegisterCandidate.Field> = []
         for candidate in candidates {
-            // A response shorter than the decode needs counts as missing, not verified.
+            // A response shorter than the decode needs, or one that decodes
+            // to no valid value (e.g. BFG charge sentinel 255, gear code out
+            // of range), counts as missing, not verified.
             guard let raw = responses[candidate.key],
                   let bytes = raw,
-                  bytes.count >= candidate.requiredBytes else {
+                  bytes.count >= candidate.requiredBytes,
+                  decode(candidate: candidate, bytes: bytes) != nil else {
                 if !seenFields.contains(candidate.field) {
                     seenFields.insert(candidate.field)
                     missing.append(candidate.field)
@@ -296,6 +302,9 @@ public enum TelemetryRegisterProbe {
         guard bytes.count >= candidate.requiredBytes else { return nil }
         switch candidate.decode {
         case .u8:
+            // BFG charge >100 (255 on no-meter/swap models) is a sentinel,
+            // not a percentage: treat as no reading instead of clamping.
+            if candidate.field == .batteryPercent, bytes[0] > 100 { return nil }
             let raw = Double(bytes[0])
             return raw * candidate.scale + candidate.offset
         case .u16le:

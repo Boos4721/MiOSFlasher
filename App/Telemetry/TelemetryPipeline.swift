@@ -33,6 +33,10 @@ final class TelemetryPipeline: ObservableObject {
     static let emptyPollsAutoStopReason = "连续 \(autoStopEmptyPollLimit) 次轮询未返回遥测数据，已自动保存并停止"
     static let maxSamplesAutoStopReason = "采样数已达上限，已自动保存并停止"
     static let probeTimeout: TimeInterval = 0.8
+    /// BMS/BFG meter board (0x10) answers slower than DIS/TFT (NinebotDebug
+    /// allows 4 s per BFG read); a short window made the charge register
+    /// miss probing and fall back to wrong data. Probe it patiently.
+    static let bmsProbeTimeout: TimeInterval = 3.0
     static let probeRetryDelay: TimeInterval = 0.12
     static let pollReadTimeout: TimeInterval = 0.6
     static let discoveryReadTimeout: TimeInterval = 0.2
@@ -214,7 +218,7 @@ final class TelemetryPipeline: ObservableObject {
                                             board: group.boardAddress,
                                             register: group.register,
                                             length: max(1, group.length),
-                                            timeout: Self.probeTimeout)
+                                            timeout: group.boardAddress == 0x10 ? Self.bmsProbeTimeout : Self.probeTimeout)
             for candidate in group.candidates {
                 responses[candidate.key] = bytes
             }
