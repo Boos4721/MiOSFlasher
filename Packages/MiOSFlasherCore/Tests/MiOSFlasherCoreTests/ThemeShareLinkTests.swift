@@ -107,6 +107,50 @@ final class ThemeShareLinkTests: XCTestCase {
         XCTAssertNotNil(preview.slug)
     }
 
+    func testDownloadHeadersUseDownloaderUserAgent() {
+        let headers = ThemeShareDownloadPolicy.requestHeaders()
+        XCTAssertEqual(headers["Accept"], "application/octet-stream")
+        // filebin 只对含 curl 标识的下载器 UA 返回直链，浏览器型 UA 返回 HTML。
+        XCTAssertTrue(headers["User-Agent"]?.contains("curl") == true)
+        XCTAssertTrue(ThemeShareDownloadPolicy.fallbackUserAgent.hasPrefix("curl"))
+    }
+
+    func testEvaluateHTMLResponseIsNotReportedAsSHAMismatch() {
+        let https = URL(string: "https://filebin.net/miosflasher-x/x.ntm")!
+        let html = [UInt8]("<!DOCTYPE html><html><head><title>filebin</title></head></html>".utf8)
+        let wrong = String(repeating: "0", count: 64)
+        XCTAssertEqual(ThemeShareImportPolicy.evaluate(sourceURL: https,
+                                                       fileName: "x.ntm",
+                                                       data: html,
+                                                       expectedSHA256: wrong),
+                       .failure(.htmlResponse))
+        XCTAssertTrue(ThemeShareDownloadError.htmlResponse.message.contains("网页"))
+        // Content-Type 为 text/html 时同样识别（哪怕正文嗅探不命中）。
+        XCTAssertEqual(ThemeShareImportPolicy.evaluate(sourceURL: https,
+                                                       fileName: "x.ntm",
+                                                       data: [0x4E, 0x54, 0x4D, 0x31, 0x00],
+                                                       contentType: "text/html; charset=utf-8"),
+                       .failure(.htmlResponse))
+        // BOM + 前导空白的 HTML 也识别。
+        var bomHTML: [UInt8] = [0xEF, 0xBB, 0xBF, 0x20, 0x0A]
+        bomHTML += [UInt8]("<html>hi</html>".utf8)
+        XCTAssertTrue(ThemeShareContentSniff.looksLikeHTML(data: bomHTML, contentType: nil))
+        XCTAssertFalse(ThemeShareContentSniff.looksLikeHTML(data: [0x4E, 0x54, 0x4D, 0x31], contentType: "application/octet-stream"))
+    }
+
+    func testEvaluateBadMagicIsInvalidPackageNotSHAMismatch() {
+        let https = URL(string: "https://example.com/x.ntm")!
+        let wrong = String(repeating: "0", count: 64)
+        guard case .failure(.invalidPackage(_)) = ThemeShareImportPolicy.evaluate(sourceURL: https,
+                                                                                  fileName: "x.ntm",
+                                                                                  data: [0x00, 0x01, 0x02, 0x03, 0x04],
+                                                                                  expectedSHA256: wrong) else {
+            return XCTFail("expected invalidPackage for bad magic")
+        }
+        XCTAssertTrue(ThemeShareContentSniff.hasNTMMagic([0x4E, 0x54, 0x4D, 0x31, 0x00]))
+        XCTAssertFalse(ThemeShareContentSniff.hasNTMMagic([0x4E, 0x54, 0x4D]))
+    }
+
     func testImportDecisionRequiresExplicitConfirmAndValidPreview() {
         let data = validData()
         guard !data.isEmpty,

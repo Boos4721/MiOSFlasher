@@ -76,20 +76,47 @@ extension AppModel {
         }
     }
 
-    /// 单链下载尝试：状态码/大小/SHA-256/NTM1 任一不过即返回失败原因（供多链回退）。
+    /// 单链下载尝试：状态码/大小/HTML 嗅探/魔数/SHA-256/NTM1 任一不过即返回
+    /// 失败原因（供多链回退）。下载请求统一带下载器 UA（见
+    /// ThemeShareDownloadPolicy）：filebin 等主机对浏览器型 UA 返回 HTML
+    /// 落地页；若仍收到 HTML，同链再用兜底 UA 重试一次后才放弃本链。
     private func attemptSharedDownload(url: URL,
                                        expectedSHA256: String?) async -> Result<(preview: ThemeSharePreview, data: Data), ShareImportFailure> {
         guard url.scheme?.lowercased() == "https" else {
             return .failure(ShareImportFailure(message: ThemeShareDownloadError.insecureScheme(url.scheme ?? "unknown").message))
         }
+        let userAgents = [ThemeShareDownloadPolicy.userAgent, ThemeShareDownloadPolicy.fallbackUserAgent]
+        for (attempt, userAgent) in userAgents.enumerated() {
+            switch await performSharedDownload(url: url, userAgent: userAgent, expectedSHA256: expectedSHA256) {
+            case .success(let outcome):
+                return .success(outcome)
+            case .failure(let failure):
+                let isHTML = failure.message == ThemeShareDownloadError.htmlResponse.message
+                if isHTML && attempt == 0 {
+                    self.log("[WARN] \(url.host ?? "") 返回网页，换兜底下载器标识重试")
+                    continue
+                }
+                return .failure(failure)
+            }
+        }
+        return .failure(ShareImportFailure(message: ThemeShareDownloadError.htmlResponse.message))
+    }
+
+    private func performSharedDownload(url: URL,
+                                       userAgent: String,
+                                       expectedSHA256: String?) async -> Result<(preview: ThemeSharePreview, data: Data), ShareImportFailure> {
         var request = URLRequest(url: url)
         request.timeoutInterval = 20
-        request.setValue("application/octet-stream", forHTTPHeaderField: "Accept")
-        let result: (data: Data?, status: Int, contentLength: Int64, error: Error?) = await withCheckedContinuation { continuation in
+        for (field, value) in ThemeShareDownloadPolicy.requestHeaders(userAgent: userAgent) {
+            request.setValue(value, forHTTPHeaderField: field)
+        }
+        let result: (data: Data?, status: Int, contentLength: Int64, contentType: String?, error: Error?) = await withCheckedContinuation { continuation in
             URLSession.shared.dataTask(with: request) { data, response, error in
+                let http = response as? HTTPURLResponse
                 continuation.resume(returning: (data,
-                                                (response as? HTTPURLResponse)?.statusCode ?? 0,
+                                                http?.statusCode ?? 0,
                                                 response?.expectedContentLength ?? -1,
+                                                http?.value(forHTTPHeaderField: "Content-Type") ?? response?.mimeType,
                                                 error))
             }.resume()
         }
@@ -110,7 +137,8 @@ extension AppModel {
         switch ThemeShareImportPolicy.evaluate(sourceURL: url,
                                                fileName: fileName,
                                                data: [UInt8](payload),
-                                               expectedSHA256: expectedSHA256) {
+                                               expectedSHA256: expectedSHA256,
+                                               contentType: result.contentType) {
         case .failure(let failure):
             return .failure(ShareImportFailure(message: failure.message))
         case .success(let preview):

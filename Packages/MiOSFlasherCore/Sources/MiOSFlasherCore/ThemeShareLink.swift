@@ -191,6 +191,46 @@ public enum ThemeShareDigest {
 /// 下载接收上限：1,048,576 + 65,536 字节（1088 KB）。
 public enum ThemeShareDownloadPolicy {
     public static let maxBytes = 1_048_576 + 65_536
+
+    /// 下载请求头（所有分享线路统一使用）。
+    ///
+    /// filebin 等分享主机会按 User-Agent 区分浏览器与下载器：浏览器型 UA
+    /// （含 iOS URLSession 默认 CFNetwork UA）返回 200 HTML 落地页，只有
+    /// 含 curl 标识的下载器 UA 才返回 302 直链（2026-12-21 实测：Accept
+    /// 头不改变该判定，UA 含 "curl" 子串才放行）。因此下载请求必须带
+    /// 下载器 UA + Accept: application/octet-stream，否则会把 HTML 当主题包
+    /// 下载下来并误报 SHA-256 不匹配。
+    public static let userAgent = "MiOSFlasher (iOS; curl-compatible theme downloader)"
+    /// HTML 响应时的兜底 UA（部分主机只认 curl 前缀）。
+    public static let fallbackUserAgent = "curl/8.7.1"
+    public static let acceptHeader = "application/octet-stream"
+
+    public static func requestHeaders(userAgent: String = ThemeShareDownloadPolicy.userAgent) -> [String: String] {
+        ["Accept": acceptHeader, "User-Agent": userAgent]
+    }
+}
+
+/// 下载内容嗅探：识别「主机返回了网页而非主题文件」。
+public enum ThemeShareContentSniff {
+    public static func looksLikeHTML(data: [UInt8], contentType: String?) -> Bool {
+        if let contentType, contentType.lowercased().contains("text/html") {
+            return true
+        }
+        var bytes = data
+        if bytes.count >= 3, bytes[0] == 0xEF, bytes[1] == 0xBB, bytes[2] == 0xBF {
+            bytes = Array(bytes.dropFirst(3))
+        }
+        let head = bytes.prefix(64)
+        let text = String(decoding: head, as: UTF8.self)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .lowercased()
+        return text.hasPrefix("<!doctype html") || text.hasPrefix("<html") || text.hasPrefix("<head")
+    }
+
+    /// NTM 包魔数（NTM1）前置检查：魔数不对就不是主题包，不应误报 SHA 不匹配。
+    public static func hasNTMMagic(_ data: [UInt8]) -> Bool {
+        data.count >= 4 && Array(data.prefix(4)) == [0x4E, 0x54, 0x4D, 0x31] // "NTM1"
+    }
 }
 
 /// Downloaded package info shown before the user confirms import.
@@ -228,6 +268,7 @@ public enum ThemeShareDownloadError: Error, Equatable, Sendable {
     case empty
     case transport(String)
     case invalidPackage(String)
+    case htmlResponse
     case sha256Mismatch(expected: String, actual: String)
 
     public var message: String {
@@ -237,6 +278,8 @@ public enum ThemeShareDownloadError: Error, Equatable, Sendable {
         case .empty: return "下载内容为空"
         case .transport(let reason): return "下载失败: \(reason)"
         case .invalidPackage(let reason): return "主题包校验失败: \(reason)"
+        case .htmlResponse:
+            return "下载到网页而非主题文件（分享主机返回了 HTML 页面）"
         case .sha256Mismatch:
             return "文件校验失败：SHA-256 不匹配，已拒绝导入"
         }
@@ -256,12 +299,20 @@ public enum ThemeShareImportPolicy {
     public static func evaluate(sourceURL: URL,
                                 fileName: String,
                                 data: [UInt8],
-                                expectedSHA256: String? = nil) -> Result<ThemeSharePreview, ThemeShareDownloadError> {
+                                expectedSHA256: String? = nil,
+                                contentType: String? = nil) -> Result<ThemeSharePreview, ThemeShareDownloadError> {
         guard sourceURL.scheme?.lowercased() == "https" else {
             return .failure(.insecureScheme(sourceURL.scheme ?? "unknown"))
         }
         if data.isEmpty { return .failure(.empty) }
         if data.count > ThemeShareDownloadPolicy.maxBytes { return .failure(.tooLarge(data.count)) }
+        // 先识别「主机返回网页」与「非 NTM 包」，避免把 HTML 误报成 SHA-256 不匹配。
+        if ThemeShareContentSniff.looksLikeHTML(data: data, contentType: contentType) {
+            return .failure(.htmlResponse)
+        }
+        guard ThemeShareContentSniff.hasNTMMagic(data) else {
+            return .failure(.invalidPackage("文件头不是 NTM1，不是有效的主题包"))
+        }
         let sha = ThemeShareDigest.sha256Hex(of: data)
         if let rawExpected = expectedSHA256?.trimmingCharacters(in: .whitespacesAndNewlines), !rawExpected.isEmpty {
             guard let expected = ThemeShareDigest.normalize(rawExpected) else {
