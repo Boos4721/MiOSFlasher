@@ -345,7 +345,7 @@ class NtmVM {
     this.bootCompleted = false;
     this.lastBootRequest = 0; this.lastBootSkip = 0;
     this.lastSetEditPulse = 0; this.editPulseFrame = 0;
-    this.editPulsePhase = 0; this.pendingEditPulse = false; this.editLevelLatched = false;
+    this.editPulsePhase = 0; this.pendingEditPulse = false; this.editPulseQueue = 0; this.editLevelLatched = false;
     this.wasCharging = 0; this.chargeTime = 0;
     this.pwrCurve = new Float64Array(96); this.pwrCurveHead = 0;
     this.musicTitle = '60%的日常 · 街区混音'; this.musicArtist = 'Random Play · 磁带电台';
@@ -432,22 +432,27 @@ class NtmVM {
     if (opts.setEditPulse !== undefined) {
       const pulse = Math.floor(Number(opts.setEditPulse) || 0);
       if (pulse !== this.lastSetEditPulse) {
+        const delta = pulse - this.lastSetEditPulse;
         this.lastSetEditPulse = pulse;
-        if (pulse > 0) {
+        if (pulse > 0 && delta > 0) {
           const pcat = Math.max(0, Math.min(3, this.setCat));
           const pcnt = SET_CAT_COUNT[pcat];
           if (pcnt > 0) {
-            // Only the settings modal program consumes edit pulses. If the
-            // canvas is not on the settings page, queue the pulse instead
-            // of dropping it on a cockpit frame.
-            if (modalProg === NTM.PROG_MODAL_SET) { this.setEdit = 1; this.editPulseFrame = 1; this.editPulsePhase = 1; }
-            else this.pendingEditPulse = true;
+            // Queue every token increment (the Swift throttle can
+            // coalesce rapid taps into a delta > 1). Pulses are emitted
+            // one per high/low frame pair below; a token arriving on
+            // the forced-low frame waits in the queue instead of being
+            // overwritten by that low frame (the old code lost it, so
+            // rapid taps at low frame rates silently did nothing).
+            this.editPulseQueue += delta;
+            this.pendingEditPulse = true;
           }
         }
       }
     }
-    if (this.pendingEditPulse && modalProg === NTM.PROG_MODAL_SET && this.editPulsePhase === 0 && !pulseLowFrame) {
-      this.pendingEditPulse = false;
+    if (this.editPulseQueue > 0 && modalProg === NTM.PROG_MODAL_SET && this.editPulsePhase === 0 && !pulseLowFrame) {
+      this.editPulseQueue -= 1;
+      this.pendingEditPulse = this.editPulseQueue > 0;
       this.setEdit = 1; this.editPulseFrame = 1; this.editPulsePhase = 1;
     }
     if (pulseLowFrame) this.setEdit = 0;

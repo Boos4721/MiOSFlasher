@@ -1,9 +1,9 @@
 {
   "name": "pure_minimal",
   "title": "简约 · pure_minimal",
-  "version": "20261221-750496",
-  "size": 750496,
-  "sha256": "8ca56f1b72e65a161e14ef63ac48978f47cd2e77d29930df1e4d1dd66ccafe1f",
-  "crc32": "0x10f42746",
+  "version": "20261221-756288",
+  "size": 756288,
+  "sha256": "e3584d9465195d953f3f208e16d60f8c9a9a91a6e6a565d076c211fe1926d99e",
+  "crc32": "0x802a159d",
   "url": "https://raw.githubusercontent.com/Boos4721/MiOSFlasher/main/builtin-themes/pure_minimal.ntm"
 }

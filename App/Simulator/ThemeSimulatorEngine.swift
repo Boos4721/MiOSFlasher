@@ -240,6 +240,13 @@ final class ThemeSimulatorEngine: NSObject, ObservableObject {
         }
     }
 
+    func liveSnapshot(completion: @escaping (String?) -> Void) {
+        guard isReady else { completion(nil); return }
+        webView.evaluateJavaScript("NTMSim.snapshotDataURL()") { result, _ in
+            completion(result as? String)
+        }
+    }
+
     func setPlaying(_ playing: Bool) {
         isPlaying = playing
         guard isReady else { return }

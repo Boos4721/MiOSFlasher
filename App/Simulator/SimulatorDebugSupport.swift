@@ -158,12 +158,68 @@ final class SimulatorDebugCapture {
         scenes.append(contentsOf: dockProbeScenes(engine: engine))
         capture(index: 0, scenes: scenes, engine: engine, outDir: outDir, manifest: []) { [weak self] manifest in
             guard let self else { return }
-            self.runSequences(engine: engine,
+            self.runLivePanelProbe(engine: engine, outDir: outDir) { self.runSequences(engine: engine,
                               outDir: outDir,
                               doneURL: doneURL,
                               theme: theme,
                               manifest: manifest)
+            }
         }
+    }
+
+    // Live-path probe: drive the REAL engine.apply -> applyState -> rAF loop
+    // (not the capture session VM) and snapshot the live canvas.
+    private func runLivePanelProbe(engine: ThemeSimulatorEngine, outDir: URL, completion: @escaping () -> Void) {
+        let layout = engine.themeInfo?.dockLayout
+            ?? ThemeSimulatorDockProbe.probe(programs: [], flags: 0)
+        var base = ThemeSimulatorState.cockpitDefault
+        base.applyDockLayout(layout)
+        base.weatherFlag = 1
+        base.weatherType = 1
+        if let entry = base.dockEntries.first(where: { $0.kind == .settings }) {
+            base.openDockEntry(id: entry.id)
+        } else {
+            base.dockPage = .settings
+        }
+        base.settings = ThemeSimulatorSettingsState(category: 3, rowInCategory: 0, editing: false, values: [:])
+        var pulse = base
+        pulse.sendSettingsEditPulse()
+        var chip = pulse
+        chip.setCurrentSettingsValue(1)
+        var row17 = chip
+        row17.settings.selectRow(3)
+        var row17chip = row17
+        row17chip.setCurrentSettingsValue(1)
+        var row16 = row17chip
+        row16.settings.selectRow(2)
+        var row16edit = row16
+        row16edit.settings.setEditing(true)
+        row16edit.sendSettingsEditPulse()
+        var row16tick = row16edit
+        row16tick.cycleCurrentSettingsValue(by: 1)
+        let steps: [(String, ThemeSimulatorState)] = [
+            ("live_before", base),
+            ("live_pulse_row14", pulse),
+            ("live_chip_row14", chip),
+            ("live_row17", row17),
+            ("live_chip_row17", row17chip),
+            ("live_row16edit", row16edit),
+            ("live_row16tick", row16tick),
+        ]
+        func run(_ i: Int) {
+            guard i < steps.count else { completion(); return }
+            engine.apply(steps[i].1)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in
+                guard let self else { completion(); return }
+                engine.liveSnapshot { dataURL in
+                    if let dataURL, let png = SimulatorDebugCapture.decodeDataURL(dataURL) {
+                        try? png.write(to: outDir.appendingPathComponent("\(steps[i].0).png"))
+                    }
+                    run(i + 1)
+                }
+            }
+        }
+        run(0)
     }
 
     private func capture(index: Int,
