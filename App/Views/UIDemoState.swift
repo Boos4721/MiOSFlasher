@@ -13,8 +13,7 @@ enum UIDemo {
         case "logs": return .logs
         default:
             let state = env["MIOS_UI_DEMO_STATE"] ?? ""
-            if state == "theme_update_about" { return .logs }
-            if state.hasPrefix("theme_update") { return .themes }
+            if state == "market" { return .themes }
             if state.hasPrefix("update_about") || state.hasPrefix("update_up_to_date")
                 || state.hasPrefix("update_settings") || state == "launch_update_prompt" {
                 return .logs
@@ -32,13 +31,21 @@ enum UIDemo {
         let env = ProcessInfo.processInfo.environment
         if env["MIOS_UI_DEMO_LOG_SECTION"] == "about" { return .about }
         let state = env["MIOS_UI_DEMO_STATE"] ?? ""
-        if state == "theme_update_about" { return .about }
         if state.hasPrefix("update_about") || state.hasPrefix("update_up_to_date")
             || state.hasPrefix("update_settings") || state == "launch_update_prompt" {
             return .about
         }
         #endif
         return .logs
+    }
+
+    /// 主题市场演示：启动即打开市场页（仅 DEBUG 截图用）。
+    static var marketDemoOpen: Bool {
+        #if DEBUG
+        ProcessInfo.processInfo.environment["MIOS_UI_DEMO_STATE"] == "market"
+        #else
+        false
+        #endif
     }
 
     /// 应用更新演示：设置面板展开（仅 DEBUG）。
@@ -123,7 +130,7 @@ enum UIDemo {
             return anchor.isEmpty ? nil : anchor
         }
         let state = ProcessInfo.processInfo.environment["MIOS_UI_DEMO_STATE"] ?? ""
-        return state.hasPrefix("theme_update") && state != "theme_update_about" ? "theme-builtin" : nil
+        return nil
         #else
         return nil
         #endif
@@ -720,9 +727,6 @@ enum UIDemo {
         case "update_available", "update_force", "update_route", "update_downloading",
              "update_up_to_date", "update_about", "update_settings", "launch_update_prompt":
             model.applyDemoAppUpdate(ProcessInfo.processInfo.environment["MIOS_UI_DEMO_STATE"] ?? "")
-        case "theme_update_badge", "theme_update_prompt", "theme_update_progress",
-             "theme_update_updated", "theme_update_about":
-            model.applyDemoBundledThemeUpdate(ProcessInfo.processInfo.environment["MIOS_UI_DEMO_STATE"] ?? "")
         case "preflash_green":
             model.applyDemoVehicleHealthCheck("green")
         case "preflash_yellow":
@@ -745,7 +749,6 @@ enum UIDemo {
         if let sim = ProcessInfo.processInfo.environment["MIOS_UI_DEMO_OPEN_SIMULATOR"], !sim.isEmpty {
             let autoPlayTour = ProcessInfo.processInfo.environment["MIOS_UI_DEMO_TOUR"] == "1"
             switch sim {
-            case "minimal": model.openSimulator(builtinTheme: .minimal, autoPlayTour: autoPlayTour)
             case "bmw": model.openSimulator(builtinTheme: .bmw, autoPlayTour: autoPlayTour)
             case "ktm": model.openSimulator(builtinTheme: .ktm, autoPlayTour: autoPlayTour)
             case "local": if let entry = model.localThemeFiles.first {

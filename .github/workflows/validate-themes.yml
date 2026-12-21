@@ -1,0 +1,22 @@
+name: validate-themes
+
+on:
+  pull_request:
+    paths:
+      - "themes/**"
+      - ".github/workflows/validate-themes.yml"
+  push:
+    paths:
+      - "themes/**"
+      - ".github/workflows/validate-themes.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: 校验主题市场索引与主题文件
+        run: python3 themes/validate_themes.py

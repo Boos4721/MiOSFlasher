@@ -342,7 +342,7 @@ enum TourVideoExportProbe {
         // 默认 1 秒短片（30fps => 30 帧，60fps => 60 帧）；`MIOS_TOUR_EXPORT_PROBE_SECONDS` 可导出更长片段测耗时。
         let seconds = max(1, Int(ProcessInfo.processInfo.environment["MIOS_TOUR_EXPORT_PROBE_SECONDS"] ?? "1") ?? 1)
         let frames = fps * seconds
-        guard let themeURL = AppModel.effectiveBuiltinThemeURL(for: .minimal),
+        guard let themeURL = AppModel.effectiveBuiltinThemeURL(for: .eva),
               let themeData = try? Data(contentsOf: themeURL) else {
             writeResult(["fps": fps, "passed": false, "error": "内置主题不可用"], docs: docs)
             return

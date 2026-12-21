@@ -58,6 +58,12 @@
 
 ---
 
+## 🎨 主题市场
+
+App「主题」页内置主题市场：浏览社区主题（预览图/作者/体积），模拟器预览后导入或一键刷入。市场数据托管在本仓库 [`themes/`](themes/README.md)：索引 `themes/index.json` 经 GitHub raw + jsDelivr 镜像分发，新主题上架无需等 App 发版。简约 · Pure Minimal 不再随包内置，改从市场下载；给 AI agent 的投稿说明见 [`themes/AGENTS.md`](themes/AGENTS.md)。
+
+**投稿**：Fork 本仓库 → 在 `themes/<slug>/` 放 `<slug>.ntm` + `preview.png`（854×480 真实渲染帧）+ `theme.json` → 把条目追加到 `themes/index.json` → 跑 `python3 themes/validate_themes.py` → 开 PR。CI 自动校验 NTM1 头、体积 ≤1 MiB、SHA-256/CRC32 一致性，详见 [themes/README.md](themes/README.md)。
+
 ## 📥 下载与安装
 
 到 [Releases](https://github.com/Boos4721/MiOSFlasher/releases) 下载最新 IPA。每个 Release 提供两个包：

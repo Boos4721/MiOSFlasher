@@ -838,7 +838,7 @@ enum RoadTestCompositeProbe {
     private static func runOne(fps: Int) async {
         let fm = FileManager.default
         guard let docs = fm.urls(for: .documentDirectory, in: .userDomainMask).first else { return }
-        guard let themeURL = AppModel.effectiveBuiltinThemeURL(for: .minimal),
+        guard let themeURL = AppModel.effectiveBuiltinThemeURL(for: .eva),
               let themeData = try? Data(contentsOf: themeURL) else {
             writeResult(["fps": fps, "passed": false, "error": "内置主题不可用"], docs: docs)
             return

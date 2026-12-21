@@ -50,7 +50,6 @@ struct ContentView: View {
             RoadTestCompositeProbe.runIfRequested()
             #endif
             model.autoCheckAppUpdateIfNeeded()
-            model.autoCheckBundledThemeUpdatesIfNeeded()
         }
         .alert("导入结果",
                isPresented: Binding(get: { model.notice != nil },
@@ -108,9 +107,6 @@ struct ContentView: View {
         }
         .sheet(item: $model.appUpdatePrompt) { prompt in
             AppUpdateSheet(prompt: prompt)
-        }
-        .sheet(item: $model.bundledThemeUpdatePrompt) { prompt in
-            BundledThemeUpdateSheet(prompt: prompt)
         }
     }
 

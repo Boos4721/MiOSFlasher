@@ -695,3 +695,16 @@ public struct AppUpdateStore {
         return .optional
     }
 }
+
+/// 启动自动检查策略（App 更新与市场刷新共用语义）。
+public enum LaunchUpdatePolicy {
+    /// 每次启动都自动检查（已移除 24 小时节流）；仅受设置开关控制。
+    public static func shouldAutoCheck(autoCheckEnabled: Bool) -> Bool {
+        autoCheckEnabled
+    }
+
+    /// 自动检查失败必须静默（不弹窗）；仅手动检查才展示失败/缓存。
+    public static func shouldSurfaceFailure(manual: Bool) -> Bool {
+        manual
+    }
+}

@@ -6,7 +6,7 @@ import MiOSFlasherCore
 /// W3 主题分享：二维码生成、HTTPS 下载校验、显式确认后导入。永不自动启用/刷写。
 /// build32 扩展：匿名直链上传（catbox / filebin）、深链 sha256/name 校验、
 /// 下载 1088 KB 上限与「最近分享」历史。
-private struct ShareImportFailure: Error, Sendable {
+struct ShareImportFailure: Error, Sendable {
     let message: String
 }
 
@@ -80,8 +80,9 @@ extension AppModel {
     /// 失败原因（供多链回退）。下载请求统一带下载器 UA（见
     /// ThemeShareDownloadPolicy）：filebin 等主机对浏览器型 UA 返回 HTML
     /// 落地页；若仍收到 HTML，同链再用兜底 UA 重试一次后才放弃本链。
-    private func attemptSharedDownload(url: URL,
-                                       expectedSHA256: String?) async -> Result<(preview: ThemeSharePreview, data: Data), ShareImportFailure> {
+    /// 市场下载复用同一单链尝试（UA 链 + HTML 嗅探 + SHA-256），故为 internal。
+    func attemptSharedDownload(url: URL,
+                               expectedSHA256: String?) async -> Result<(preview: ThemeSharePreview, data: Data), ShareImportFailure> {
         guard url.scheme?.lowercased() == "https" else {
             return .failure(ShareImportFailure(message: ThemeShareDownloadError.insecureScheme(url.scheme ?? "unknown").message))
         }

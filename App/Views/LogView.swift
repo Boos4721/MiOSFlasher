@@ -58,7 +58,6 @@ struct LogScreen: View {
         ScrollView {
             VStack(spacing: 12) {
                 AppUpdateCard()
-                BundledThemeUpdateCard()
                 footer
                     .padding(.top, 4)
             }

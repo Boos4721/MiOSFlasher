@@ -225,14 +225,6 @@ struct BuiltinThemeStyle {
 
     init(theme: BuiltinTheme) {
         switch theme {
-        case .minimal:
-            color = Palette.toneA
-            icon = "circle.lefthalf.filled"
-            caption = "Boos4721 简约主题 · 日夜双配色 · 双色调可调"
-        case .island:
-            color = Palette.toneB
-            icon = "mountain.2.fill"
-            caption = "岛屿主题 · 预留内置主题（随包文件提供后自动激活）"
         case .eva:
             color = Palette.eva
             icon = "bolt.fill"
@@ -246,7 +238,7 @@ struct BuiltinThemeStyle {
             icon = "flag.checkered"
             caption = "KTM 赛道 · 大数字橙红风格"
         }
-        // 优先读取沙盒中已更新的副本大小，回退内置副本。
+        // 读取包内副本大小。
         if let url = AppModel.effectiveBuiltinThemeURL(for: theme),
            let values = try? url.resourceValues(forKeys: [.fileSizeKey]) {
             fileSize = values.fileSize
@@ -293,14 +285,6 @@ struct BuiltinThemeCard: View {
                         .foregroundColor(Palette.textSecondary)
                         .lineLimit(1)
                         .truncationMode(.middle)
-                    if let versionLabel = model.bundledThemeVersionLabel(for: theme) {
-                        Text(versionLabel)
-                            .font(.system(.caption2, design: .monospaced).weight(.semibold))
-                            .foregroundColor(model.bundledThemeUpdatedRecords[theme.rawValue] != nil
-                                             ? Palette.green : Palette.textSecondary)
-                            .lineLimit(1)
-                            .accessibilityIdentifier("theme-version-\(theme.rawValue)")
-                    }
                     Text(style.caption)
                         .font(.caption2)
                         .foregroundColor(Palette.textSecondary)
@@ -327,7 +311,6 @@ struct BuiltinThemeCard: View {
                 }
                 .accessibilityLabel("\(theme.title) 主题操作菜单")
             }
-            updateArea
             AppButton(title: "演示视频",
                       icon: "play.fill",
                       tone: .accent,
@@ -396,115 +379,6 @@ struct BuiltinThemeCard: View {
             RoundedRectangle(cornerRadius: Layout.slotRadius, style: .continuous)
                 .stroke(Palette.toneB.opacity(0.30), lineWidth: 1)
         )
-    }
-
-    @ViewBuilder
-    private var updateArea: some View {
-        switch model.bundledThemeUpdateState(for: theme) {
-        case .available(let manifest):
-            Button {
-                model.triggerBundledThemeUpdate(for: theme)
-            } label: {
-                HStack(spacing: 8) {
-                    StatusBadge(text: "更新可用",
-                                icon: "arrow.down.circle.fill",
-                                color: Palette.green,
-                                filled: true)
-                    Text("v\(manifest.version) · \(FileSizeText.format(manifest.size)) · 点击更新")
-                        .font(.caption2.weight(.semibold))
-                        .foregroundColor(Palette.green)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.8)
-                    Spacer(minLength: 0)
-                    Image(systemName: "arrow.down.circle")
-                        .font(.footnote.weight(.semibold))
-                        .foregroundColor(Palette.green)
-                }
-                .padding(10)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(RoundedRectangle(cornerRadius: Layout.innerRadius, style: .continuous)
-                    .fill(Palette.green.opacity(0.10)))
-                .overlay(RoundedRectangle(cornerRadius: Layout.innerRadius, style: .continuous)
-                    .stroke(Palette.green.opacity(0.38), lineWidth: 1))
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(PressableButtonStyle())
-            .accessibilityIdentifier("theme-update-badge-\(theme.rawValue)")
-            .accessibilityLabel("\(theme.title) 更新可用 v\(manifest.version)，点击下载更新")
-        case .downloading(let manifest, let route, let progress),
-             .verifying(let manifest, let route, let progress):
-            InsetPanel(tint: Palette.green) {
-                VStack(alignment: .leading, spacing: 6) {
-                    HStack(spacing: 8) {
-                        ProgressView()
-                            .progressViewStyle(CircularProgressViewStyle(tint: Palette.green))
-                            .scaleEffect(0.75)
-                        Text(updateProgressTitle(manifest: manifest, verifying: model.bundledThemeUpdateState(for: theme).isVerifying))
-                            .font(.footnote.weight(.semibold))
-                            .foregroundColor(Palette.text)
-                        Spacer(minLength: 0)
-                        if let fraction = progress?.fraction {
-                            Text("\(Int((fraction * 100).rounded()))%")
-                                .font(.system(.caption, design: .monospaced).weight(.semibold))
-                                .foregroundColor(Palette.green)
-                        }
-                    }
-                    if let fraction = progress?.fraction {
-                        ProgressView(value: fraction)
-                            .tint(Palette.green)
-                            .accessibilityValue("\(Int((fraction * 100).rounded()))%")
-                    } else {
-                        ProgressView()
-                            .progressViewStyle(.linear)
-                            .tint(Palette.green)
-                    }
-                    Text("线路 \(route.title)" + (progress.map { " · \(FileSizeText.format($0.received)) / \(FileSizeText.format($0.total ?? manifest.size))" } ?? ""))
-                        .font(.caption2)
-                        .foregroundColor(Palette.textSecondary)
-                }
-            }
-            .accessibilityIdentifier("theme-update-progress-\(theme.rawValue)")
-        case .failed(let message):
-            HStack(alignment: .top, spacing: 8) {
-                Image(systemName: "exclamationmark.triangle.fill")
-                    .font(.caption)
-                    .foregroundColor(Palette.red)
-                    .padding(.top, 1)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("主题更新失败")
-                        .font(.caption.weight(.semibold))
-                        .foregroundColor(Palette.red)
-                    Text(message)
-                        .font(.caption2)
-                        .foregroundColor(Palette.textSecondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                Spacer(minLength: 0)
-            }
-            .padding(10)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(RoundedRectangle(cornerRadius: Layout.innerRadius, style: .continuous).fill(Palette.red.opacity(0.08)))
-            .overlay(RoundedRectangle(cornerRadius: Layout.innerRadius, style: .continuous).stroke(Palette.red.opacity(0.30), lineWidth: 1))
-            .accessibilityIdentifier("theme-update-failed-\(theme.rawValue)")
-        case .updated(let manifest, _):
-            HStack(spacing: 6) {
-                Image(systemName: "checkmark.circle.fill")
-                    .font(.caption.weight(.semibold))
-                    .foregroundColor(Palette.green)
-                Text("已更新到 v\(manifest.version)（沙盒副本生效，内置副本保留为回退）")
-                    .font(.caption2.weight(.semibold))
-                    .foregroundColor(Palette.green)
-                    .fixedSize(horizontal: false, vertical: true)
-                Spacer(minLength: 0)
-            }
-            .accessibilityIdentifier("theme-updated-\(theme.rawValue)")
-        case .idle, .checking, .upToDate, .checkFailed:
-            EmptyView()
-        }
-    }
-
-    private func updateProgressTitle(manifest: BundledThemeManifest, verifying: Bool) -> String {
-        verifying ? "正在校验 SHA-256 / NTM · v\(manifest.version)" : "正在下载主题更新 v\(manifest.version)"
     }
 
     private var fileLine: String {

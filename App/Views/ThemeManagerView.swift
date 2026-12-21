@@ -57,6 +57,7 @@ struct ThemeManagerView: View {
     @State private var fileSheet: ThemeFileSheet?
     @State private var validatingFileID: String?
     @State private var comparePickerRequest: ComparePickerRequest?
+    @State private var showThemeMarket = UIDemo.marketDemoOpen
 
     private var hasHost: Bool {
         !model.tftIP.trimmingCharacters(in: .whitespaces).isEmpty
@@ -157,6 +158,9 @@ struct ThemeManagerView: View {
         .sheet(isPresented: $model.showTelemetryCenter) {
             TelemetryRecordingsView(pipeline: model.telemetryPipeline)
         }
+        .sheet(isPresented: $showThemeMarket) {
+            ThemeMarketView()
+        }
         .sheet(isPresented: $showThemePicker) {
             DocumentPicker(
                 onPick: { url in
@@ -252,6 +256,37 @@ struct ThemeManagerView: View {
                 }
                 .buttonStyle(PressableButtonStyle())
                 .accessibilityLabel("主题分享二维码与扫码")
+                .cardRow()
+
+                Button {
+                    showThemeMarket = true
+                } label: {
+                    HStack(spacing: 10) {
+                        Image(systemName: "storefront.fill")
+                            .font(.footnote.weight(.semibold))
+                            .foregroundColor(Palette.toneB)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("主题市场 · 社区主题")
+                                .font(.footnote.weight(.semibold))
+                                .foregroundColor(Palette.text)
+                            Text("浏览社区主题，模拟器预览后导入或一键刷入；也可 PR 提交你的主题上架")
+                                .font(.caption2)
+                                .foregroundColor(Palette.textSecondary)
+                                .lineLimit(2)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        Spacer(minLength: 4)
+                        Image(systemName: "chevron.right")
+                            .font(.caption.weight(.semibold))
+                            .foregroundColor(Palette.textSecondary)
+                    }
+                    .padding(12)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(RoundedRectangle(cornerRadius: Layout.innerRadius, style: .continuous).fill(Palette.surface))
+                    .overlay(RoundedRectangle(cornerRadius: Layout.innerRadius, style: .continuous).stroke(Palette.border, lineWidth: 1))
+                }
+                .buttonStyle(PressableButtonStyle())
+                .accessibilityLabel("主题市场")
                 .cardRow()
 
                 Button {

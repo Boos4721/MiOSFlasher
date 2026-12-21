@@ -1,0 +1,14 @@
+{
+  "id": "pure_minimal",
+  "name": "简约 · Pure Minimal",
+  "author": "Boos4721",
+  "description": "极简仪表主题：大数字车速、C/F 档位档案、主副色调自定义、日夜双色（跟随车辆）、mac 风格自动隐藏 Dock、行程能耗与双态来电页。",
+  "version": "20261221-759008",
+  "size": 759008,
+  "sha256": "7c0b752ea60c4418ece1fd033f88887f4925af4495a48aaecfd826fadc10ff54",
+  "crc32": "0x1025abc5",
+  "preview": "pure_minimal/preview.png",
+  "download": "pure_minimal/pure_minimal.ntm",
+  "firmware": "1.6.2",
+  "license": "MIT"
+}
