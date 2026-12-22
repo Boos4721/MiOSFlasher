@@ -708,7 +708,7 @@ struct WifiCard: View {
                             .font(.footnote.weight(.semibold))
                             .foregroundColor(Palette.text)
                         Text(model.autoJoinHotspotAfterRead
-                             ? "默认开启：读取成功后自动加入车机热点并验证连通，无需二次确认。"
+                             ? "默认开启：配对/认证成功后自动读取 Wi-Fi 参数并加入车机热点验证连通，无需手动点读取。"
                              : "已关闭：读取参数后需手动点「加入热点」或到系统 Wi-Fi 设置连接。")
                             .font(.caption2)
                             .foregroundColor(Palette.textSecondary)
@@ -920,6 +920,8 @@ struct OtaCard: View {
     @Binding var showFirmwarePicker: Bool
     /// 待确认下载的固件版本（点下载先弹确认，防误触直接下 4 MB 并覆盖已载入包）。
     @State private var pendingFirmwareDownload: FirmwareCatalogEntry?
+    /// 固件版本（降级回退）列表默认折叠，点标题行展开；下载进行中自动展开显示进度。
+    @State private var firmwareVersionsExpanded = UIDemo.firmwareVersionsDemoExpanded
 
     private var choiceTitle: String {
         switch model.firmwareChoice {
@@ -963,15 +965,45 @@ struct OtaCard: View {
 
             InsetPanel {
                 VStack(alignment: .leading, spacing: 6) {
-                    Label("固件版本（降级回退）", systemImage: "clock.arrow.circlepath")
-                        .font(.footnote.weight(.semibold))
-                        .foregroundColor(Palette.toneA)
-                    Text("经代理线路加速下载上游固件包（失败自动切换线路），校验大小与 D2X5 结构后载入。降级到旧版本会缺少新寄存器（如 EXT199 原始档位），新主题部分功能回退；回原厂请选择「原厂 2.5.15 回滚包」。")
-                        .font(.caption)
-                        .foregroundColor(Palette.textSecondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                    ForEach(FirmwareCatalog.entries) { entry in
-                        firmwareVersionRow(entry)
+                    Button {
+                        withAnimation(.easeInOut(duration: 0.25)) {
+                            firmwareVersionsExpanded.toggle()
+                        }
+                    } label: {
+                        HStack(spacing: 8) {
+                            Label("固件版本（降级回退）", systemImage: "clock.arrow.circlepath")
+                                .font(.footnote.weight(.semibold))
+                                .foregroundColor(Palette.toneA)
+                            Spacer()
+                            if case .done(let loadedTag) = model.firmwareDownloadState {
+                                firmwareBadge("当前已载入 \(loadedTag)", color: Palette.green)
+                            }
+                            Text(firmwareVersionsExpanded ? "收起" : "展开")
+                                .font(.caption.weight(.semibold))
+                                .foregroundColor(Palette.toneA)
+                            Image(systemName: "chevron.down")
+                                .font(.caption.weight(.bold))
+                                .foregroundColor(Palette.toneA)
+                                .rotationEffect(.degrees(firmwareVersionsExpanded ? 180 : 0))
+                        }
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(firmwareVersionsExpanded ? "收起固件版本列表" : "展开固件版本列表")
+
+                    if firmwareVersionsExpanded || model.firmwareDownloadState?.isBusy == true {
+                        Text("经代理线路加速下载上游固件包（失败自动切换线路），校验大小与 D2X5 结构后载入。降级到旧版本会缺少新寄存器（如 EXT199 原始档位），新主题部分功能回退；回原厂请选择「原厂 2.5.15 回滚包」。")
+                            .font(.caption)
+                            .foregroundColor(Palette.textSecondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                        ForEach(FirmwareCatalog.entries) { entry in
+                            firmwareVersionRow(entry)
+                        }
+                    } else {
+                        Text("v\(FirmwareCatalog.bundledVersion)（内置）起共 \(FirmwareCatalog.entries.count) 个版本，点「展开」查看并下载降级回退包。")
+                            .font(.caption)
+                            .foregroundColor(Palette.textSecondary)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
                 }
             }
@@ -1053,10 +1085,9 @@ struct OtaCard: View {
                     Label("刷机须知", systemImage: "exclamationmark.triangle.fill")
                         .font(.footnote.weight(.semibold))
                         .foregroundColor(Palette.amber)
-                    warningRow("仅 TFT 版本 2.5.15 (0x025F) 可刷；版本不符请先用官方 App 升级")
-                    warningRow("非 2.5.15 头的固件包（如 fwVer=0x0002050C）允许刷写，但会强警告并要求二次确认；QEMU_ONLY 等文件名另有提示")
+                    warningRow("仅 TFT 版本 2.5.15 (0x025F) 可刷，版本不符请先用官方 App 升级")
                     warningRow("刷写中保持仪表供电，切勿断电或远离热点")
-                    warningRow("完成后仪表自动重启并校验 A/B 分区（30–60 秒）")
+                    warningRow("完成后仪表自动重启并校验 A/B 分区（约 30–60 秒）")
                     warningRow("回滚请选择「原厂 2.5.15 回滚包」，流程完全一致")
                     warningRow("本版支持 mios-tft \(AppModel.firmwareReleaseLabel)：蓝牙音量守卫与 NTM1 音量接口 (EXT 136..139)、独立倒车寄存器 (EXT 198)、原始档位寄存器 (EXT 199，E/C/F/D/S 全档位)、天气预报寄存器 (EXT 280..284)、通话状态寄存器 (EXT 285..286)，向后兼容旧主题")
                 }

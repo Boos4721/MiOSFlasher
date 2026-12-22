@@ -1363,6 +1363,7 @@ final class AppModel: ObservableObject {
                 self.keyStore.save(identifier: identity.serial, key: key)
                 self.savedKeyCount = self.keyStore.count()
                 self.log("临时配对成功，密钥已保存到钥匙串")
+                self.scheduleAutoHotspotAfterPairing()
             } catch {
                 self.busy = false
                 self.endOperation(.connecting)
@@ -1412,6 +1413,32 @@ final class AppModel: ObservableObject {
         autoHotspotChainAttempted = true
         log("[热点] 已认证，自动读取车机 Wi-Fi 参数并连接热点（无需手动点）...")
         readWifiInfo()
+    }
+
+    /// 配对成功后自动读 Wi-Fi 参数并加入热点，不用手动点「通过蓝牙读取车机 Wi-Fi 参数」。
+    /// 等认证回调与版本探测结束（操作互斥锁释放）后触发；不受每轮认证一次限制。
+    private func scheduleAutoHotspotAfterPairing() {
+        autoHotspotChainAttempted = false
+        Task {
+            for _ in 0..<40 {
+                if authenticated, operation == .idle, !wifiBusy { break }
+                try? await Task.sleep(nanoseconds: 500_000_000)
+            }
+            guard authenticated, operation == .idle, !wifiBusy else { return }
+            guard ScanAutoHotspotPolicy.shouldAutoReadWifiAfterPairing(
+                autoJoinEnabled: autoJoinHotspotAfterRead,
+                pipelineRunning: pipelineMachine.isRunning,
+                pendingPostFlashVerify: pendingPostFlashVerify,
+                hotspotStage: hotspotMachine.stage) else {
+                if !autoJoinHotspotAfterRead {
+                    log("[热点] 配对成功；「读取后自动连接热点」已关闭，等待手动读取 Wi-Fi 参数")
+                }
+                return
+            }
+            autoHotspotChainAttempted = true
+            log("[热点] 配对成功，自动读取车机 Wi-Fi 参数并加入热点（无需手动点读取）...")
+            readWifiInfo()
+        }
     }
 
     private func handleDisconnected(_ reason: String) {

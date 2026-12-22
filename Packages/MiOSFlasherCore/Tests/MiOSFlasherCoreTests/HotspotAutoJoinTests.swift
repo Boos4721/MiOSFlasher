@@ -220,4 +220,29 @@ final class HotspotAutoJoinTests: XCTestCase {
             autoJoinEnabled: true, pipelineRunning: false, pendingPostFlashVerify: false,
             alreadyAttempted: false, hotspotStage: .ready))
     }
+
+    func testPairingAutoHotspotPolicy() {
+        // 配对成功即自动读 Wi-Fi→加入热点：空闲/已读参数/失败/等待手动都重新自动走
+        for stage in [HotspotAutoJoinStage.idle, .parametersRead, .fallback, .failed] {
+            XCTAssertTrue(ScanAutoHotspotPolicy.shouldAutoReadWifiAfterPairing(
+                autoJoinEnabled: true, pipelineRunning: false,
+                pendingPostFlashVerify: false, hotspotStage: stage), "stage=\(stage)")
+        }
+        // 正在连接/验证/已就绪不重复触发
+        for stage in [HotspotAutoJoinStage.connecting, .verifying, .ready] {
+            XCTAssertFalse(ScanAutoHotspotPolicy.shouldAutoReadWifiAfterPairing(
+                autoJoinEnabled: true, pipelineRunning: false,
+                pendingPostFlashVerify: false, hotspotStage: stage), "stage=\(stage)")
+        }
+        // 开关关/流水线/刷后核对不抢占
+        XCTAssertFalse(ScanAutoHotspotPolicy.shouldAutoReadWifiAfterPairing(
+            autoJoinEnabled: false, pipelineRunning: false,
+            pendingPostFlashVerify: false, hotspotStage: .idle))
+        XCTAssertFalse(ScanAutoHotspotPolicy.shouldAutoReadWifiAfterPairing(
+            autoJoinEnabled: true, pipelineRunning: true,
+            pendingPostFlashVerify: false, hotspotStage: .idle))
+        XCTAssertFalse(ScanAutoHotspotPolicy.shouldAutoReadWifiAfterPairing(
+            autoJoinEnabled: true, pipelineRunning: false,
+            pendingPostFlashVerify: true, hotspotStage: .idle))
+    }
 }

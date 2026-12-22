@@ -156,6 +156,15 @@ enum UIDemo {
         #endif
     }
 
+    /// 截图演示：`MIOS_UI_DEMO_FIRMWARE_VERSIONS=expanded` 时降级版本列表初始展开（仅 DEBUG）。
+    static var firmwareVersionsDemoExpanded: Bool {
+        #if DEBUG
+        return ProcessInfo.processInfo.environment["MIOS_UI_DEMO_FIRMWARE_VERSIONS"] == "expanded"
+        #else
+        return false
+        #endif
+    }
+
     /// 演示用：自动弹出校验详情（"valid" / "invalid"），仅 DEBUG 生效。
     static var initialValidationDetail: String? {
         #if DEBUG
@@ -445,17 +454,21 @@ enum UIDemo {
             model.localThemeFiles = demoLocalThemeFiles()
         }
 
+        // 演示降级条目从目录派生（首个降级版本），不写死版本号字面量。
+        let demoDowngrade = FirmwareCatalog.entries.first(where: { $0.isDowngrade })
         switch ProcessInfo.processInfo.environment["MIOS_UI_DEMO_STATE"] {
         case "firmware_downloading":
-            model.firmwareDownloadState = .downloading(tag: "v1.6.2", route: .ghProxyCom,
-                                                       received: 2_600_000, total: 4_160_624,
+            model.firmwareDownloadState = .downloading(tag: demoDowngrade?.tag ?? "",
+                                                       route: .ghProxyCom,
+                                                       received: 2_600_000,
+                                                       total: demoDowngrade?.size ?? 0,
                                                        bytesPerSecond: 1_150_000)
         case "firmware_done":
-            model.firmwareDownloadState = .done(tag: "v1.6.2")
-            model.importedFirmwareName = "mios-tft_v1.6.2.bin"
+            model.firmwareDownloadState = .done(tag: demoDowngrade?.tag ?? "")
+            model.importedFirmwareName = demoDowngrade?.assetName
             model.firmwareChoice = .custom
         case "firmware_failed":
-            model.firmwareDownloadState = .failed(tag: "v1.6.2", message: "HTTP 502")
+            model.firmwareDownloadState = .failed(tag: demoDowngrade?.tag ?? "", message: "HTTP 502")
         case "flashing":
             model.flashing = true
             model.flashFailed = false

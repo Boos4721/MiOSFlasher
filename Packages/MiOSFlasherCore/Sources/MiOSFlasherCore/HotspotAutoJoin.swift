@@ -131,6 +131,25 @@ public enum ScanAutoHotspotPolicy {
         }
         return hotspotStage == .idle
     }
+
+    /// 临时配对成功后是否自动继续「读 Wi-Fi 参数→加入热点」。
+    /// 配对是用户刚明确完成的操作，不受「每轮认证只触发一次」限制，
+    /// 热点处于已读参数/失败/等待手动时也重新自动走一遍；
+    /// 正在连接/验证/已就绪则不重复触发。流水线/刷后核对期间仍不抢占。
+    public static func shouldAutoReadWifiAfterPairing(autoJoinEnabled: Bool,
+                                                      pipelineRunning: Bool,
+                                                      pendingPostFlashVerify: Bool,
+                                                      hotspotStage: HotspotAutoJoinStage) -> Bool {
+        guard autoJoinEnabled, !pipelineRunning, !pendingPostFlashVerify else {
+            return false
+        }
+        switch hotspotStage {
+        case .idle, .parametersRead, .fallback, .failed:
+            return true
+        case .connecting, .verifying, .ready:
+            return false
+        }
+    }
 }
 
 public enum HotspotAutoJoinStage: Equatable, Sendable {
