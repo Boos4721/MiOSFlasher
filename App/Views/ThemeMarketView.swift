@@ -28,10 +28,11 @@ struct ThemeMarketView: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .navigationBarLeading) {
-                    Button("关闭") { dismiss() }
+                    Button("关闭") { Haptics.selection(); dismiss() }
                 }
                 ToolbarItem(placement: .navigationBarTrailing) {
                     Button {
+                        Haptics.light()
                         model.refreshThemeMarketIndex(force: true)
                     } label: {
                         Image(systemName: "arrow.clockwise")
@@ -42,45 +43,19 @@ struct ThemeMarketView: View {
             }
             .sheet(item: $selectedEntry) { entry in
                 ThemeMarketDetailView(entry: entry)
+                    .appSheetPresentation()
             }
         }
         .onAppear { model.openThemeMarket() }
     }
 
     private var searchBar: some View {
-        HStack(spacing: 8) {
-            Image(systemName: "magnifyingglass")
-                .font(.footnote.weight(.semibold))
-                .foregroundColor(Palette.textSecondary)
-            TextField("搜索主题名称、作者或简介", text: $searchText)
-                .font(.subheadline)
-                .foregroundColor(Palette.text)
-                .autocorrectionDisabled()
-                .textInputAutocapitalization(.never)
-                .submitLabel(.search)
-                .accessibilityLabel("搜索市场主题")
-            if !searchText.isEmpty {
-                Button {
-                    searchText = ""
-                } label: {
-                    Image(systemName: "xmark.circle.fill")
-                        .font(.footnote)
-                        .foregroundColor(Palette.textSecondary)
-                        .frame(width: 32, height: 32)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(PressableButtonStyle())
-                .accessibilityLabel("清除搜索")
-            }
-        }
-        .padding(.leading, 12)
-        .padding(.trailing, searchText.isEmpty ? 12 : 4)
-        .padding(.vertical, 7)
-        .background(RoundedRectangle(cornerRadius: Layout.innerRadius, style: .continuous).fill(Palette.surface))
-        .overlay(RoundedRectangle(cornerRadius: Layout.innerRadius, style: .continuous).stroke(Palette.border, lineWidth: 1))
-        .padding(.horizontal, Layout.screenPadding)
-        .padding(.top, 10)
-        .padding(.bottom, 4)
+        AppSearchField(placeholder: "搜索主题名称、作者或简介",
+                       text: $searchText,
+                       accessibilityLabel: "搜索市场主题")
+            .padding(.horizontal, Layout.screenPadding)
+            .padding(.top, 10)
+            .padding(.bottom, 4)
     }
 
     @ViewBuilder
@@ -150,7 +125,10 @@ struct ThemeMarketView: View {
             }
         }
         .listStyle(.plain)
+        .appScrollDismissKeyboard()
+        .animation(.easeInOut(duration: 0.22), value: filteredEntries.map(\.id))
         .refreshable {
+            Haptics.light()
             model.refreshThemeMarketIndex(force: true)
         }
     }

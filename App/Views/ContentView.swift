@@ -88,6 +88,9 @@ struct ContentView: View {
         } message: {
             Text(model.flashGuardBackConfirmation ?? "")
         }
+        .onChange(of: selectedTab) { _ in
+            Haptics.selection()
+        }
         .onChange(of: scenePhase) { phase in
             model.handleScenePhaseChange(isActive: phase == .active)
         }
@@ -108,24 +111,30 @@ struct ContentView: View {
         }
         .sheet(item: $model.healthCheckRequest) { request in
             ThemeHealthCheckView(request: request)
+                .appSheetPresentation()
                 .onDisappear { model.closeHealthCheck() }
         }
         .sheet(item: $model.vehicleHealthCheckRequest) { request in
             VehicleHealthCheckView(request: request)
+                .appSheetPresentation()
         }
         .sheet(isPresented: $model.showVehicleStatus) {
             VehicleStatusView(onGoConnect: { selectedTab = .flash })
+                .appSheetPresentation()
         }
         .sheet(item: $model.tourExportRequest) { request in
             TourVideoExportView(themeName: request.themeName,
                                 themeData: request.data,
                                 onCancel: { model.closeTourExport() })
+                .appSheetPresentation()
         }
         .sheet(item: $model.shareSheetRequest) { mode in
             ThemeShareSheet(mode: mode)
+                .appSheetPresentation()
         }
         .sheet(item: $model.appUpdatePrompt) { prompt in
             AppUpdateSheet(prompt: prompt)
+                .appSheetPresentation()
         }
     }
 
@@ -147,6 +156,10 @@ struct ContentView: View {
 struct StatusHeaderView: View {
     @EnvironmentObject private var model: AppModel
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var pulsing = false
+
+    private var isActive: Bool { model.scanning || model.busy }
 
     private var tone: Color {
         if !model.bluetoothReady && model.identity == nil && !model.scanning && !model.busy {
@@ -256,14 +269,30 @@ struct StatusHeaderView: View {
             Circle()
                 .fill(tone)
                 .frame(width: 9, height: 9)
+                .scaleEffect(pulsing && isActive && !reduceMotion ? 1.45 : 1)
+                .opacity(pulsing && isActive && !reduceMotion ? 0.55 : 1)
         }
         .accessibilityHidden(true)
+        .onAppear { updatePulse() }
+        .onChange(of: isActive) { _ in updatePulse() }
+    }
+
+    private func updatePulse() {
+        if isActive && !reduceMotion {
+            pulsing = false
+            withAnimation(.easeInOut(duration: 0.85).repeatForever(autoreverses: true)) {
+                pulsing = true
+            }
+        } else {
+            withAnimation(.easeOut(duration: 0.2)) { pulsing = false }
+        }
     }
 
     private var titleBlock: some View {
         VStack(alignment: .leading, spacing: 2) {
             Text(titleText)
                 .font(.subheadline.weight(.semibold))
+                .animation(.easeOut(duration: 0.2), value: titleText)
                 .foregroundColor(Palette.text)
                 .lineLimit(dynamicTypeSize.isAccessibilitySize ? 3 : 2)
                 .fixedSize(horizontal: false, vertical: true)

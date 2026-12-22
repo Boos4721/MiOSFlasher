@@ -55,7 +55,9 @@ struct VehicleStatusView: View {
                 .padding(Layout.screenPadding)
                 .padding(.bottom, 16)
             }
+            .appScrollDismissKeyboard()
             .refreshable {
+                Haptics.light()
                 await model.refreshVehicleStatusAndWait()
             }
             .onAppear {

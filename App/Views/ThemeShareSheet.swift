@@ -182,6 +182,7 @@ struct ThemeShareSheet: View {
         HStack(spacing: 6) {
             ForEach(ShareTab.allCases) { tab in
                 Button {
+                    Haptics.selection()
                     withAnimation(.easeOut(duration: 0.15)) { shareTab = tab }
                 } label: {
                     HStack(spacing: 4) {

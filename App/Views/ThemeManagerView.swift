@@ -137,6 +137,7 @@ struct ThemeManagerView: View {
                                                  set: { if !$0 { pendingDeletion = nil } }),
                             titleVisibility: .visible) {
             Button("删除", role: .destructive) {
+                Haptics.warning()
                 guard let target = pendingDeletion else { return }
                 switch target {
                 case .slot(let slot): model.deleteSlot(slot.slot)
@@ -154,12 +155,15 @@ struct ThemeManagerView: View {
                 comparePickerRequest = nil
                 model.openCompareSimulator(themeA: request.source, themeB: picked)
             }
+            .appSheetPresentation()
         }
         .sheet(isPresented: $model.showTelemetryCenter) {
             TelemetryRecordingsView(pipeline: model.telemetryPipeline)
+                .appSheetPresentation()
         }
         .sheet(isPresented: $showThemeMarket) {
             ThemeMarketView()
+                .appSheetPresentation()
         }
         .sheet(isPresented: $showThemePicker) {
             DocumentPicker(
@@ -176,39 +180,12 @@ struct ThemeManagerView: View {
     }
 
     private var searchBar: some View {
-        HStack(spacing: 8) {
-            Image(systemName: "magnifyingglass")
-                .font(.footnote.weight(.semibold))
-                .foregroundColor(Palette.textSecondary)
-            TextField("搜索主题名称、slug 或槽位", text: $searchText)
-                .font(.subheadline)
-                .foregroundColor(Palette.text)
-                .autocorrectionDisabled()
-                .textInputAutocapitalization(.never)
-                .submitLabel(.search)
-                .accessibilityLabel("搜索主题")
-            if !searchText.isEmpty {
-                Button {
-                    searchText = ""
-                } label: {
-                    Image(systemName: "xmark.circle.fill")
-                        .font(.footnote)
-                        .foregroundColor(Palette.textSecondary)
-                        .frame(width: 32, height: 32)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(PressableButtonStyle())
-                .accessibilityLabel("清除搜索")
-            }
-        }
-        .padding(.leading, 12)
-        .padding(.trailing, searchText.isEmpty ? 12 : 4)
-        .padding(.vertical, 7)
-        .background(RoundedRectangle(cornerRadius: Layout.innerRadius, style: .continuous).fill(Palette.surface))
-        .overlay(RoundedRectangle(cornerRadius: Layout.innerRadius, style: .continuous).stroke(Palette.border, lineWidth: 1))
-        .padding(.horizontal, Layout.screenPadding)
-        .padding(.top, 10)
-        .padding(.bottom, 4)
+        AppSearchField(placeholder: "搜索主题名称、slug 或槽位",
+                       text: $searchText,
+                       accessibilityLabel: "搜索主题")
+            .padding(.horizontal, Layout.screenPadding)
+            .padding(.top, 10)
+            .padding(.bottom, 4)
     }
 
     private var emptyCatalogMessage: String {
@@ -471,13 +448,16 @@ struct ThemeManagerView: View {
               }
             }
             .background(Palette.bg)
+            .appScrollDismissKeyboard()
             .refreshable {
                 await model.refreshCatalogAndWait()
+                Haptics.success()
             }
             .sheet(item: $fileSheet) { sheet in
                 switch sheet {
                 case .detail(let entry):
                     ThemeValidationDetailView(entry: entry)
+                        .appSheetPresentation()
                 case .share(let entry):
                     ShareSheet(items: [entry.url])
                 }

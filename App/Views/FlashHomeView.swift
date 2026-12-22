@@ -17,12 +17,16 @@ struct FlashHomeView: View {
                         FlashGuardBanner()
                             .id("flash-guard")
                         FlashPipelineCard()
+                            .cardEntrance(index: 0)
                             .id("pipeline")
                         ConnectionCard()
+                            .cardEntrance(index: 1)
                             .id("connection")
                         WifiCard()
+                            .cardEntrance(index: 2)
                             .id("wifi")
                         OtaCard(showFirmwarePicker: $showFirmwarePicker)
+                            .cardEntrance(index: 3)
                             .id("ota")
                         Color.clear
                             .frame(height: 1)
@@ -32,6 +36,7 @@ struct FlashHomeView: View {
                     .padding(.top, 14)
                     .padding(.bottom, Layout.tabBarClearance)
                 }
+                .appScrollDismissKeyboard()
                 .onAppear {
                     if let anchor = UIDemo.initialFlashScrollAnchor {
                         DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
@@ -191,6 +196,8 @@ struct FlashPipelineCard: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(RoundedRectangle(cornerRadius: Layout.innerRadius, style: .continuous).fill(Palette.surfaceInset))
         .overlay(RoundedRectangle(cornerRadius: Layout.innerRadius, style: .continuous).stroke(Palette.border, lineWidth: 1))
+        .animation(.easeInOut(duration: 0.25), value: model.pipelineStage)
+        .animation(.easeInOut(duration: 0.25), value: model.pipelineFinished)
         .accessibilityElement(children: .combine)
         .accessibilityLabel("一键刷机阶段：\(model.pipelineStage?.title ?? (model.pipelineFinished ? "已完成" : "待命"))")
     }

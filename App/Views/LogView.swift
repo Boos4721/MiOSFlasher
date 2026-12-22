@@ -20,6 +20,8 @@ struct LogScreen: View {
     @EnvironmentObject private var model: AppModel
     @State private var exportItem: LogExportItem?
     @State private var section: LogSection = UIDemo.initialLogSection
+    @State private var copiedAll = false
+    @State private var confirmClear = false
 
     var body: some View {
         ZStack {
@@ -38,6 +40,18 @@ struct LogScreen: View {
             .padding(.horizontal, Layout.screenPadding)
             .padding(.top, 12)
             .padding(.bottom, Layout.tabBarClearance)
+        }
+        .onChange(of: section) { _ in Haptics.selection() }
+        .confirmationDialog("清空全部运行日志？",
+                            isPresented: $confirmClear,
+                            titleVisibility: .visible) {
+            Button("清空", role: .destructive) {
+                Haptics.warning()
+                model.clearLog()
+            }
+            Button("取消", role: .cancel) {}
+        } message: {
+            Text("共 \(model.logs.count) 条，清空后不可恢复；需要留存请先导出。")
         }
         .sheet(item: $exportItem) { item in
             ShareSheet(items: [item.url])
@@ -85,6 +99,7 @@ struct LogScreen: View {
                     .font(.headline)
                     .foregroundColor(Palette.text)
                 Text("共 \(model.logs.count) 条 · 自动滚动")
+                    .animation(.easeOut(duration: 0.2), value: model.logs.count)
                     .font(.caption)
                     .foregroundColor(Palette.textSecondary)
             }
@@ -92,8 +107,16 @@ struct LogScreen: View {
     }
 
     private func copyButton(expand: Bool) -> some View {
-        AppButton(title: "复制全部", icon: "doc.on.doc", tone: .neutral, compact: true, expand: expand) {
+        AppButton(title: copiedAll ? "已复制" : "复制全部",
+                  icon: copiedAll ? "checkmark" : "doc.on.doc",
+                  tone: copiedAll ? .success : .neutral, compact: true, expand: expand,
+                  disabled: model.logs.isEmpty) {
             UIPasteboard.general.string = model.logExportText()
+            Haptics.success()
+            withAnimation(.spring(response: 0.3, dampingFraction: 0.7)) { copiedAll = true }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.4) {
+                withAnimation(.easeOut(duration: 0.2)) { copiedAll = false }
+            }
         }
     }
 
@@ -110,7 +133,7 @@ struct LogScreen: View {
     private func clearButton(expand: Bool) -> some View {
         AppButton(title: "清空", icon: "trash", tone: .danger, compact: true, expand: expand,
                   disabled: model.logs.isEmpty) {
-            model.clearLog()
+            confirmClear = true
         }
     }
 

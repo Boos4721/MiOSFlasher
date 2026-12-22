@@ -90,36 +90,10 @@ struct LocalThemeFilesToolbarCard: View {
     }
 
     private var searchField: some View {
-        HStack(spacing: 8) {
-            Image(systemName: "magnifyingglass")
-                .font(.footnote.weight(.semibold))
-                .foregroundColor(Palette.textSecondary)
-            TextField("搜索名称、文件名或 slug", text: $searchText)
-                .font(.subheadline)
-                .foregroundColor(Palette.text)
-                .autocorrectionDisabled()
-                .textInputAutocapitalization(.never)
-                .submitLabel(.search)
-                .accessibilityLabel("搜索本机主题文件")
-            if !searchText.isEmpty {
-                Button {
-                    searchText = ""
-                } label: {
-                    Image(systemName: "xmark.circle.fill")
-                        .font(.footnote)
-                        .foregroundColor(Palette.textSecondary)
-                        .frame(width: 32, height: 32)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(PressableButtonStyle())
-                .accessibilityLabel("清除本机主题文件搜索")
-            }
-        }
-        .padding(.leading, 10)
-        .padding(.trailing, searchText.isEmpty ? 10 : 4)
-        .padding(.vertical, 6)
-        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Palette.surfaceInset))
-        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(Palette.border, lineWidth: 1))
+        AppSearchField(placeholder: "搜索名称、文件名或 slug",
+                       text: $searchText,
+                       accessibilityLabel: "搜索本机主题文件",
+                       inset: true)
     }
 
     private var sortRow: some View {
@@ -130,7 +104,8 @@ struct LocalThemeFilesToolbarCard: View {
             Menu {
                 ForEach(ThemeFileSortOrder.allCases) { order in
                     Button {
-                        sortOrder = order
+                        Haptics.selection()
+                        withAnimation(.easeInOut(duration: 0.2)) { sortOrder = order }
                     } label: {
                         Label(order.title, systemImage: sortOrder == order ? "checkmark" : order.systemImage)
                     }

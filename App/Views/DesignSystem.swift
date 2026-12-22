@@ -123,7 +123,10 @@ struct AppearanceMenuButton: View {
         Menu {
             ForEach(AppAppearance.allCases) { option in
                 Button {
-                    appearanceRaw = option.rawValue
+                    Haptics.selection()
+                    withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) {
+                        appearanceRaw = option.rawValue
+                    }
                 } label: {
                     if appearance == option {
                         Label(option.title, systemImage: "checkmark")
@@ -135,6 +138,8 @@ struct AppearanceMenuButton: View {
         } label: {
             Image(systemName: isDark ? "moon.stars.fill" : "sun.max.fill")
                 .font(.system(size: 13, weight: .semibold))
+                .id(isDark)
+                .transition(.scale(scale: 0.6).combined(with: .opacity))
                 .foregroundColor(isDark ? Palette.toneB : Palette.toneA)
                 .frame(width: 32, height: 32)
                 .background(Circle().fill(Palette.surfaceInset))
@@ -207,10 +212,124 @@ enum FileSizeText {
 
 // MARK: - Button styles
 
+/// 全界面统一触感反馈（build51）：点按/切换/成功/警告都有对应震动，
+/// 系统「触感反馈」关闭时自动无感，不需要额外开关。
+enum Haptics {
+    static func selection() { UISelectionFeedbackGenerator().selectionChanged() }
+    static func light() { UIImpactFeedbackGenerator(style: .light).impactOccurred() }
+    static func medium() { UIImpactFeedbackGenerator(style: .medium).impactOccurred() }
+    static func success() { UINotificationFeedbackGenerator().notificationOccurred(.success) }
+    static func warning() { UINotificationFeedbackGenerator().notificationOccurred(.warning) }
+    static func error() { UINotificationFeedbackGenerator().notificationOccurred(.error) }
+}
+
+/// 全界面统一按压反馈：轻微缩放 + 变淡，松手弹簧回弹。
+/// AppButton / QuickActionTile / 主题卡 / 模拟器按钮共用，按下手感一致。
 struct PressableButtonStyle: ButtonStyle {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .opacity(configuration.isPressed ? 0.72 : 1)
+            .opacity(configuration.isPressed ? 0.78 : 1)
+            .scaleEffect(configuration.isPressed && !reduceMotion ? 0.97 : 1)
+            .animation(.spring(response: 0.28, dampingFraction: 0.72), value: configuration.isPressed)
+    }
+}
+
+/// 统一搜索框：聚焦高亮边框、清除按钮淡入淡出、点清除带触感、键盘「搜索」收起。
+struct AppSearchField: View {
+    let placeholder: String
+    @Binding var text: String
+    var accessibilityLabel: String = "搜索"
+    var inset: Bool = false
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "magnifyingglass")
+                .font(.footnote.weight(.semibold))
+                .foregroundColor(focused ? Palette.toneB : Palette.textSecondary)
+            TextField(placeholder, text: $text)
+                .font(.subheadline)
+                .foregroundColor(Palette.text)
+                .autocorrectionDisabled()
+                .textInputAutocapitalization(.never)
+                .submitLabel(.search)
+                .focused($focused)
+                .onSubmit { focused = false }
+                .accessibilityLabel(accessibilityLabel)
+            if !text.isEmpty {
+                Button {
+                    Haptics.selection()
+                    withAnimation(.easeOut(duration: 0.15)) { text = "" }
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .font(.footnote)
+                        .foregroundColor(Palette.textSecondary)
+                        .frame(width: 32, height: 32)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(PressableButtonStyle())
+                .accessibilityLabel("清除搜索")
+                .transition(.scale(scale: 0.6).combined(with: .opacity))
+            }
+        }
+        .padding(.leading, 12)
+        .padding(.trailing, text.isEmpty ? 12 : 4)
+        .padding(.vertical, 7)
+        .background(RoundedRectangle(cornerRadius: inset ? 10 : Layout.innerRadius, style: .continuous)
+            .fill(inset ? Palette.surfaceInset : Palette.surface))
+        .overlay(RoundedRectangle(cornerRadius: inset ? 10 : Layout.innerRadius, style: .continuous)
+            .stroke(focused ? Palette.toneB.opacity(0.65) : Palette.border, lineWidth: focused ? 1.5 : 1))
+        .animation(.easeOut(duration: 0.18), value: focused)
+        .animation(.easeOut(duration: 0.15), value: text.isEmpty)
+    }
+}
+
+extension View {
+    /// 弹层统一手感：顶部拖拽条 + 大档位（iOS 16+；iOS 15 保持系统默认）。
+    @ViewBuilder
+    func appSheetPresentation() -> some View {
+        if #available(iOS 16.0, *) {
+            self.presentationDetents([.large])
+                .presentationDragIndicator(.visible)
+        } else {
+            self
+        }
+    }
+
+    /// 滚动时交互式收起键盘（iOS 16+；iOS 15 无此 API，保持原样）。
+    @ViewBuilder
+    func appScrollDismissKeyboard() -> some View {
+        if #available(iOS 16.0, *) {
+            self.scrollDismissesKeyboard(.interactively)
+        } else {
+            self
+        }
+    }
+
+    /// 卡片入场：依次淡入上浮；开启「减弱动态效果」时直接显示。
+    func cardEntrance(index: Int = 0) -> some View {
+        modifier(CardEntranceModifier(index: index))
+    }
+}
+
+private struct CardEntranceModifier: ViewModifier {
+    let index: Int
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var appeared = false
+
+    func body(content: Content) -> some View {
+        content
+            .opacity(appeared || reduceMotion ? 1 : 0)
+            .offset(y: appeared || reduceMotion ? 0 : 14)
+            .onAppear {
+                guard !appeared else { return }
+                withAnimation(.spring(response: 0.45, dampingFraction: 0.85)
+                    .delay(Double(index) * 0.06)) {
+                    appeared = true
+                }
+            }
     }
 }
 
@@ -243,7 +362,12 @@ struct AppButton: View {
     let action: () -> Void
 
     var body: some View {
-        Button(action: action) {
+        Button {
+            if tone == .danger { Haptics.warning() }
+            else if filled { Haptics.medium() }
+            else { Haptics.light() }
+            action()
+        } label: {
             HStack(spacing: 6) {
                 if showsProgress {
                     ProgressView()
@@ -306,7 +430,10 @@ struct QuickActionTile: View {
     let action: () -> Void
 
     var body: some View {
-        Button(action: action) {
+        Button {
+            Haptics.light()
+            action()
+        } label: {
             VStack(spacing: 6) {
                 Image(systemName: icon)
                     .font(.system(size: 15, weight: .semibold))
@@ -408,11 +535,16 @@ struct KeyValueRow: View {
             if copyable {
                 Button {
                     UIPasteboard.general.string = value
-                    copied = true
+                    Haptics.success()
+                    withAnimation(.spring(response: 0.3, dampingFraction: 0.7)) { copied = true }
                     UIAccessibility.post(notification: .announcement, argument: "已复制\(key)")
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { copied = false }
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) {
+                        withAnimation(.easeOut(duration: 0.2)) { copied = false }
+                    }
                 } label: {
                     Image(systemName: copied ? "checkmark" : "doc.on.doc")
+                        .id(copied)
+                        .transition(.scale(scale: 0.6).combined(with: .opacity))
                         .font(.system(size: 12, weight: .semibold))
                         .foregroundColor(copied ? Palette.green : Palette.toneB)
                         .frame(width: 32, height: 32)
@@ -766,6 +898,7 @@ struct LocalFileList: View {
                     .foregroundColor(Palette.textSecondary)
                 Spacer()
                 Button {
+                    Haptics.light()
                     model.refreshLocalFiles()
                 } label: {
                     Label("刷新", systemImage: "arrow.clockwise")
@@ -787,6 +920,7 @@ struct LocalFileList: View {
                 VStack(spacing: 6) {
                     ForEach(files) { file in
                         Button {
+                            Haptics.medium()
                             model.importLocalFile(file, asTheme: asTheme)
                         } label: {
                             HStack(spacing: 8) {
