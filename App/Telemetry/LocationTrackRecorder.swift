@@ -41,6 +41,10 @@ final class LocationTrackRecorder: NSObject, ObservableObject, CLLocationManager
     }
 
     func requestPermission() {
+        #if DEBUG
+        // 截图演示时不弹系统定位授权框，遮挡预览画面。
+        if ProcessInfo.processInfo.environment["MIOS_UI_DEMO"] == "1" { return }
+        #endif
         manager.requestWhenInUseAuthorization()
     }
 
@@ -59,6 +63,9 @@ final class LocationTrackRecorder: NSObject, ObservableObject, CLLocationManager
     /// location background mode that setting requires (without it iOS
     /// throws NSInternalInconsistencyException and crashes on toggle).
     private func reapplyAuthorizationPolicy() {
+        #if DEBUG
+        if ProcessInfo.processInfo.environment["MIOS_UI_DEMO"] == "1" { return }
+        #endif
         let decision = BackgroundLocationPolicy.decide(
             authorization: Self.policyAuthorization(for: manager.authorizationStatus),
             backgroundEnabled: backgroundEnabled)

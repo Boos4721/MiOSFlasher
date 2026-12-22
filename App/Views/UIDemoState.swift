@@ -446,6 +446,16 @@ enum UIDemo {
         }
 
         switch ProcessInfo.processInfo.environment["MIOS_UI_DEMO_STATE"] {
+        case "firmware_downloading":
+            model.firmwareDownloadState = .downloading(tag: "v1.6.2", route: .ghProxyCom,
+                                                       received: 2_600_000, total: 4_160_624,
+                                                       bytesPerSecond: 1_150_000)
+        case "firmware_done":
+            model.firmwareDownloadState = .done(tag: "v1.6.2")
+            model.importedFirmwareName = "mios-tft_v1.6.2.bin"
+            model.firmwareChoice = .custom
+        case "firmware_failed":
+            model.firmwareDownloadState = .failed(tag: "v1.6.2", message: "HTTP 502")
         case "flashing":
             model.flashing = true
             model.flashFailed = false

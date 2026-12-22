@@ -19,6 +19,44 @@ public struct FirmwareCatalogEntry: Identifiable, Equatable, Sendable {
     }
 
     public func url(route: AppDownloadRoute) -> URL { route.url(for: downloadURL) }
+
+    /// 人类可读大小，如 "3.97 MB"。
+    public var sizeText: String { FirmwareDownloadFormat.bytes(size) }
+}
+
+/// 固件下载进度文案格式化（纯函数，可单测）。
+public enum FirmwareDownloadFormat {
+    public static func bytes(_ count: Int) -> String {
+        let mb = Double(count) / 1_048_576
+        if mb >= 1 { return String(format: "%.2f MB", mb) }
+        let kb = Double(count) / 1_024
+        if kb >= 1 { return String(format: "%.0f KB", kb) }
+        return "\(count) B"
+    }
+
+    public static func speed(bytesPerSecond: Double) -> String {
+        guard bytesPerSecond > 0 else { return "—" }
+        return bytes(Int(bytesPerSecond)) + "/s"
+    }
+
+    /// 0...1 进度，total 未知（<=0）时返回 nil 表示不确定进度。
+    public static func fraction(received: Int, total: Int) -> Double? {
+        guard total > 0 else { return nil }
+        return min(1, max(0, Double(received) / Double(total)))
+    }
+
+    public static func percent(received: Int, total: Int) -> String {
+        guard let fraction = fraction(received: received, total: total) else { return "…" }
+        return "\(Int((fraction * 100).rounded()))%"
+    }
+
+    /// 剩余时间文案；速度为 0 或已完成返回 nil。
+    public static func eta(received: Int, total: Int, bytesPerSecond: Double) -> String? {
+        guard bytesPerSecond > 0, total > received else { return nil }
+        let seconds = Int((Double(total - received) / bytesPerSecond).rounded())
+        if seconds < 60 { return "约 \(max(1, seconds)) 秒" }
+        return "约 \(seconds / 60) 分 \(seconds % 60) 秒"
+    }
 }
 
 public enum FirmwareCatalog {

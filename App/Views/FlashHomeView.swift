@@ -918,6 +918,8 @@ struct WifiCard: View {
 struct OtaCard: View {
     @EnvironmentObject private var model: AppModel
     @Binding var showFirmwarePicker: Bool
+    /// 待确认下载的固件版本（点下载先弹确认，防误触直接下 4 MB 并覆盖已载入包）。
+    @State private var pendingFirmwareDownload: FirmwareCatalogEntry?
 
     private var choiceTitle: String {
         switch model.firmwareChoice {
@@ -972,6 +974,23 @@ struct OtaCard: View {
                         firmwareVersionRow(entry)
                     }
                 }
+            }
+            .id("firmware-versions")
+            .confirmationDialog(
+                pendingFirmwareDownload.map { "下载并载入 mios-tft \($0.tag)？" } ?? "",
+                isPresented: Binding(get: { pendingFirmwareDownload != nil },
+                                     set: { if !$0 { pendingFirmwareDownload = nil } }),
+                titleVisibility: .visible,
+                presenting: pendingFirmwareDownload
+            ) { entry in
+                Button(entry.isDowngrade ? "确认降级下载" : "下载并载入",
+                       role: entry.isDowngrade ? .destructive : nil) {
+                    pendingFirmwareDownload = nil
+                    model.downloadFirmware(entry)
+                }
+                Button("取消", role: .cancel) { pendingFirmwareDownload = nil }
+            } message: { entry in
+                Text(firmwareDownloadConfirmMessage(entry))
             }
 
             InsetPanel {
@@ -1045,37 +1064,125 @@ struct OtaCard: View {
         }
     }
 
+    private func firmwareDownloadConfirmMessage(_ entry: FirmwareCatalogEntry) -> String {
+        var lines = ["大小 \(entry.sizeText)（\(entry.size) B），经代理线路下载，失败自动切换线路；校验大小与 D2X5 结构后载入为当前包，不会直接刷机。"]
+        if entry.isDowngrade {
+            lines.append("这是降级回退：内置为 v\(FirmwareCatalog.bundledVersion)，旧固件缺少新寄存器（如 EXT199 原始档位），新主题部分功能会回退。")
+        }
+        if entry.isBundled {
+            lines.append("该版本已随 App 内置，一般无需重新下载。")
+        }
+        if model.firmwareDownloadState?.tag != entry.tag,
+           case .done(let loadedTag) = model.firmwareDownloadState {
+            lines.append("当前已载入 \(loadedTag)，下载成功后将替换为 \(entry.tag)。")
+        }
+        return lines.joined(separator: "\n")
+    }
+
+    private func firmwareBadge(_ text: String, color: Color) -> some View {
+        Text(text)
+            .font(.caption2.weight(.semibold))
+            .foregroundColor(color)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 2)
+            .background(Capsule().fill(color.opacity(0.14)))
+    }
+
+    @ViewBuilder
     private func firmwareVersionRow(_ entry: FirmwareCatalogEntry) -> some View {
-        HStack(spacing: 8) {
-            VStack(alignment: .leading, spacing: 1) {
-                Text("mios-tft \(entry.tag)" + (entry.isBundled ? " · 内置" : entry.isDowngrade ? " · 降级" : ""))
-                    .font(.caption.weight(.semibold))
-                    .foregroundColor(Palette.text)
-                Text("\(entry.releasedAt) · \(entry.size) B")
-                    .font(.caption2)
-                    .foregroundColor(Palette.muted)
+        let state = model.firmwareDownloadState
+        let isThisRow = state?.tag == entry.tag
+        let busyElsewhere = state?.isBusy == true && !isThisRow
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 8) {
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: 6) {
+                        Text("mios-tft \(entry.tag)")
+                            .font(.caption.weight(.semibold))
+                            .foregroundColor(Palette.text)
+                        if entry.isBundled {
+                            firmwareBadge("内置", color: Palette.toneB)
+                        } else if entry.isDowngrade {
+                            firmwareBadge("降级", color: Palette.amber)
+                        }
+                        if isThisRow, case .done = state {
+                            firmwareBadge("当前已载入", color: Palette.green)
+                        }
+                    }
+                    Text("\(entry.releasedAt) · \(entry.sizeText)")
+                        .font(.caption2)
+                        .foregroundColor(Palette.muted)
+                }
+                Spacer()
+                firmwareVersionAction(entry, state: isThisRow ? state : nil, busyElsewhere: busyElsewhere)
             }
-            Spacer()
-            switch model.firmwareDownloadState {
-            case .downloading(let tag, let route) where tag == entry.tag:
-                Text("下载中 · \(route.title)")
-                    .font(.caption2)
-                    .foregroundColor(Palette.toneA)
-                Button("取消") { model.cancelFirmwareDownload() }
-                    .font(.caption2)
-            case .done(let tag) where tag == entry.tag:
-                Text("已载入")
-                    .font(.caption2.weight(.semibold))
-                    .foregroundColor(Palette.toneB)
-            case .failed(let tag, _) where tag == entry.tag:
-                Button("重试下载") { model.downloadFirmware(entry) }
-                    .font(.caption2)
-                    .disabled(model.flashing || model.firmwareDownloadTask != nil)
-            default:
-                Button(entry.isBundled ? "重新下载" : "下载") { model.downloadFirmware(entry) }
-                    .font(.caption2)
-                    .disabled(model.flashing || model.firmwareDownloadTask != nil)
+
+            if isThisRow {
+                switch state {
+                case .downloading(_, let route, let received, let total, let speed):
+                    ProgressView(value: FirmwareDownloadFormat.fraction(received: received, total: total) ?? 0)
+                        .tint(Palette.toneA)
+                    Text(firmwareProgressText(route: route, received: received, total: total, speed: speed))
+                        .font(.caption2)
+                        .foregroundColor(Palette.textSecondary)
+                case .validating:
+                    HStack(spacing: 6) {
+                        ProgressView().controlSize(.small)
+                        Text("下载完成，正在校验大小与 D2X5 结构…")
+                            .font(.caption2)
+                            .foregroundColor(Palette.textSecondary)
+                    }
+                case .failed(_, let message):
+                    MessageBanner(tone: .error, message: "下载失败：\(message)。可重试，或换个网络再试。")
+                case .done:
+                    Text("已载入为当前包。下一步：点上方「校验固件包」，确认无误后再开始刷机。")
+                        .font(.caption2)
+                        .foregroundColor(Palette.green)
+                        .fixedSize(horizontal: false, vertical: true)
+                case nil:
+                    EmptyView()
+                }
             }
+        }
+        .padding(.vertical, 4)
+        .opacity(busyElsewhere ? 0.45 : 1)
+    }
+
+    private func firmwareProgressText(route: AppDownloadRoute, received: Int, total: Int, speed: Double) -> String {
+        var parts = ["\(FirmwareDownloadFormat.percent(received: received, total: total))",
+                     "\(FirmwareDownloadFormat.bytes(received)) / \(FirmwareDownloadFormat.bytes(total))",
+                     FirmwareDownloadFormat.speed(bytesPerSecond: speed),
+                     "线路 \(route.title)"]
+        if let eta = FirmwareDownloadFormat.eta(received: received, total: total, bytesPerSecond: speed) {
+            parts.append(eta)
+        }
+        return parts.joined(separator: " · ")
+    }
+
+    @ViewBuilder
+    private func firmwareVersionAction(_ entry: FirmwareCatalogEntry,
+                                       state: FirmwareDownloadState?,
+                                       busyElsewhere: Bool) -> some View {
+        switch state {
+        case .downloading, .validating:
+            Button("取消下载", role: .destructive) { model.cancelFirmwareDownload() }
+                .font(.caption.weight(.semibold))
+                .frame(minHeight: 36)
+        case .done:
+            Button("校验固件包") { model.inspectFirmware() }
+                .font(.caption.weight(.semibold))
+                .frame(minHeight: 36)
+                .disabled(model.operation != .idle)
+        case .failed:
+            Button("重试") { pendingFirmwareDownload = entry }
+                .font(.caption.weight(.semibold))
+                .frame(minHeight: 36)
+                .disabled(model.flashing || busyElsewhere)
+        case nil:
+            Button(entry.isBundled ? "重新下载" : "下载") { pendingFirmwareDownload = entry }
+                .font(.caption.weight(.semibold))
+                .frame(minHeight: 36)
+                .disabled(model.flashing || busyElsewhere)
         }
     }
 
