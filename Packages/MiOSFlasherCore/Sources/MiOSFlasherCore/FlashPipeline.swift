@@ -40,19 +40,32 @@ public struct FlashPipelineTarget: Equatable, Sendable {
     public let firmwareLabel: String
     public let firmwareVersion: String
     public let tftVersionRaw: Int
+    /// D2X5 头 fwVer 原始值（build49）：非 0x0002050F 时确认面板强警告。
+    public let firmwareVersionRaw: Int32
 
     public init(serial: String,
                 ip: String,
                 port: Int,
                 firmwareLabel: String,
                 firmwareVersion: String,
-                tftVersionRaw: Int) {
+                tftVersionRaw: Int,
+                firmwareVersionRaw: Int32 = FirmwareValidator.tft215FirmwareVersion) {
         self.serial = serial
         self.ip = ip
         self.port = port
         self.firmwareLabel = firmwareLabel
         self.firmwareVersion = firmwareVersion
         self.tftVersionRaw = tftVersionRaw
+        self.firmwareVersionRaw = firmwareVersionRaw
+    }
+
+    /// 非标准固件头强警告（build49）；标准头为 nil。
+    public var nonstandardFirmwareWarning: String? {
+        guard firmwareVersionRaw != FirmwareValidator.tft215FirmwareVersion else { return nil }
+        let info = FirmwareValidator.PackageInfo(firmwareVersion: firmwareVersionRaw,
+                                                 totalBytes: 0, md5: [], partitions: [],
+                                                 versionLabel: firmwareVersion)
+        return FirmwareValidator.nonstandardWarning(info: info, fileName: firmwareLabel)
     }
 }
 

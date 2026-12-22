@@ -118,7 +118,7 @@ struct LocalFile: Identifiable, Equatable, Sendable {
     var ext: String { url.pathExtension.lowercased() }
 }
 
-private struct FailureMessage: Error, Sendable {
+struct FailureMessage: Error, Sendable {
     let message: String
 }
 
@@ -171,7 +171,7 @@ private struct LoadedFirmware: Sendable {
     let label: String
 }
 
-private struct FirmwareInspection: Sendable {
+struct FirmwareInspection: Sendable {
     let label: String
     let versionLabel: String
     let totalBytes: Int
@@ -179,7 +179,7 @@ private struct FirmwareInspection: Sendable {
     let partitionLines: [String]
 }
 
-private struct ValidatedFirmware: Sendable {
+struct ValidatedFirmware: Sendable {
     let cacheKey: String
     let choice: FirmwareChoice
     let label: String
@@ -248,6 +248,8 @@ final class AppModel: ObservableObject {
     @Published var flashProgress: Double = 0
     @Published var flashStats = "进度: 0% | 速率: - | 剩余: -"
     @Published var flashing = false
+    /// build49 非标准固件头强警告（手动刷机二次确认）；nil = 无待确认警告。
+    @Published var nonstandardFirmwareWarning: String?
     @Published var flashFailed = false
     @Published private(set) var cooldownRemaining = 0
     @Published var pendingPostFlashVerify = false
@@ -400,6 +402,8 @@ final class AppModel: ObservableObject {
     private var gate = OperationGate()
     private var cooldownTask: Task<Void, Never>?
     private var validatedFirmwareCache: ValidatedFirmware?
+    /// build49 已二次确认的非标准固件 cacheKey；startFlash 据此放行。
+    private var confirmedNonstandardCacheKey: String?
     private var importedFirmwareStamp: String?
     private var importedThemePath: String?
     private var firmwareValidationGeneration = 0
@@ -1850,6 +1854,21 @@ final class AppModel: ObservableObject {
         }
     }
 
+    // build49：供 VehicleHealthSupport 手动入口预校验/二次确认使用。
+    func currentFirmwareCacheKeyForHealth() -> String { currentFirmwareCacheKey() }
+    func validatedFirmwareCacheForHealth() -> ValidatedFirmware? { validatedFirmwareCache }
+    func storeValidatedFirmwareForHealth(_ validated: ValidatedFirmware) { storeValidatedFirmware(validated) }
+    func confirmedNonstandardCacheKeyForHealth() -> String? { confirmedNonstandardCacheKey }
+    func confirmedNonstandardCacheKeyForHealthSet(_ key: String?) { confirmedNonstandardCacheKey = key }
+    nonisolated static func validateFirmwareForHealth(choice: FirmwareChoice,
+                                                      customData: [UInt8]?,
+                                                      customName: String?,
+                                                      cacheKey: String,
+                                                      cached: ValidatedFirmware?) -> Result<ValidatedFirmware, FailureMessage> {
+        validateFirmware(choice: choice, customData: customData, customName: customName,
+                         cacheKey: cacheKey, cached: cached)
+    }
+
     private func currentFirmwareCacheKey() -> String {
         AppModel.firmwareCacheKey(choice: firmwareChoice,
                                   customStamp: importedFirmwareStamp,
@@ -1896,7 +1915,11 @@ final class AppModel: ObservableObject {
                 let info = validated.inspection
                 self.flashFailed = false
                 self.flashStage = "包信息: \(info.label) | 版本 \(info.versionLabel) | \(info.totalBytes) B"
-                self.log("固件包校验通过: \(info.label), fwVer=\(info.firmwareVersion), 总长 \(info.totalBytes) B")
+                self.log("固件包校验通过: \(info.label), fwVer=\(validated.info.firmwareVersionHex), 总长 \(info.totalBytes) B")
+                if let warning = FirmwareValidator.nonstandardWarning(info: validated.info, fileName: validated.label) {
+                    self.log("[WARN] 非标准固件头：\(warning)")
+                    self.flashStage = "包信息: \(info.label) | 版本 \(info.versionLabel)（非标准头 \(validated.info.firmwareVersionHex)，刷机需二次确认）| \(info.totalBytes) B"
+                }
                 for line in info.partitionLines { self.log("  · \(line)") }
             case .failure(let failure):
                 self.flashFailed = true
@@ -1980,6 +2003,15 @@ final class AppModel: ObservableObject {
             case .failure(let failure):
                 self.finishFlashFailure(failure.message)
                 return
+            }
+            // build49：非标准头未经二次确认一律拒绝（回滚包为标准头不受影响）。
+            if !validated.info.isStandardFirmwareVersion,
+               self.confirmedNonstandardCacheKey != validated.cacheKey {
+                self.finishFlashFailure("非 2.5.15 固件头（fwVer=\(validated.info.firmwareVersionHex)，版本 \(validated.inspection.versionLabel)）未经强警告二次确认，已拒绝刷机")
+                return
+            }
+            if !validated.info.isStandardFirmwareVersion {
+                self.log("[WARN] 用户已二次确认非标准固件头 fwVer=\(validated.info.firmwareVersionHex)（\(validated.label)），继续刷写")
             }
             self.log("固件校验通过: \(validated.label) | \(validated.inspection.versionLabel) | \(validated.inspection.totalBytes) B | MD5 \(Hex.encode(Array(validated.info.md5[0..<6])))")
             self.flashStage = "状态: 正在连接车机 \(host):\(port) ..."
@@ -2960,6 +2992,10 @@ final class AppModel: ObservableObject {
             pipelineFail(gateMessage)
             return
         }
+        if !validated.info.isStandardFirmwareVersion {
+            confirmedNonstandardCacheKey = validated.cacheKey
+            log("[WARN] 一键刷机确认面板已强警告非标准固件头 fwVer=\(validated.info.firmwareVersionHex)，用户确认继续")
+        }
         guard pipelineConfirmFlash() else { return }
         pipelineStatus = "一键刷机: ⑦ 正在刷写固件..."
         log("一键刷机: 刷前确认通过 -> SN \(currentTarget.serial) | \(currentTarget.ip):\(currentTarget.port) | 固件 \(currentTarget.firmwareLabel) \(currentTarget.firmwareVersion)")
@@ -3216,7 +3252,8 @@ final class AppModel: ObservableObject {
                                    port: port,
                                    firmwareLabel: validated.label,
                                    firmwareVersion: validated.inspection.versionLabel,
-                                   tftVersionRaw: pipelineTftVersionRaw ?? tftVersionRaw ?? -1)
+                                   tftVersionRaw: pipelineTftVersionRaw ?? tftVersionRaw ?? -1,
+                                   firmwareVersionRaw: validated.info.firmwareVersion)
     }
 
     private func pipelineRunReconnectVerify() {

@@ -25,10 +25,28 @@ final class PackageValidationTests: XCTestCase {
         XCTAssertEqual(xipPart?.size, 4_698_116)
     }
 
-    func testFirmwareRejectsBadVersionHeader() throws {
+    func testFirmwareAllowsNonstandardVersionHeaderWithWarning() throws {
         var firmware = try fixture("mios-tft", "bin")
-        firmware[23] = 0x0E // fwVer 0x0002050E
-        XCTAssertThrowsError(try FirmwareValidator.validate(firmware))
+        firmware[23] = 0x0C // fwVer 0x0002050C（2.5.12）
+        let info = try FirmwareValidator.validate(firmware)
+        XCTAssertFalse(info.isStandardFirmwareVersion)
+        XCTAssertEqual(info.versionLabel, "2.5.12")
+        XCTAssertEqual(info.firmwareVersionHex, "0x0002050C")
+        let warning = FirmwareValidator.nonstandardWarning(info: info, fileName: "mios-tft_QEMU_ONLY.bin")
+        XCTAssertNotNil(warning)
+        XCTAssertTrue(warning?.contains("0x0002050C") ?? false)
+        XCTAssertTrue(warning?.contains("QEMU") ?? false)
+        XCTAssertTrue(warning?.contains("回滚") ?? false)
+    }
+
+    func testStandardHeaderHasNoWarningAndFilenameHints() throws {
+        let firmware = try fixture("mios-tft", "bin")
+        let info = try FirmwareValidator.validate(firmware)
+        XCTAssertTrue(info.isStandardFirmwareVersion)
+        XCTAssertNil(FirmwareValidator.nonstandardWarning(info: info, fileName: "mios-tft.bin"))
+        XCTAssertTrue(FirmwareValidator.filenameRiskHints("mios-tft.bin").isEmpty)
+        XCTAssertFalse(FirmwareValidator.filenameRiskHints("fw_TEST.bin").isEmpty)
+        XCTAssertFalse(FirmwareValidator.filenameRiskHints("fw_QEMU_ONLY.bin").isEmpty)
     }
 
     func testFirmwareRejectsCorruptedPartition() throws {

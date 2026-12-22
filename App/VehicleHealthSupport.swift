@@ -20,8 +20,55 @@ struct VehicleHealthCheckRequest: Identifiable {
 @MainActor
 extension AppModel {
 
-    /// 手动刷机入口：先体检，确认后再 startFlash()。
+    /// 手动刷机入口（build49）：先校验固件包，非标准头先强警告二次确认，
+    /// 再体检，确认后再 startFlash()。标准头/回滚包路径不变。
     func requestPreFlashHealthCheck() {
+        let choice = firmwareChoice
+        let customData = importedFirmwareData
+        let customName = importedFirmwareName
+        let cacheKey = currentFirmwareCacheKeyForHealth()
+        let cached = validatedFirmwareCacheForHealth()
+        Task {
+            let outcome = await Task.detached(priority: .userInitiated) {
+                AppModel.validateFirmwareForHealth(choice: choice,
+                                                   customData: customData,
+                                                   customName: customName,
+                                                   cacheKey: cacheKey,
+                                                   cached: cached)
+            }.value
+            switch outcome {
+            case .success(let validated):
+                storeValidatedFirmwareForHealth(validated)
+                if let warning = FirmwareValidator.nonstandardWarning(info: validated.info,
+                                                                      fileName: validated.label),
+                   confirmedNonstandardCacheKeyForHealth() != validated.cacheKey {
+                    log("[WARN] 非标准固件头强警告：\(warning)")
+                    nonstandardFirmwareWarning = warning
+                    return
+                }
+                proceedPreFlashHealthCheck()
+            case .failure(let failure):
+                flashFailed = true
+                flashStage = "固件包校验失败: \(failure.message)"
+                log("[ERR] 固件包校验失败: \(failure.message)")
+            }
+        }
+    }
+
+    /// 非标准头强警告二次确认：确认后继续体检流程。
+    func confirmNonstandardFirmwareFlash() {
+        confirmedNonstandardCacheKeyForHealthSet(currentFirmwareCacheKeyForHealth())
+        nonstandardFirmwareWarning = nil
+        log("[WARN] 用户已二次确认非标准固件头，继续刷前体检")
+        proceedPreFlashHealthCheck()
+    }
+
+    func cancelNonstandardFirmwareFlash() {
+        nonstandardFirmwareWarning = nil
+        log("用户取消非标准固件头刷机")
+    }
+
+    private func proceedPreFlashHealthCheck() {
         let host = tftIP.trimmingCharacters(in: .whitespaces)
         let portText = tftPort.trimmingCharacters(in: .whitespaces)
         let port = portText.isEmpty ? "16868" : portText

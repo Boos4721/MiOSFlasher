@@ -243,11 +243,20 @@ struct FlashPipelineCard: View {
                 KeyValueRow(key: "车机 IP", value: "\(target.ip):\(target.port)")
                 KeyValueRow(key: "固件", value: "\(target.firmwareLabel) · 版本 \(target.firmwareVersion)")
                 KeyValueRow(key: "TFT 版本", value: "\(NinebotVersion.format(target.tftVersionRaw)) (0x\(AppModel.hex4(target.tftVersionRaw)))")
+                if let warning = target.nonstandardFirmwareWarning {
+                    Label("非标准固件头强警告", systemImage: "exclamationmark.octagon.fill")
+                        .font(.footnote.weight(.semibold))
+                        .foregroundColor(Palette.red)
+                    Text(warning)
+                        .font(.caption.weight(.semibold))
+                        .foregroundColor(Palette.red)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
                 Text("确认后将通过 Wi-Fi OTA 刷写 \(target.serial) 的 TFT 固件（\(target.firmwareVersion)）；刷写期间请保持供电。")
                     .font(.caption)
                     .foregroundColor(Palette.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)
-                AppButton(title: "确认开始刷机",
+                AppButton(title: target.nonstandardFirmwareWarning != nil ? "我了解风险，确认开始刷机" : "确认开始刷机",
                           icon: "checkmark.shield.fill", tone: .warning, filled: true,
                           disabled: model.pipelineConfirmed || model.flashConflictReason != nil,
                           accessibilityLabel: "确认开始刷机") {
@@ -442,6 +451,14 @@ struct ConnectionCard: View {
                             isPresented: $confirmClearKeys, titleVisibility: .visible) {
             Button("清除 \(model.savedKeyCount) 把密钥", role: .destructive) { model.clearSavedKeys() }
             Button("取消", role: .cancel) {}
+        }
+        .alert("非标准固件头强警告", isPresented: Binding(
+            get: { model.nonstandardFirmwareWarning != nil },
+            set: { if !$0 { model.cancelNonstandardFirmwareFlash() } })) {
+            Button("我了解风险，继续刷机", role: .destructive) { model.confirmNonstandardFirmwareFlash() }
+            Button("取消", role: .cancel) { model.cancelNonstandardFirmwareFlash() }
+        } message: {
+            Text(model.nonstandardFirmwareWarning ?? "")
         }
         .confirmationDialog("忘记我的车？之后扫描时不再置顶或自动连接，配对密钥不受影响。",
                             isPresented: $confirmForgetMyCar, titleVisibility: .visible) {
@@ -1003,6 +1020,7 @@ struct OtaCard: View {
                         .font(.footnote.weight(.semibold))
                         .foregroundColor(Palette.amber)
                     warningRow("仅 TFT 版本 2.5.15 (0x025F) 可刷；版本不符请先用官方 App 升级")
+                    warningRow("非 2.5.15 头的固件包（如 fwVer=0x0002050C）允许刷写，但会强警告并要求二次确认；QEMU_ONLY 等文件名另有提示")
                     warningRow("刷写中保持仪表供电，切勿断电或远离热点")
                     warningRow("完成后仪表自动重启并校验 A/B 分区（30–60 秒）")
                     warningRow("回滚请选择「原厂 2.5.15 回滚包」，流程完全一致")

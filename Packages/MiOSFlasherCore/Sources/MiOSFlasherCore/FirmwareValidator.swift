@@ -19,6 +19,46 @@ public enum FirmwareValidator {
         public let md5: [UInt8]
         public let partitions: [PartitionInfo]
         public let versionLabel: String
+
+        /// 标准 2.5.15 头（fwVer=0x0002050F）。非标准头（build49 起允许刷）
+        /// 必须经强警告二次确认后才能刷写。
+        public var isStandardFirmwareVersion: Bool {
+            firmwareVersion == FirmwareValidator.tft215FirmwareVersion
+        }
+
+        public var firmwareVersionHex: String {
+            String(format: "0x%08X", UInt32(bitPattern: firmwareVersion))
+        }
+    }
+
+    /// 文件名风险提示（build49）：QEMU_ONLY / TEST 等标记的包可能不是
+    /// 真车固件，刷前必须显式提示。返回提示文案列表（无风险为空）。
+    public static func filenameRiskHints(_ fileName: String) -> [String] {
+        let upper = fileName.uppercased()
+        var hints: [String] = []
+        if upper.contains("QEMU") {
+            hints.append("文件名含 QEMU：可能是模拟器专用包，刷入真车可能无法启动")
+        }
+        if upper.contains("ONLY") {
+            hints.append("文件名含 ONLY：请确认该包适用于你的车型与仪表")
+        }
+        for token in ["TEST", "DEBUG", "EXPERIMENTAL", "ALPHA", "BETA"] where upper.contains(token) {
+            hints.append("文件名含 \(token)：可能是测试/实验包，稳定性未经验证")
+            break
+        }
+        return hints
+    }
+
+    /// 非标准固件头的强警告文案（build49）；标准 2.5.15 头返回 nil。
+    public static func nonstandardWarning(info: PackageInfo, fileName: String) -> String? {
+        guard !info.isStandardFirmwareVersion else { return nil }
+        var lines = [
+            "该固件包头不是标准 2.5.15：fwVer=\(info.firmwareVersionHex)（版本 \(info.versionLabel)），标准为 0x0002050F（2.5.15）。",
+            "非标准头固件未经完整验证，刷入可能导致仪表无法启动、功能异常或需要回滚救援；回滚仍可选择「原厂 2.5.15 回滚包」。",
+        ]
+        lines.append(contentsOf: filenameRiskHints(fileName))
+        lines.append("请确认你清楚该包来源与风险后再继续。")
+        return lines.joined(separator: "\n")
     }
 
     private struct PartSpec {
@@ -54,9 +94,9 @@ public enum FirmwareValidator {
               data[128] == 0x50, data[129] == 0x4B, data[130] == 0x03, data[131] == 0x04 else {
             throw NinebotError.validation("D2X5 128 字节头之后不是有效的 ZIP 归档")
         }
-        guard firmwareVersion == tft215FirmwareVersion else {
-            throw NinebotError.validation(String(format: "拒绝刷入非 2.5.15 固件头 (D2X5 fwVer=0x%08X != 0x0002050F)", firmwareVersion))
-        }
+        // build49：非 2.5.15 头（如 0x0002050C）不再直接拒绝，结构校验
+        // 全部照旧；非标准头由上层强警告 + 二次确认后才允许刷写
+        // （PackageInfo.isStandardFirmwareVersion / nonstandardWarning）。
 
         let archive = try ZipArchive(Array(data[128..<data.count]))
         var limits = [String: Int]()
