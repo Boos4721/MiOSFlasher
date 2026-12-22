@@ -198,4 +198,26 @@ final class HotspotAutoJoinTests: XCTestCase {
         XCTAssertEqual(HotspotJoinClassifier.classifyTimeout(wifiAddress: "10.0.0.7", host: "192.168.1.1"),
                        .wrongSubnet)
     }
+
+    func testScanAutoHotspotPolicy() {
+        // 认证后自动读 Wi-Fi→连热点：开关开、非流水线、非刷后核对、未尝试、热点空闲才触发
+        XCTAssertTrue(ScanAutoHotspotPolicy.shouldAutoReadWifiAfterAuth(
+            autoJoinEnabled: true, pipelineRunning: false, pendingPostFlashVerify: false,
+            alreadyAttempted: false, hotspotStage: .idle))
+        XCTAssertFalse(ScanAutoHotspotPolicy.shouldAutoReadWifiAfterAuth(
+            autoJoinEnabled: false, pipelineRunning: false, pendingPostFlashVerify: false,
+            alreadyAttempted: false, hotspotStage: .idle))
+        XCTAssertFalse(ScanAutoHotspotPolicy.shouldAutoReadWifiAfterAuth(
+            autoJoinEnabled: true, pipelineRunning: true, pendingPostFlashVerify: false,
+            alreadyAttempted: false, hotspotStage: .idle))
+        XCTAssertFalse(ScanAutoHotspotPolicy.shouldAutoReadWifiAfterAuth(
+            autoJoinEnabled: true, pipelineRunning: false, pendingPostFlashVerify: true,
+            alreadyAttempted: false, hotspotStage: .idle))
+        XCTAssertFalse(ScanAutoHotspotPolicy.shouldAutoReadWifiAfterAuth(
+            autoJoinEnabled: true, pipelineRunning: false, pendingPostFlashVerify: false,
+            alreadyAttempted: true, hotspotStage: .idle))
+        XCTAssertFalse(ScanAutoHotspotPolicy.shouldAutoReadWifiAfterAuth(
+            autoJoinEnabled: true, pipelineRunning: false, pendingPostFlashVerify: false,
+            alreadyAttempted: false, hotspotStage: .ready))
+    }
 }

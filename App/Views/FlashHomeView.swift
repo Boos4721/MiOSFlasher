@@ -13,7 +13,7 @@ struct FlashHomeView: View {
             Palette.bg.ignoresSafeArea()
             ScrollViewReader { proxy in
                 ScrollView {
-                    LazyVStack(spacing: Layout.sectionSpacing) {
+                    VStack(spacing: Layout.sectionSpacing) {
                         FlashGuardBanner()
                             .id("flash-guard")
                         FlashPipelineCard()
@@ -498,7 +498,7 @@ struct ConnectionCard: View {
                         Text("自动连接我的车")
                             .font(.footnote.weight(.medium))
                             .foregroundColor(Palette.text)
-                        Text("默认关闭。开启后扫描到已记住的 SN 时自动连接并尝试自动登录；其他操作进行中时不会抢占。")
+                        Text("默认开启：扫描到已记住的 SN 时自动连接、自动登录，随后自动读取 Wi-Fi 参数并连接热点；其他操作进行中时不会抢占。")
                             .font(.caption2)
                             .foregroundColor(Palette.textSecondary)
                             .fixedSize(horizontal: false, vertical: true)

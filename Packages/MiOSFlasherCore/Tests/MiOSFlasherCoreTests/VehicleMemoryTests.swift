@@ -62,12 +62,12 @@ final class VehicleMemoryTests: XCTestCase {
                                                      alreadyAttempted: false))
     }
 
-    func testPersistenceRoundTripAndDefaultsOff() {
+    func testPersistenceRoundTripAndDefaultsOn() {
         let (defaults, suite) = makeDefaults()
         defer { defaults.removePersistentDomain(forName: suite) }
         let store = VehicleMemoryStore(defaults: defaults)
         XCTAssertNil(store.rememberedSerial)
-        XCTAssertFalse(store.autoConnectEnabled, "自动连接默认必须关闭")
+        XCTAssertTrue(store.autoConnectEnabled, "build3 起自动连接默认开启")
 
         store.rememberedSerial = "23dg0000000001"
         store.autoConnectEnabled = true

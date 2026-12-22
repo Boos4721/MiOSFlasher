@@ -362,7 +362,8 @@ final class AppUpdateTests: XCTestCase {
                               forceUpdate: Bool = false,
                               digestA: String = String(repeating: "a", count: 64),
                               digestB: String = String(repeating: "b", count: 64),
-                              badURL: String? = nil) -> Data {
+                              badURL: String? = nil,
+                              announcement: String? = nil) -> Data {
         let tagValue = tag ?? "v\(version)-build\(build)"
         let unsigned = "MiOSFlasher-\(version)-build\(build)-unsigned.ipa"
         let hotspot = "MiOSFlasher-\(version)-build\(build)-adhoc-hotspot.ipa"
@@ -375,6 +376,7 @@ final class AppUpdateTests: XCTestCase {
           "releaseNotes": "\(notes.replacingOccurrences(of: "\n", with: "\\n"))",
           "minBuild": \(minBuild),
           "forceUpdate": \(forceUpdate),
+          \(announcement.map { "\"announcement\": \"\($0)\"," } ?? "")
           "assets": [
             {"name": "\(unsigned)", "size": 1000, "sha256": "\(digestA)", "downloadURL": "https://github.com/Boos4721/MiOSFlasher/releases/download/\(tagValue)/\(unsigned)"},
             {"name": "\(hotspot)", "size": 2000, "sha256": "\(digestB)", "downloadURL": "\(urlB)"}
@@ -411,6 +413,21 @@ final class AppUpdateTests: XCTestCase {
         XCTAssertEqual(info.notesSummary, "更新内容\n- 修复 A")
         XCTAssertEqual(AppUpdateEndpoint.manifestURL(tag: "v1.6.2-build31").absoluteString,
                        "https://github.com/Boos4721/MiOSFlasher/releases/download/v1.6.2-build31/update.json")
+    }
+
+    func testManifestAnnouncementHotUpdateAndFallback() throws {
+        let manifest = try XCTUnwrap(AppUpdateReleaseParser.parseManifestJSON(
+            manifestJSON(announcement: "闲鱼倒卖狗死全家")))
+        XCTAssertEqual(manifest.announcement, "闲鱼倒卖狗死全家")
+        let tag = try XCTUnwrap(AppUpdateReleaseParser.parseTag("v1.6.2-build31"))
+        XCTAssertEqual(manifest.updateInfo(for: tag)?.announcement, "闲鱼倒卖狗死全家")
+        // 无 announcement 的旧清单：nil，弹窗回退内置文案
+        let legacy = try XCTUnwrap(AppUpdateReleaseParser.parseManifestJSON(manifestJSON()))
+        XCTAssertNil(legacy.announcement)
+        XCTAssertEqual(AntiResaleNotice.resolved(remote: nil), AntiResaleNotice.body)
+        XCTAssertEqual(AntiResaleNotice.resolved(remote: "  "), AntiResaleNotice.body)
+        XCTAssertEqual(AntiResaleNotice.resolved(remote: " 远程文案 "), "远程文案")
+        XCTAssertEqual(AntiResaleNotice.title, "闲鱼倒卖狗死全家")
     }
 
     func testManifestForceUpdateFlagPromotesMinimumBuildToVersionCode() throws {

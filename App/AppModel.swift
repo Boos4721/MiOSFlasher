@@ -374,6 +374,8 @@ final class AppModel: ObservableObject {
 
     // MARK: App update check (build31)
     @Published var appUpdateState: AppUpdateState = .idle
+    /// 远程公告文案（update.json announcement 热更新，缓存跨启动）；nil 用内置兜底。
+    @Published var remoteAnnouncement: String?
     @Published var appUpdatePrompt: AppUpdatePromptRequest?
     @Published var appUpdateDownload: AppUpdateDownloadState = .idle
     @Published var appUpdateAutoCheck = true
@@ -413,6 +415,8 @@ final class AppModel: ObservableObject {
     private var importedThemePath: String?
     private var firmwareValidationGeneration = 0
     private var hotspotJoiner: HotspotJoiner?
+    /// 本轮认证后是否已自动触发读 Wi-Fi→连热点（防失败循环重试，换车/断开重置）。
+    private var autoHotspotChainAttempted = false
     private var localThemeFileGeneration = 0
     private var localThemeFilePublishStep = 0
     #if DEBUG
@@ -1260,6 +1264,7 @@ final class AppModel: ObservableObject {
         vehicleStatusError = nil
         vehicleStatusRequestID = nil
         wifiInfo = nil
+        autoHotspotChainAttempted = false
         tftIP = ""
         tftPort = "16868"
         wifiStatus = "Wi-Fi 通道状态: 待建立"
@@ -1390,7 +1395,23 @@ final class AppModel: ObservableObject {
                 self.evaluatePostFlashVerify()
             }
             self.pipelineHandleAuthenticated()
+            self.maybeAutoReadWifiAfterAuth()
         }
+    }
+
+    /// build3：扫描到车机自动连接、自动认证后，自动读 Wi-Fi 参数并连热点，不用手动点。
+    /// 流水线/刷后核对期间不抢占；每轮认证只触发一次。
+    private func maybeAutoReadWifiAfterAuth() {
+        guard ScanAutoHotspotPolicy.shouldAutoReadWifiAfterAuth(
+            autoJoinEnabled: autoJoinHotspotAfterRead,
+            pipelineRunning: pipelineMachine.isRunning,
+            pendingPostFlashVerify: pendingPostFlashVerify,
+            alreadyAttempted: autoHotspotChainAttempted,
+            hotspotStage: hotspotMachine.stage) else { return }
+        guard authenticated, operation == .idle, !wifiBusy else { return }
+        autoHotspotChainAttempted = true
+        log("[热点] 已认证，自动读取车机 Wi-Fi 参数并连接热点（无需手动点）...")
+        readWifiInfo()
     }
 
     private func handleDisconnected(_ reason: String) {

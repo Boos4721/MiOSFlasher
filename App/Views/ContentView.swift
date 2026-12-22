@@ -13,6 +13,16 @@ struct ContentView: View {
     @State private var selectedTab: AppTab = UIDemo.initialTab
     @State private var showThemePicker = false
     @State private var pendingTab: AppTab?
+    /// 启动弹窗（每次启动都弹，确认关闭）：防倒卖声明，新旧版本 IPA 均带。
+    @State private var showAntiResaleNotice: Bool = {
+        #if DEBUG
+        // 截图/演示 harness 不弹，避免挡住自动化截图；Release/Hotspot 每次启动必弹。
+        if ProcessInfo.processInfo.environment.keys.contains(where: { $0.hasPrefix("MIOS_UI_DEMO") }) {
+            return false
+        }
+        #endif
+        return true
+    }()
     @Environment(\.scenePhase) private var scenePhase
 
     private var appearance: AppAppearance {
@@ -50,6 +60,12 @@ struct ContentView: View {
             RoadTestCompositeProbe.runIfRequested()
             #endif
             model.autoCheckAppUpdateIfNeeded()
+        }
+        .alert(AntiResaleNotice.title,
+               isPresented: $showAntiResaleNotice) {
+            Button("知道了") { showAntiResaleNotice = false }
+        } message: {
+            Text(AntiResaleNotice.resolved(remote: model.remoteAnnouncement))
         }
         .alert("导入结果",
                isPresented: Binding(get: { model.notice != nil },

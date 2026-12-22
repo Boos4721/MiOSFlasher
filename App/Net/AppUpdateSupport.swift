@@ -18,6 +18,7 @@ extension AppModel {
         appUpdateAutoCheck = appUpdateStore.autoCheckEnabled
         appUpdateRoute = appUpdateStore.preferredRoute
         appUpdateLastCheckAt = appUpdateStore.lastCheckAt
+        remoteAnnouncement = appUpdateStore.cachedInfo()?.announcement
     }
 
     func setAppUpdateAutoCheck(_ enabled: Bool) {
@@ -58,6 +59,9 @@ extension AppModel {
             appUpdateStore.markChecked()
             appUpdateLastCheckAt = appUpdateStore.lastCheckAt
             appUpdateStore.saveCache(info)
+            if let announcement = info.announcement {
+                remoteAnnouncement = announcement
+            }
             let policy = appUpdateStore.promptPolicy(for: info, currentBuild: AppModel.appBuild, currentVersion: AppModel.appVersion)
             switch policy {
             case .forced: appUpdateState = .available(info, forced: true)

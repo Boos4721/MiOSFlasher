@@ -118,6 +118,21 @@ public struct HotspotAutoJoinStore {
     }
 }
 
+/// 扫描→自动连接→自动认证之后，是否自动继续「读 Wi-Fi 参数→连热点」。
+/// 流水线/刷后核对有自己的阶段机，不抢占；每轮认证只自动触发一次，失败不循环重试。
+public enum ScanAutoHotspotPolicy {
+    public static func shouldAutoReadWifiAfterAuth(autoJoinEnabled: Bool,
+                                                   pipelineRunning: Bool,
+                                                   pendingPostFlashVerify: Bool,
+                                                   alreadyAttempted: Bool,
+                                                   hotspotStage: HotspotAutoJoinStage) -> Bool {
+        guard autoJoinEnabled, !pipelineRunning, !pendingPostFlashVerify, !alreadyAttempted else {
+            return false
+        }
+        return hotspotStage == .idle
+    }
+}
+
 public enum HotspotAutoJoinStage: Equatable, Sendable {
     case idle
     case parametersRead

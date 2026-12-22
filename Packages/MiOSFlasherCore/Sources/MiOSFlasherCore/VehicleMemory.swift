@@ -1,7 +1,8 @@
 import Foundation
 
 /// 持久化「我的车」：只保存车架号（SN），不保存任何密钥或敏感数据。
-/// 自动连接开关默认关闭（UserDefaults 未写入时 bool 为 false）。
+/// 自动连接开关默认开启（build3 起：扫描到我的车自动连接→自动认证→自动读 Wi-Fi→自动连热点）；
+/// 用户显式关闭后保持关闭。
 public struct VehicleMemoryStore {
     public static let serialKey = "mios.rememberedVehicleSerial"
     public static let autoConnectKey = "mios.autoConnectRememberedVehicle"
@@ -24,7 +25,10 @@ public struct VehicleMemoryStore {
     }
 
     public var autoConnectEnabled: Bool {
-        get { defaults.bool(forKey: Self.autoConnectKey) }
+        get {
+            if defaults.object(forKey: Self.autoConnectKey) == nil { return true }
+            return defaults.bool(forKey: Self.autoConnectKey)
+        }
         nonmutating set { defaults.set(newValue, forKey: Self.autoConnectKey) }
     }
 }

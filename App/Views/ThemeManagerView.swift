@@ -220,12 +220,13 @@ struct ThemeManagerView: View {
 
     private var listContent: some View {
         ScrollViewReader { proxy in
-            List {
+            ScrollView {
+              VStack(spacing: 0) {
                 FlashGuardBanner()
-                    .cardRow(top: 10, bottom: 2)
+                    .cardStackRow(top: 10, bottom: 2)
 
                 ThemeOverviewCard(showThemePicker: $showThemePicker)
-                    .cardRow(top: 10, bottom: 5)
+                    .cardStackRow(top: 10, bottom: 5)
 
                 Button {
                     model.shareSheetRequest = .scan
@@ -256,7 +257,7 @@ struct ThemeManagerView: View {
                 }
                 .buttonStyle(PressableButtonStyle())
                 .accessibilityLabel("主题分享二维码与扫码")
-                .cardRow()
+                .cardStackRow()
 
                 Button {
                     showThemeMarket = true
@@ -287,7 +288,7 @@ struct ThemeManagerView: View {
                 }
                 .buttonStyle(PressableButtonStyle())
                 .accessibilityLabel("主题市场")
-                .cardRow()
+                .cardStackRow()
 
                 Button {
                     model.showTelemetryCenter = true
@@ -318,16 +319,16 @@ struct ThemeManagerView: View {
                 }
                 .buttonStyle(PressableButtonStyle())
                 .accessibilityLabel("遥测录制与回放")
-                .cardRow()
+                .cardStackRow()
 
                 if let reason = model.themeConflictReason {
                     MessageBanner(tone: .warning, message: reason)
-                        .cardRow()
+                        .cardStackRow()
                 }
 
                 if model.catalog != nil || model.themeFailed {
                     ThemeTransferCard()
-                        .cardRow()
+                        .cardStackRow()
                         .id("theme-status")
                 }
 
@@ -335,22 +336,22 @@ struct ThemeManagerView: View {
                     ListSectionTitle(title: "已安装主题",
                                      subtitle: "共 \(usedCount) 个外部主题 · 8 个槽位 ",
                                      icon: "list.bullet.rectangle")
-                        .cardRow(top: 10, bottom: 2)
+                        .cardStackRow(top: 10, bottom: 2)
 
                     BuiltinSlotCard(isActive: catalog.activeSlot == MthClient.builtinSlot)
-                        .cardRow()
+                        .cardStackRow()
 
                     if filteredSlots.isEmpty {
                         if searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                             EmptyStateCard(icon: "tray",
                                            title: "还没有已安装的主题",
                                            message: "车机 8 个槽位均为空。可从下方「一键内置主题」上传，或导入本地 .ntm 主题包。")
-                                .cardRow()
+                                .cardStackRow()
                         } else {
                             EmptyStateCard(icon: "magnifyingglass",
                                            title: "没有匹配的主题",
                                            message: "未找到包含「\(searchText)」的已安装主题，请更换关键词。")
-                                .cardRow()
+                                .cardStackRow()
                         }
                     } else {
                         ForEach(filteredSlots) { slot in
@@ -359,13 +360,13 @@ struct ThemeManagerView: View {
                                           busy: model.themeBusy || !hasHost || model.themeConflictReason != nil,
                                           onActivate: { model.selectSlot(slot.slot) },
                                           onDelete: { pendingDeletion = .slot(slot) })
-                                .cardRow()
+                                .cardStackRow()
                         }
                     }
                 } else if model.themeBusy {
                     LoadingStateCard(title: "正在读取主题目录…",
                                      message: "通过 UDP/TCP 16869 查询 /data/mios，请确认已加入车机热点。")
-                        .cardRow(top: 10, bottom: 5)
+                        .cardStackRow(top: 10, bottom: 5)
                 } else {
                     EmptyStateCard(icon: "paintpalette",
                                    title: "尚未读取主题目录",
@@ -375,20 +376,20 @@ struct ThemeManagerView: View {
                                    actionIcon: hasHost ? "arrow.clockwise" : "bolt.horizontal.circle",
                                    actionDisabled: model.themeBusy || model.themeConflictReason != nil,
                                    action: hasHost ? { model.refreshCatalog() } : onGoConnect)
-                        .cardRow(top: 10, bottom: 5)
+                        .cardStackRow(top: 10, bottom: 5)
                 }
 
                 ListSectionTitle(title: "一键内置主题",
                                  subtitle: "上传后自动写入空槽位并启用；不会覆盖已有旧槽位",
                                  icon: "paintbrush.fill")
-                    .cardRow(top: 12, bottom: 2)
+                    .cardStackRow(top: 12, bottom: 2)
                     .id("theme-builtin")
 
                 if AppModel.availableBuiltinThemes.isEmpty {
                     EmptyStateCard(icon: "paintpalette",
                                    title: "内置主题未提供",
                                    message: "当前构建未内置 EVA / BMW / KTM 主题包，请使用本地 .ntm 导入。")
-                        .cardRow()
+                        .cardStackRow()
                 } else {
                     ForEach(AppModel.availableBuiltinThemes) { theme in
                         BuiltinThemeCard(theme: theme,
@@ -396,25 +397,25 @@ struct ThemeManagerView: View {
                                          onCompare: {
                                              comparePickerRequest = ComparePickerRequest(source: .builtin(theme))
                                          })
-                            .cardRow()
+                            .cardStackRow()
                     }
                 }
 
                 ListSectionTitle(title: "本机主题文件",
                                  subtitle: "Documents（含 Inbox）中的 .ntm · ⋯ 菜单操作",
                                  icon: "folder.fill")
-                    .cardRow(top: 12, bottom: 2)
+                    .cardStackRow(top: 12, bottom: 2)
                     .id("local-theme-files")
 
                 LocalThemeFilesToolbarCard(showThemePicker: $showThemePicker,
                                            searchText: $localSearchText,
                                            sortOrder: $localSortOrder)
-                    .cardRow()
+                    .cardStackRow()
 
                 if model.localThemeFilesLoading && model.localThemeFiles.isEmpty {
                     LoadingStateCard(title: "正在扫描本机主题文件…",
                                      message: "后台读取 Documents（含 Inbox）并校验 NTM1 包头与 CRC32。")
-                        .cardRow()
+                        .cardStackRow()
                 } else if model.localThemeFiles.isEmpty {
                     EmptyStateCard(icon: "doc.badge.plus",
                                    title: "还没有本机 .ntm 主题",
@@ -426,12 +427,12 @@ struct ThemeManagerView: View {
                                        model.log("正在打开系统文件选择器…")
                                        showThemePicker = true
                                    })
-                        .cardRow()
+                        .cardStackRow()
                 } else if filteredLocalThemeFiles.isEmpty {
                     EmptyStateCard(icon: "magnifyingglass",
                                    title: "没有匹配的主题文件",
                                    message: "未找到包含「\(localSearchText)」的 .ntm 文件，请更换名称或 slug 关键词。")
-                        .cardRow()
+                        .cardStackRow()
                 } else {
                     ForEach(filteredLocalThemeFiles) { entry in
                         LocalThemeFileCard(entry: entry,
@@ -451,25 +452,24 @@ struct ThemeManagerView: View {
                                            onRename: { renameTarget = entry },
                                            onShare: { fileSheet = .share(entry) },
                                            onDelete: { pendingDeletion = .file(entry) })
-                            .cardRow()
+                            .cardStackRow()
                     }
                 }
 
                 Color.clear
                     .frame(height: 1)
-                    .cardRow(top: 0, bottom: 0)
+                    .cardStackRow(top: 0, bottom: 0)
                     .accessibilityHidden(true)
                     .id("theme-end")
 
                 // 底部余量：让最后一张卡片能完整滚出悬浮 TabBar 遮挡区
                 Color.clear
                     .frame(height: Layout.tabBarClearance)
-                    .cardRow(top: 0, bottom: 0)
+                    .cardStackRow(top: 0, bottom: 0)
                     .accessibilityHidden(true)
                     .id("theme-end-spacer")
+              }
             }
-            .listStyle(.plain)
-            .transparentListBackground()
             .background(Palette.bg)
             .refreshable {
                 await model.refreshCatalogAndWait()

@@ -160,6 +160,8 @@ def generate(args: argparse.Namespace) -> None:
         "minBuild": min_build,
         "forceUpdate": force_update,
         "assets": assets,
+        # 远程公告热更新：新版启动弹窗优先显示此文案；旧版靠 releaseNotes 首行同文案。
+        "announcement": "本软件免费开源，禁止倒卖。闲鱼倒卖狗死全家。",
     }
     out_path = Path(args.out)
     out_path.parent.mkdir(parents=True, exist_ok=True)

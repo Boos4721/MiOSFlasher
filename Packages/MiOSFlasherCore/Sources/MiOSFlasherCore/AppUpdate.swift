@@ -140,6 +140,19 @@ public enum AppUpdateDigestSource: String, Equatable, Sendable {
     case none
 }
 
+/// 防倒卖启动弹窗：新版内置兜底文案；远程 update.json 的 `announcement`
+/// 可热更新文案（旧版无此字段解析，靠更新弹窗 releaseNotes 首行同文案触达）。
+public enum AntiResaleNotice {
+    public static let title = "闲鱼倒卖狗死全家"
+    public static let body = "本软件免费开源，禁止倒卖。闲鱼倒卖狗死全家。"
+    /// 远程公告清洗：去空白、限长，空则回退内置文案。
+    public static func resolved(remote: String?) -> String {
+        let text = (remote ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return body }
+        return String(text.prefix(500))
+    }
+}
+
 public struct AppUpdateInfo: Equatable, Sendable {
     public let versionName: String
     public let versionCode: Int
@@ -155,6 +168,8 @@ public struct AppUpdateInfo: Equatable, Sendable {
     public let minimumBuild: Int
     /// 清单显式声明强制更新时为 true。
     public let forceUpdateFlag: Bool
+    /// 远程公告（update.json `announcement`），无则 nil 用内置兜底。
+    public let announcement: String?
 
     public init(versionName: String,
                 versionCode: Int,
@@ -167,7 +182,8 @@ public struct AppUpdateInfo: Equatable, Sendable {
                 releasePageURL: URL? = nil,
                 digestSource: AppUpdateDigestSource? = nil,
                 manifestMinBuild: Int? = nil,
-                manifestForceUpdate: Bool = false) {
+                manifestForceUpdate: Bool = false,
+                announcement: String? = nil) {
         self.versionName = versionName
         self.versionCode = versionCode
         self.tag = tag
@@ -190,6 +206,8 @@ public struct AppUpdateInfo: Equatable, Sendable {
         let manifestMinimum = forcedByManifest ? Swift.max(versionCode, explicitMin) : explicitMin
         self.minimumBuild = Swift.max(notesMinimum, manifestMinimum)
         self.forceUpdateFlag = manifestForceUpdate || markers.hasForceFlag
+        let ann = announcement?.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.announcement = (ann?.isEmpty == false) ? String(ann!.prefix(500)) : nil
     }
 
     /// 发布是否提供可校验的 SHA-256 摘要。
@@ -295,6 +313,7 @@ public struct AppUpdateManifest: Equatable, Sendable {
     public let minBuild: Int
     public let forceUpdate: Bool
     public let assets: [AppUpdateManifestAsset]
+    public let announcement: String?
 
     public init(versionName: String,
                 versionCode: Int,
@@ -302,7 +321,8 @@ public struct AppUpdateManifest: Equatable, Sendable {
                 releaseNotes: String,
                 minBuild: Int,
                 forceUpdate: Bool,
-                assets: [AppUpdateManifestAsset]) {
+                assets: [AppUpdateManifestAsset],
+                announcement: String? = nil) {
         self.versionName = versionName
         self.versionCode = versionCode
         self.tag = tag
@@ -310,6 +330,7 @@ public struct AppUpdateManifest: Equatable, Sendable {
         self.minBuild = minBuild
         self.forceUpdate = forceUpdate
         self.assets = assets
+        self.announcement = announcement
     }
 
     /// 选择当前版本的偏好资产（adhoc-hotspot；遵循与 API 路径相同的命名规则）。
@@ -341,7 +362,8 @@ public struct AppUpdateManifest: Equatable, Sendable {
                              releasePageURL: AppUpdateEndpoint.releasePageURL(tag: tag),
                              digestSource: .manifest,
                              manifestMinBuild: minBuild,
-                             manifestForceUpdate: forceUpdate)
+                             manifestForceUpdate: forceUpdate,
+                             announcement: announcement)
     }
 }
 
@@ -490,13 +512,18 @@ public enum AppUpdateReleaseParser {
             }
             assets.append(AppUpdateManifestAsset(name: name, size: size, sha256: sha256, downloadURL: url))
         }
+        let announcementRaw = (json["announcement"] as? String)?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let announcement = (announcementRaw?.isEmpty == false)
+            ? String(announcementRaw!.prefix(500)) : nil
         return AppUpdateManifest(versionName: versionName,
                                  versionCode: versionCode,
                                  tag: parsedTag.canonicalTag,
                                  releaseNotes: notes,
                                  minBuild: minBuildRaw,
                                  forceUpdate: forceUpdate,
-                                 assets: assets)
+                                 assets: assets,
+                                 announcement: announcement)
     }
 
     /// 选择最终更新信息：清单有效且匹配 tag 时优先于 API 结果；否则回退 API 信息。
@@ -663,6 +690,7 @@ public struct AppUpdateStore {
             "manifestMinBuild": info.minimumBuild,
             "manifestForceUpdate": info.forceUpdateFlag,
             "releasePageURL": info.releasePageURL?.absoluteString ?? "",
+            "announcement": info.announcement ?? "",
         ]
         if let data = try? JSONSerialization.data(withJSONObject: payload, options: [.sortedKeys]) {
             defaults.set(data, forKey: Self.cacheKey)
@@ -705,7 +733,8 @@ public struct AppUpdateStore {
                              releasePageURL: page,
                              digestSource: source,
                              manifestMinBuild: json["manifestMinBuild"] as? Int,
-                             manifestForceUpdate: (json["manifestForceUpdate"] as? NSNumber)?.boolValue ?? false)
+                             manifestForceUpdate: (json["manifestForceUpdate"] as? NSNumber)?.boolValue ?? false,
+                             announcement: (json["announcement"] as? String).flatMap { $0.isEmpty ? nil : $0 })
     }
 
     public func promptPolicy(for info: AppUpdateInfo, currentBuild: Int,

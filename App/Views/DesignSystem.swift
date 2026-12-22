@@ -728,6 +728,15 @@ extension View {
         modifier(CardListRowModifier(top: top, bottom: bottom))
     }
 
+    /// ScrollView+VStack 版 cardRow：等价 List 行内边距，但不走 List 高度估算
+    /// （旧 iOS 上 List 变高行回滚时高度重算，表现为往上滑滑不完）。
+    func cardStackRow(top: CGFloat = 5, bottom: CGFloat = 5) -> some View {
+        padding(.top, top)
+            .padding(.bottom, bottom)
+            .padding(.horizontal, Layout.screenPadding)
+            .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
     @ViewBuilder
     func transparentListBackground() -> some View {
         if #available(iOS 16.0, *) {
