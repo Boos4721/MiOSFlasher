@@ -178,6 +178,23 @@ final class AppUpdateTests: XCTestCase {
         XCTAssertEqual(store.promptPolicy(for: info, currentBuild: 4, currentVersion: "1.6.3"), .none)
     }
 
+    func testBuild50TransitionReachesLegacyBuildOnlyChecker() {
+        // 1.6.2 build49 及更早只比 build 号（updateAvailable/isForceUpdate 无版本号）：
+        // build50 > 49 才能被旧版发现；min-build: 50 让旧版走强制更新。
+        let info = AppUpdateInfo(versionName: "1.6.3", versionCode: 50, tag: "v1.6.3-build50",
+                                 releaseNotes: "闲鱼倒卖狗死全家\n[force]\nmin-build: 50\nmin-version: 1.6.3-build50",
+                                 assetName: "MiOSFlasher-1.6.3-build50-adhoc-hotspot.ipa",
+                                 downloadURL: AppUpdateEndpoint.assetURL(tag: "v1.6.3-build50",
+                                                                        assetName: "MiOSFlasher-1.6.3-build50-adhoc-hotspot.ipa"))
+        XCTAssertTrue(info.updateAvailable(currentBuild: 49))
+        XCTAssertTrue(info.updateAvailable(currentBuild: 48))
+        XCTAssertTrue(info.isForceUpdate(currentBuild: 49))
+        XCTAssertFalse(info.updateAvailable(currentBuild: 50))
+        // 新版（版本感知）：1.6.3 build5 也被强制统一到 build50 编号
+        XCTAssertTrue(info.isForceUpdate(currentBuild: 5, currentVersion: "1.6.3"))
+        XCTAssertFalse(info.isForceUpdate(currentBuild: 50, currentVersion: "1.6.3"))
+    }
+
     func testManifestMinVersionRemoteConfig() throws {
         let manifest = try XCTUnwrap(AppUpdateReleaseParser.parseManifestJSON(
             manifestJSON(version: "1.6.3", build: 4, notes: "闲鱼倒卖狗死全家",
