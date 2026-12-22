@@ -129,7 +129,7 @@ final class AssetsManifestTests: XCTestCase {
         XCTAssertEqual(manifest.firmwareAsset?.name, "mios-tft.bin")
         XCTAssertEqual(manifest.rollbackAsset?.name, "Stock_TFT_2.5.15_FullAB_Rollback.bin")
         XCTAssertEqual(Set(manifest.themeAssets.map(\.name)),
-                       ["eva_system01.ntm", "bmw_id8.ntm", "ktm_track_big.ntm"])
+                       ["xiaomi_os.ntm", "eva_system01.ntm", "bmw_id8.ntm", "ktm_track_big.ntm"])
         for asset in manifest.assets {
             XCTAssertGreaterThan(asset.size, 0, asset.name)
             XCTAssertEqual(asset.sha256.count, 64, asset.name)

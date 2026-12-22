@@ -20,6 +20,7 @@ struct Palette {
     static let toneB = adaptive(light: UIColor(hex: 0x0A6B84), dark: UIColor(hex: 0x22D3EE))
 
     // 三套内置主题识别色（仅用于主题卡片图标）
+    static let xiaomi = adaptive(light: UIColor(hex: 0xC2410C), dark: UIColor(hex: 0xFF6900))
     static let eva = adaptive(light: UIColor(hex: 0xB45309), dark: UIColor(hex: 0xFF991F))
     static let bmw = adaptive(light: UIColor(hex: 0x1A5FB4), dark: UIColor(hex: 0x4DA3FF))
     static let ktm = adaptive(light: UIColor(hex: 0xB83A12), dark: UIColor(hex: 0xFF6129))

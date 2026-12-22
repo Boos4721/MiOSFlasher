@@ -1,8 +1,10 @@
 import Foundation
 
 /// 固件 ABI NR_GEAR_ID：0=P/H、1=A、2=E、3=D、4=S、5=X1、6=X2；R 走 EXT198。
-/// MMAX2/M5 等车型的 C（滑行）/F（激烈）档在固件里映射到 GEAR_ID 3/4，
-/// 选择器单列 C/F 发送 3/4，主题按其档位字母档位显示 C/F 或 D/S。
+/// 新版固件新增 EXT_GEAR_RAW (199) 原始总线档位：C=1、F=2（另有车型 F=9）；
+/// E/D/S 在主题里按 GEAR_ID 回退显示，模拟器分别发送 raw 0/3/4 以便区分。
+/// C（滑行）映射 GEAR_ID 3、F（激烈）映射 4，与 D/S 同值，
+/// 靠 EXT199 区分，主题据此显示 C/F 或 D/S。E 与 S 是两个独立档位，没有 ES 档。
 /// 档位选择器顺序固定为 P R H A E C F D S X1 X2。
 public enum ThemeSimulatorGear: String, CaseIterable, Identifiable, Codable, Sendable {
     case p = "P"
@@ -44,6 +46,60 @@ public enum ThemeSimulatorGear: String, CaseIterable, Identifiable, Codable, Sen
         case .x2: return 6
         }
     }
+
+    /// EXT_GEAR_RAW (199) 原始档位（新版固件）：C=1、F=2 为上游主题
+    /// 字节码确认值；E=0、D=3、S=4 与 GEAR_ID 对齐区分；其余档位主题不读 raw，
+    /// 发送与 GEAR_ID 相同的值（P/H=0、A=1、R=3、X1=5、X2=6）。
+    public var gearRaw: Int {
+        switch self {
+        case .e: return 0
+        case .c: return 1
+        case .f: return 2
+        case .d: return 3
+        case .s: return 4
+        case .p, .h: return 0
+        case .a: return 1
+        case .r: return 3
+        case .x1: return 5
+        case .x2: return 6
+        }
+    }
+}
+
+/// 模拟器大灯模式（灯光卡：远光/近光/自动）。
+/// 下发寄存器：NR_BEAM_ON + EXT_IND_BEAM_MODE (180) + EXT_IND_POS_LIGHT (181)
+/// + EXT_IND_AUTO_LIGHT (194)。EXT180 枚举由上游 xiaomi_os 主题字节码反推：
+/// 0=关、1=近光、3=远光、4=自动远光（4 且 EXT194=1 显示自动大灯图标）。
+public enum ThemeSimulatorLightMode: String, CaseIterable, Identifiable, Codable, Sendable {
+    case off
+    case lowBeam
+    case highBeam
+    case auto
+
+    public var id: String { rawValue }
+    public var title: String {
+        switch self {
+        case .off: return "关"
+        case .lowBeam: return "近光"
+        case .highBeam: return "远光"
+        case .auto: return "自动"
+        }
+    }
+    /// NR_BEAM_ON：大灯点亮（近/远/自动）为 1。
+    public var beamOn: Bool { self != .off }
+    /// EXT_IND_BEAM_MODE (180)。
+    public var indBeamMode: Int {
+        switch self {
+        case .off: return 0
+        case .lowBeam: return 1
+        case .highBeam: return 3
+        case .auto: return 4
+        }
+    }
+    /// EXT_IND_POS_LIGHT (181)：大灯点亮时示廓/位置灯同步点亮。
+    public var indPosLight: Int { self == .off ? 0 : 1 }
+    /// EXT_IND_AUTO_LIGHT (194)：自动大灯标志。
+    public var indAutoLight: Int { self == .auto ? 1 : 0 }
 }
 
 public enum ThemeSimulatorPowerState: String, CaseIterable, Codable, Sendable {
@@ -263,7 +319,13 @@ public struct ThemeSimulatorState: Equatable, Sendable {
     public var turnLeft: Bool
     public var turnRight: Bool
     public var hazard: Bool
-    public var beamOn: Bool
+    /// 大灯模式（关/近光/远光/自动），下发 EXT180/181/194。
+    public var lightMode: ThemeSimulatorLightMode
+    /// 兼容旧调用：true = 远光，false = 关；读取为大灯是否点亮。
+    public var beamOn: Bool {
+        get { lightMode.beamOn }
+        set { lightMode = newValue ? .highBeam : .off }
+    }
     public var musicPlaying: Bool
     public var incomingCall: Bool
     /// EXT285 call state: 0 = idle, 1 = ringing, 2 = in-call.
@@ -343,6 +405,7 @@ public struct ThemeSimulatorState: Equatable, Sendable {
                 turnRight: Bool = false,
                 hazard: Bool = false,
                 beamOn: Bool = false,
+                lightMode: ThemeSimulatorLightMode? = nil,
                 musicPlaying: Bool = true,
                 incomingCall: Bool = false,
                 callState: Int = 0,
@@ -392,7 +455,7 @@ public struct ThemeSimulatorState: Equatable, Sendable {
         self.turnLeft = turnLeft
         self.turnRight = turnRight
         self.hazard = hazard
-        self.beamOn = beamOn
+        self.lightMode = lightMode ?? (beamOn ? .highBeam : .off)
         self.musicPlaying = musicPlaying
         self.incomingCall = incomingCall
         self.callState = callState
@@ -479,6 +542,8 @@ public struct ThemeSimulatorTelemetry: Equatable, Sendable {
     public let rangeKm: Double
     public let nosPct: Double
     public let gearId: Int
+    /// EXT_GEAR_RAW (199) 原始档位，编码为 `gear_raw`。
+    public let gearRaw: Int
     public let ready: Double
     public let hillHold: Double
     public let nitroAct: Double
@@ -564,6 +629,7 @@ extension ThemeSimulatorTelemetry: Encodable {
         case rangeKm = "range_km"
         case nosPct = "nos_pct"
         case gearId = "gear_id"
+        case gearRaw = "gear_raw"
         case ready
         case hillHold = "hill_hold"
         case nitroAct = "nitro_act"
@@ -883,6 +949,7 @@ public enum ThemeSimulatorBridge {
             rangeKm: bat * 0.54,
             nosPct: state.gear == .x1 || state.gear == .x2 ? 100 : 80,
             gearId: gearId,
+            gearRaw: state.gear.gearRaw,
             ready: ready,
             hillHold: hill,
             nitroAct: state.gear == .x2 ? 1 : 0,
@@ -914,10 +981,10 @@ public enum ThemeSimulatorBridge {
             bat2Pct: -1,
             hasHwNos: 1,
             signalLvl: 4,
-            beamOn: state.beamOn ? 1 : 0,
-            indBeamMode: state.beamOn ? 1 : 0,
-            indPosLight: state.beamOn ? 0 : 1,
-            indAutoLight: 0,
+            beamOn: state.lightMode.beamOn ? 1 : 0,
+            indBeamMode: state.lightMode.indBeamMode,
+            indPosLight: state.lightMode.indPosLight,
+            indAutoLight: state.lightMode.indAutoLight,
             indCruise: 0,
             indAbsState: notifications.contains(.absFault) ? 4 : 1,
             indSideStand: notifications.contains(.sideStand) ? 1 : 0,

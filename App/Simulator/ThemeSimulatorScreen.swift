@@ -1542,7 +1542,7 @@ struct ThemeSimulatorScreen: View {
                         .font(.caption2)
                         .foregroundColor(Palette.muted)
                 } else if state.gear == .c {
-                    Text("C 档（滑行，固件 NR_GEAR_ID=3）：松电门无明显动能回收。主题按自身档位字母设置显示 C 或 D。")
+                    Text("C 档（滑行，NR_GEAR_ID=3、EXT_GEAR_RAW=1）：松电门无明显动能回收。新版主题靠 EXT199 显示 C，旧主题回退 D。")
                         .font(.caption2)
                         .foregroundColor(Palette.muted)
                 } else if state.gear == .d {
@@ -1550,7 +1550,7 @@ struct ThemeSimulatorScreen: View {
                         .font(.caption2)
                         .foregroundColor(Palette.muted)
                 } else if state.gear == .f {
-                    Text("F 档（激烈，固件 NR_GEAR_ID=4）：高功率输出，带动能回收。主题按自身档位字母设置显示 F 或 S。")
+                    Text("F 档（激烈，NR_GEAR_ID=4、EXT_GEAR_RAW=2）：高功率输出，带动能回收。新版主题靠 EXT199 显示 F，旧主题回退 S。")
                         .font(.caption2)
                         .foregroundColor(Palette.muted)
                 } else if state.gear == .s {
@@ -1577,7 +1577,7 @@ struct ThemeSimulatorScreen: View {
                         }
                     }
                 }
-                Text("C/F 为 MMAX2 等车型的滑行/激烈档，固件映射 GEAR_ID 3/4（与 D/S 同值）；主题按其档位字母设置显示 C/F 或 D/S。")
+                Text("C/F 为 MMAX2 等车型的滑行/激烈档，GEAR_ID 与 D/S 同值（3/4）；新版固件起靠 EXT_GEAR_RAW (199) 区分：E=0、C=1、F=2、D=3、S=4。E 与 S 是两个独立档位，没有 ES 档。")
                     .font(.caption2)
                     .foregroundColor(Palette.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -1632,10 +1632,28 @@ struct ThemeSimulatorScreen: View {
                     SimulatorChip(title: "双闪", icon: "exclamationmark.triangle.fill", isOn: state.hazard, color: Palette.red) {
                         toggleHazard()
                     }
-                    SimulatorChip(title: "远光灯", icon: "headlight.high.beam.fill", isOn: state.beamOn, color: Palette.toneB) {
-                        toggleBeam()
+                }
+                Text("大灯")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundColor(Palette.text)
+                AdaptiveActionRow {
+                    SimulatorChip(title: "关", icon: "headlight.low.beam", isOn: state.lightMode == .off, color: Palette.toneB) {
+                        state.lightMode = .off
+                    }
+                    SimulatorChip(title: "近光", icon: "headlight.low.beam.fill", isOn: state.lightMode == .lowBeam, color: Palette.toneB) {
+                        state.lightMode = .lowBeam
+                    }
+                    SimulatorChip(title: "远光", icon: "headlight.high.beam.fill", isOn: state.lightMode == .highBeam, color: Palette.toneB) {
+                        state.lightMode = .highBeam
+                    }
+                    SimulatorChip(title: "自动", icon: "a.circle.fill", isOn: state.lightMode == .auto, color: Palette.toneB) {
+                        state.lightMode = .auto
                     }
                 }
+                Text("近光 EXT180=1、远光 EXT180=3、自动 EXT180=4 且 EXT194=1；大灯点亮时 EXT181（示廓灯）同步为 1。")
+                    .font(.caption2)
+                    .foregroundColor(Palette.muted)
+                    .fixedSize(horizontal: false, vertical: true)
                 if state.hazard {
                     Text("双闪优先于单侧转向灯（EXT136–138 音量 HUD 不受影响）。")
                         .font(.caption2)
@@ -2470,9 +2488,6 @@ struct ThemeSimulatorScreen: View {
         }
     }
 
-    private func toggleBeam() {
-        state.beamOn.toggle()
-    }
 
     private func toggleMusic() {
         state.musicPlaying.toggle()

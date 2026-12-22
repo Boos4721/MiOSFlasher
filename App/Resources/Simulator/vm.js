@@ -49,7 +49,7 @@ const EXT = { MSG_COUNT:100, MSG_SEL:101, MSG_VISIBLE_MASK:102, MSG_SEL_KIND:103
   IND_POS_LIGHT:181, IND_CRUISE:182, IND_ABS_MODE:183, IND_SIDE_STAND:184, IND_HEAD_LOCK:185,
   IND_TP_ERR:186, IND_OBD_FAULT:187, IND_HEATED_GRIP:188, IND_ABS_STATE:189,
   BAT_VOLT_V:190, BAT_VOLT_MV:191, AUX_VOLT_V:192, AUX_VOLT_MV:193,
-  IND_AUTO_LIGHT:194, IND_BLE_CONN:195, IND_GPS_BARS:196, IND_WEATHER_VALID:197, REVERSE_STATE:198, SET_ROW_KIND_BASE:200,
+  IND_AUTO_LIGHT:194, IND_BLE_CONN:195, IND_GPS_BARS:196, IND_WEATHER_VALID:197, REVERSE_STATE:198, GEAR_RAW:199, SET_ROW_KIND_BASE:200,
   SET_ROW_VAL_BASE:220, SET_ROW_NOPT_BASE:240, SET_ROW_ANIM_BASE:260,
   WEATHER_TYPE:280, WEATHER_FLAG:281, WEATHER_T282:282, WEATHER_T283:283, WEATHER_WARN:284,
   CALL_STATE:285, CALL_ELAPSED_S:286, INPUT_EVENT:287, INPUT_COUNT:288, INPUT_LAST:289 };
@@ -362,7 +362,7 @@ class NtmVM {
     this.indBeamMode = 1; this.indPosLight = 1; this.indCruise = 0; this.indAbsMode = 1;
     this.indSideStand = 0; this.indHeadLock = 0; this.indTpErr = 0; this.indObdFault = 0; this.indHeatedGrip = 0;
     this.indAbsState = 1; this.indAutoLight = 0; this.indBleConn = 1; this.indGpsBars = 3; this.indWeatherValid = 1;
-    this.reverseState = 0; this.volumePct = 0; this.volumeTrig = 0; this.volumeDir = 0;
+    this.reverseState = 0; this.gearRaw = 3; this.volumePct = 0; this.volumeTrig = 0; this.volumeDir = 0;
     this.weatherType = 0; this.weatherFlag = 0; this.weatherWarn = 0;
     this.callState = 0; this.callElapsedS = 0; this.callContact = '';
     this.inputEvent = 0; this.inputCount = 0; this.inputLast = 0;
@@ -543,7 +543,7 @@ class NtmVM {
       ['ind_tp_err','indTpErr'],['ind_obd_fault','indObdFault'],['ind_heated_grip','indHeatedGrip'],
       ['ind_abs_state','indAbsState'],['ind_auto_light','indAutoLight'],['ind_ble_conn','indBleConn'],
       ['ind_gps_bars','indGpsBars'],['ind_weather_valid','indWeatherValid'],
-      ['reverse_state','reverseState'],['volume_pct','volumePct'],['volume_trig','volumeTrig'],['volume_dir','volumeDir'],
+      ['reverse_state','reverseState'],['gear_raw','gearRaw'],['volume_pct','volumePct'],['volume_trig','volumeTrig'],['volume_dir','volumeDir'],
       ['weather_type','weatherType'],['weather_flag','weatherFlag'],['weather_warn','weatherWarn']];
     for (const [k, prop] of indMap) if (t[k] !== undefined) this[prop] = Math.floor(t[k]);
     if (t.msg_visible !== undefined) this.msgVisible = Math.floor(t.msg_visible) & 0b11111;
@@ -1003,6 +1003,7 @@ class NtmVM {
     if (id === EXT.VOLUME_TRIG) return this.volumeTrig;
     if (id === EXT.VOLUME_DIR) return this.volumeDir;
     if (id === EXT.REVERSE_STATE) return this.reverseState ? 1 : 0;
+    if (id === EXT.GEAR_RAW) return this.gearRaw;
     if (id === EXT.CALL_STATE) return this.callState;
     if (id === EXT.CALL_ELAPSED_S) return this.callElapsedS;
     if (id === EXT.INPUT_EVENT) return this.inputEvent;

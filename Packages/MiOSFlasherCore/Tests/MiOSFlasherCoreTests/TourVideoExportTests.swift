@@ -102,7 +102,7 @@ final class TourVideoExportTests: XCTestCase {
         XCTAssertEqual(plan.sceneIndex(forFrame: -5), 0)
         XCTAssertEqual(plan.time(forFrame: 90), 3.0, accuracy: 0.000001)
 
-        let plan60 = TourVideoPlan(sceneCount: 15, sceneDuration: 3.0, fps: 60)
+        let plan60 = TourVideoPlan(sceneCount: 15, sceneDuration: 3.0, fps: 60, includeCaptions: true)
         XCTAssertEqual(plan60.sceneIndex(forFrame: 179), 0)
         XCTAssertEqual(plan60.sceneIndex(forFrame: 180), 1, "60 fps: frame 180 at 3.0s starts scene 1")
         XCTAssertEqual(plan60.caption(forFrame: 180), "驾驶舱巡航")
@@ -126,6 +126,9 @@ final class TourVideoExportTests: XCTestCase {
         XCTAssertEqual(withCaptions.caption(forFrame: 90), "驾驶舱巡航")
         XCTAssertEqual(withCaptions.caption(forFrame: 270), "换挡")
         XCTAssertEqual(withCaptions.caption(forFrame: 360), "倒车")
+        // 默认不烧录字幕（Pure 定：字幕不要默认开启）。
+        XCTAssertFalse(TourVideoPlan().includeCaptions)
+        XCTAssertNil(TourVideoPlan().caption(forFrame: 0))
         let noCaptions = TourVideoPlan(includeCaptions: false)
         XCTAssertNil(noCaptions.caption(forFrame: 0))
         XCTAssertNil(noCaptions.caption(forFrame: 90))

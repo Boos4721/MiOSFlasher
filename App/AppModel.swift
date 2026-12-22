@@ -90,6 +90,7 @@ struct FirmwareAsset: Sendable {
 }
 
 enum BuiltinTheme: String, CaseIterable, Identifiable, Sendable {
+    case xiaomi = "xiaomi_os"
     case eva = "eva_system01"
     case bmw = "bmw_id8"
     case ktm = "ktm_track_big"
@@ -98,6 +99,7 @@ enum BuiltinTheme: String, CaseIterable, Identifiable, Sendable {
 
     var title: String {
         switch self {
+        case .xiaomi: return "小米澎湃 OS · 光域"
         case .eva: return "EVA 战术蜂窝"
         case .bmw: return "BMW iDrive 8"
         case .ktm: return "KTM 赛道·大数字"
@@ -456,7 +458,7 @@ final class AppModel: ObservableObject {
     /// 随 App 内置的自制主题清单（builtin-themes/builtin-themes.json），
     /// 与上游 assets.json 分开维护：上游清单管固件与上游主题，本清单管自制内置主题。
     /// 清单同时记录内置版本、SHA-256 与 CRC32，供主题卡显示与发布一致性测试使用。
-    /// 内置主题 URL（上游 EVA/BMW/KTM，随固件资源内置）。
+    /// 内置主题 URL（上游小米澎湃 OS/EVA/BMW/KTM，随固件资源内置；小米置顶）。
     /// 简约等社区主题不再随包内置，改从主题市场下载（build44）。
     nonisolated static func effectiveBuiltinThemeURL(for theme: BuiltinTheme) -> URL? {
         bundledURL(theme.rawValue, "ntm")

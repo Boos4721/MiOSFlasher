@@ -6,14 +6,14 @@ private struct TourExportShareItem: Identifiable {
     let url: URL
 }
 
-/// F7 演示视频导出 MP4 面板：帧率选择（30/60，默认 60）、字幕开关、进度、取消、完成后分享。
+/// F7 演示视频导出 MP4 面板：帧率选择（30/60，默认 60）、字幕开关（默认关，每次打开默认关）、进度、取消、完成后分享。
 struct TourVideoExportView: View {
     let themeName: String
     let themeData: Data
     let onCancel: () -> Void
 
     @StateObject private var exporter = TourVideoExporter()
-    @State private var includeCaptions = true
+    @State private var includeCaptions = false
     /// 帧率选择持久化（演示视频与路测合成共用，默认 60）。
     @AppStorage(VideoExportFPSPreference.storageKey) private var fpsRaw = TourVideoFPS.defaultValue.rawValue
     @State private var shareItem: TourExportShareItem?

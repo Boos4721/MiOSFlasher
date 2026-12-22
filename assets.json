@@ -2,15 +2,15 @@
   "schema": 1,
   "upstream": {
     "repository": "ampm801031-ux/ninebot-tft-miui-firmware",
-    "release": "v1.6.2",
-    "apkAsset": "miosflasher_v1.6.2.apk"
+    "release": "v1.6.3",
+    "apkAsset": "miosflasher_v1.6.3.apk"
   },
   "assets": [
     {
       "name": "mios-tft.bin",
       "role": "firmware",
-      "size": 4160624,
-      "sha256": "c00844a285eea982a388307fda6dbb584a6c417a9898238932cb5cbce95a09e0"
+      "size": 4162727,
+      "sha256": "8aaac7090f0c785706a96bac9c4d962c7eaa532520f1912975cf80536a6dd65b"
     },
     {
       "name": "Stock_TFT_2.5.15_FullAB_Rollback.bin",
@@ -21,8 +21,8 @@
     {
       "name": "eva_system01.ntm",
       "role": "theme",
-      "size": 439936,
-      "sha256": "549f2597ddf945c2e908c7f545dd04bfb6306f0d23cea222e88548c64b15fdfc"
+      "size": 463316,
+      "sha256": "9014288daf28ea9e7b53bc39df85cc0720cd0a70a237209e0b73a52d73f2bb2b"
     },
     {
       "name": "bmw_id8.ntm",
@@ -35,6 +35,12 @@
       "role": "theme",
       "size": 482000,
       "sha256": "de5bf4ad90fb6c656d62e5077027c0d66138dc281a2187200bc4c33e960a2e05"
+    },
+    {
+      "name": "xiaomi_os.ntm",
+      "role": "theme",
+      "size": 886664,
+      "sha256": "a2c3bc11779e8335fd0f62eded534e67062fa252ba4404d7ba689531d86a44cb"
     }
   ]
 }

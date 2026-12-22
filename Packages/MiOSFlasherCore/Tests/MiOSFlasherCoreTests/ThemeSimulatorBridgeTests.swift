@@ -187,7 +187,7 @@ final class ThemeSimulatorBridgeTests: XCTestCase {
         state.musicPlaying = false
         let t = ThemeSimulatorBridge.telemetry(for: state)
         XCTAssertEqual(t.turnL, 1); XCTAssertEqual(t.turnR, 0); XCTAssertEqual(t.hazard, 0)
-        XCTAssertEqual(t.beamOn, 1); XCTAssertEqual(t.indBeamMode, 1); XCTAssertEqual(t.indPosLight, 0)
+        XCTAssertEqual(t.beamOn, 1); XCTAssertEqual(t.indBeamMode, 3, "beamOn=true 即远光 EXT180=3"); XCTAssertEqual(t.indPosLight, 1); XCTAssertEqual(t.indAutoLight, 0)
         XCTAssertEqual(t.charging, 1); XCTAssertGreaterThan(t.chargeRemMin, 0)
         XCTAssertEqual(t.musicPlay, 0)
 
@@ -606,5 +606,55 @@ final class ThemeSimulatorBridgeTests: XCTestCase {
         XCTAssertEqual((defaultDecoded["trip_km"] as? NSNumber)?.doubleValue ?? -1, 25.5, accuracy: 0.001)
         XCTAssertEqual(defaultDecoded["hour"] as? Int, 15)
         XCTAssertEqual(defaultDecoded["minute"] as? Int, 7)
+    }
+}
+
+extension ThemeSimulatorBridgeTests {
+    /// MiOS 1.6.3 EXT_GEAR_RAW (199)：E/C/F/D/S 原始档位区分；E 与 S 独立，无 ES 档。
+    func testGearRawExt199() {
+        XCTAssertEqual(ThemeSimulatorGear.e.gearRaw, 0)
+        XCTAssertEqual(ThemeSimulatorGear.c.gearRaw, 1)
+        XCTAssertEqual(ThemeSimulatorGear.f.gearRaw, 2)
+        XCTAssertEqual(ThemeSimulatorGear.d.gearRaw, 3)
+        XCTAssertEqual(ThemeSimulatorGear.s.gearRaw, 4)
+        XCTAssertFalse(ThemeSimulatorGear.pickerOrder.map(\.rawValue).contains("ES"))
+        let e = ThemeSimulatorBridge.telemetry(for: ThemeSimulatorState(speedKmh: 30, gear: .e))
+        XCTAssertEqual(e.gearId, 2); XCTAssertEqual(e.gearRaw, 0); XCTAssertEqual(e.ready, 1)
+        let s = ThemeSimulatorBridge.telemetry(for: ThemeSimulatorState(speedKmh: 30, gear: .s))
+        XCTAssertEqual(s.gearId, 4); XCTAssertEqual(s.gearRaw, 4); XCTAssertEqual(s.ready, 1)
+        let c = ThemeSimulatorBridge.telemetry(for: ThemeSimulatorState(speedKmh: 30, gear: .c))
+        XCTAssertEqual(c.gearRaw, 1)
+        // gear_raw 必须进遥测 JSON（vm.js EXT199 数据源）。
+        let data = try! JSONEncoder().encode(s)
+        let json = try! JSONSerialization.jsonObject(with: data) as! [String: Any]
+        XCTAssertEqual(json["gear_raw"] as? Int, 4)
+        XCTAssertEqual(json["gear_id"] as? Int, 4)
+    }
+}
+
+extension ThemeSimulatorBridgeTests {
+    /// 灯光卡远光/近光/自动：EXT180/181/194 下发。
+    func testLightModesExt180181194() {
+        func telem(_ mode: ThemeSimulatorLightMode) -> ThemeSimulatorTelemetry {
+            ThemeSimulatorBridge.telemetry(for: ThemeSimulatorState(gear: .d, lightMode: mode))
+        }
+        let off = telem(.off)
+        XCTAssertEqual(off.beamOn, 0); XCTAssertEqual(off.indBeamMode, 0)
+        XCTAssertEqual(off.indPosLight, 0); XCTAssertEqual(off.indAutoLight, 0)
+        let low = telem(.lowBeam)
+        XCTAssertEqual(low.beamOn, 1); XCTAssertEqual(low.indBeamMode, 1)
+        XCTAssertEqual(low.indPosLight, 1); XCTAssertEqual(low.indAutoLight, 0)
+        let high = telem(.highBeam)
+        XCTAssertEqual(high.beamOn, 1); XCTAssertEqual(high.indBeamMode, 3)
+        XCTAssertEqual(high.indPosLight, 1); XCTAssertEqual(high.indAutoLight, 0)
+        let auto = telem(.auto)
+        XCTAssertEqual(auto.beamOn, 1); XCTAssertEqual(auto.indBeamMode, 4)
+        XCTAssertEqual(auto.indPosLight, 1); XCTAssertEqual(auto.indAutoLight, 1)
+        // 编码键名与 vm.js indMap 对齐。
+        let data = try! JSONEncoder().encode(auto)
+        let json = try! JSONSerialization.jsonObject(with: data) as! [String: Any]
+        XCTAssertEqual(json["ind_beam_mode"] as? Int, 4)
+        XCTAssertEqual(json["ind_pos_light"] as? Int, 1)
+        XCTAssertEqual(json["ind_auto_light"] as? Int, 1)
     }
 }

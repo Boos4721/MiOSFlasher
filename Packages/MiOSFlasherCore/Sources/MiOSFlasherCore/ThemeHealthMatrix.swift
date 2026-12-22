@@ -93,6 +93,8 @@ public struct HealthMatrixVector: Equatable, Sendable, Codable {
         case "H": return .h
         case "A": return .a
         case "E": return .e
+        case "C": return .c
+        case "F": return .f
         case "D": return .d
         case "S": return .s
         case "X1": return .x1

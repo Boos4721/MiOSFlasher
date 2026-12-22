@@ -562,3 +562,21 @@ final class AppUpdateTests: XCTestCase {
         XCTAssertEqual(cached, info)
     }
 }
+
+extension AppUpdateTests {
+    /// 1.6.3 build1 起 build 号重新计数：跨版本更新先比 versionName。
+    func testUpdateAvailableAcrossVersionReset() {
+        let v163b1 = AppUpdateInfo(tag: ParsedReleaseTag(versionName: "1.6.3", build: 1))
+        XCTAssertTrue(v163b1.updateAvailable(currentBuild: 49, currentVersion: "1.6.2"),
+                      "1.6.3 build1 对 1.6.2 build49 是更新")
+        XCTAssertFalse(v163b1.updateAvailable(currentBuild: 1, currentVersion: "1.6.3"))
+        let v163b2 = AppUpdateInfo(tag: ParsedReleaseTag(versionName: "1.6.3", build: 2))
+        XCTAssertTrue(v163b2.updateAvailable(currentBuild: 1, currentVersion: "1.6.3"))
+        let v162b50 = AppUpdateInfo(tag: ParsedReleaseTag(versionName: "1.6.2", build: 50))
+        XCTAssertFalse(v162b50.updateAvailable(currentBuild: 1, currentVersion: "1.6.3"),
+                       "旧版本线不算更新")
+        XCTAssertEqual(AppUpdateInfo.compareVersionNames("1.6.3", "1.6.2"), 1)
+        XCTAssertEqual(AppUpdateInfo.compareVersionNames("1.6.3", "1.6.3"), 0)
+        XCTAssertEqual(AppUpdateInfo.compareVersionNames("1.6.2", "1.6.10"), -1)
+    }
+}

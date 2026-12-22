@@ -225,6 +225,10 @@ struct BuiltinThemeStyle {
 
     init(theme: BuiltinTheme) {
         switch theme {
+        case .xiaomi:
+            color = Palette.xiaomi
+            icon = "sparkles"
+            caption = "小米澎湃 OS · 光域全量版（置顶推荐）"
         case .eva:
             color = Palette.eva
             icon = "bolt.fill"

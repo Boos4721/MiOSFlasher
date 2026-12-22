@@ -30,6 +30,8 @@ public struct SimulatorSceneSnapshot: Codable, Equatable, Sendable {
     public var turnRight: Bool
     public var hazard: Bool
     public var beamOn: Bool
+    /// 大灯模式；可选以兼容旧预设存档，nil 时按 beamOn 回退（true=远光）。
+    public var lightMode: ThemeSimulatorLightMode?
     // 天气与日夜（EXT280 / EXT281）
     public var weatherType: Int
     public var weatherValid: Bool
@@ -82,6 +84,7 @@ public struct SimulatorSceneSnapshot: Codable, Equatable, Sendable {
         turnRight = state.turnRight
         hazard = state.hazard
         beamOn = state.beamOn
+        lightMode = state.lightMode
         weatherType = state.weatherType
         weatherValid = state.weatherValid
         weatherFlag = state.weatherFlag
@@ -129,7 +132,7 @@ public struct SimulatorSceneSnapshot: Codable, Equatable, Sendable {
         next.turnLeft = turnLeft
         next.turnRight = turnRight
         next.hazard = hazard
-        next.beamOn = beamOn
+        next.lightMode = lightMode ?? (beamOn ? .highBeam : .off)
         next.weatherType = Swift.min(17, Swift.max(0, weatherType))
         next.weatherValid = weatherValid
         next.weatherFlag = weatherFlag == 0 ? 0 : 1

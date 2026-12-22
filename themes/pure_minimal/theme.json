@@ -9,6 +9,6 @@
   "crc32": "0x1025abc5",
   "preview": "pure_minimal/preview.png",
   "download": "pure_minimal/pure_minimal.ntm",
-  "firmware": "1.6.2",
+  "firmware": "1.6.3",
   "license": "MIT"
 }

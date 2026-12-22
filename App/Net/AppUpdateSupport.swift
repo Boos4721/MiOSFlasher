@@ -58,12 +58,12 @@ extension AppModel {
             appUpdateStore.markChecked()
             appUpdateLastCheckAt = appUpdateStore.lastCheckAt
             appUpdateStore.saveCache(info)
-            let policy = appUpdateStore.promptPolicy(for: info, currentBuild: AppModel.appBuild)
+            let policy = appUpdateStore.promptPolicy(for: info, currentBuild: AppModel.appBuild, currentVersion: AppModel.appVersion)
             switch policy {
             case .forced: appUpdateState = .available(info, forced: true)
             case .optional: appUpdateState = .available(info, forced: false)
             case .none:
-                if info.updateAvailable(currentBuild: AppModel.appBuild) {
+                if info.updateAvailable(currentBuild: AppModel.appBuild, currentVersion: AppModel.appVersion) {
                     appUpdateState = .available(info, forced: false)
                     log("\(Self.appUpdateTag) 发现新版本 \(info.displayVersion)，该 build 已被忽略")
                 } else {
@@ -85,7 +85,7 @@ extension AppModel {
                 log("[WARN] \(Self.appUpdateTag) 检查失败（\(message)），使用缓存版本 \(cached.displayVersion)")
                 if LaunchUpdatePolicy.shouldSurfaceFailure(manual: manual) {
                     presentAppUpdatePromptIfNeeded(info: cached,
-                                                   policy: appUpdateStore.promptPolicy(for: cached, currentBuild: AppModel.appBuild),
+                                                   policy: appUpdateStore.promptPolicy(for: cached, currentBuild: AppModel.appBuild, currentVersion: AppModel.appVersion),
                                                    force: manual)
                 } else {
                     log("\(Self.appUpdateTag) 自动检查失败已静默处理（不弹窗）")
@@ -111,7 +111,7 @@ extension AppModel {
 
     /// 从「日志 → 应用更新」卡片或手动检查打开更新提示/下载面板。
     func presentAppUpdateFromSettings(info: AppUpdateInfo) {
-        let forced = appUpdateStore.promptPolicy(for: info, currentBuild: AppModel.appBuild) == .forced
+        let forced = appUpdateStore.promptPolicy(for: info, currentBuild: AppModel.appBuild, currentVersion: AppModel.appVersion) == .forced
             || info.isForceUpdate(currentBuild: AppModel.appBuild)
         resetInactiveAppUpdateDownload()
         appUpdatePrompt = AppUpdatePromptRequest(info: info, forced: forced)

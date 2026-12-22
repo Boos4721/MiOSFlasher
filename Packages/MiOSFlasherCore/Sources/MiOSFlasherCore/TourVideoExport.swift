@@ -79,7 +79,7 @@ public struct TourVideoPlan: Equatable, Sendable {
     public let includeCaptions: Bool
 
     /// 默认计划：使用演示各幕真实时长（含开机动画 3s 与倒车 4s）。
-    public init(fps: Int = TourVideoPlan.fps, includeCaptions: Bool = true) {
+    public init(fps: Int = TourVideoPlan.fps, includeCaptions: Bool = false) {
         self.init(sceneDurations: PreviewTourScene.allCases.map(\.duration),
                   sceneTitles: PreviewTourScene.allCases.map(\.title),
                   fps: fps,
@@ -87,7 +87,7 @@ public struct TourVideoPlan: Equatable, Sendable {
     }
 
     /// 动态演示计划：按当前主题的 `PreviewTour.steps` 生成。
-    public init(steps: [PreviewTourStep], fps: Int = TourVideoPlan.fps, includeCaptions: Bool = true) {
+    public init(steps: [PreviewTourStep], fps: Int = TourVideoPlan.fps, includeCaptions: Bool = false) {
         self.init(sceneDurations: steps.map(\.duration),
                   sceneTitles: steps.map(\.title),
                   fps: fps,
@@ -98,7 +98,7 @@ public struct TourVideoPlan: Equatable, Sendable {
     public init(sceneCount: Int,
                 sceneDuration: Double,
                 fps: Int = TourVideoPlan.fps,
-                includeCaptions: Bool = true) {
+                includeCaptions: Bool = false) {
         let safeScenes = max(1, sceneCount)
         let safeDuration = max(0.001, sceneDuration)
         self.init(sceneDurations: Array(repeating: safeDuration, count: safeScenes),
@@ -109,7 +109,7 @@ public struct TourVideoPlan: Equatable, Sendable {
     public init(sceneDurations: [Double],
                 sceneTitles: [String]? = nil,
                 fps: Int = TourVideoPlan.fps,
-                includeCaptions: Bool = true) {
+                includeCaptions: Bool = false) {
         let durations = (sceneDurations.isEmpty ? [3.0] : sceneDurations).map { max(0.001, $0) }
         let titles = sceneTitles ?? PreviewTourScene.allCases.map(\.title)
         let safeFPS = max(1, fps)

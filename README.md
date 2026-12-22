@@ -6,7 +6,7 @@
 [![Latest Release](https://img.shields.io/github/v/release/Boos4721/MiOSFlasher?label=release)](https://github.com/Boos4721/MiOSFlasher/releases)
 ![Platform](https://img.shields.io/badge/platform-iOS%2015%2B-lightgrey)
 ![Swift](https://img.shields.io/badge/Swift-6-orange)
-![Upstream](https://img.shields.io/badge/upstream%20firmware-v1.6.2-blue)
+![Upstream](https://img.shields.io/badge/upstream%20firmware-v1.6.3-blue)
 [![Theme Market](https://img.shields.io/badge/theme%20market-themes%2F-orange)](themes/README.md)
 [![Web Editor](https://img.shields.io/badge/web%20editor-online-2ea44f)](https://ntm-theme-editor.boos6.workers.dev/)
 
@@ -34,7 +34,7 @@
 ### 主题与主题市场
 - **主题市场**（build44，详见下节）：浏览社区主题，预览后导入或一键刷入；打开自动刷新、多镜像竞速下载（build47）。
 - **一键启用主题**：先过只读车辆体检并显式确认，再自动切内置 → 上传 → 激活新槽位 → 验证，不用手动腾槽位。
-- **本地主题管理**：导入、重命名、分享、删除 `.ntm`，导入即校验；卡片显示模拟器渲染的真实帧预览。内置上游 EVA / BMW / KTM 主题随固件同步；自制主题不再随包内置，统一从市场获取。
+- **本地主题管理**：导入、重命名、分享、删除 `.ntm`，导入即校验；卡片显示模拟器渲染的真实帧预览。内置上游小米澎湃 OS · 光域（置顶）/ EVA / BMW / KTM 主题随固件同步；自制主题不再随包内置，统一从市场获取。
 - **分享与扫码导入**（详见折叠区）：二维码卡片分享（匿名直链冗余双链或粘贴直链）；扫码/深链导入，SHA-256 不匹配硬拒绝，确认后才导入，绝不自动刷写。
 
 ### 主题模拟器
@@ -302,7 +302,7 @@ App「主题」页内置市场，数据托管在本仓库 [`themes/`](themes/REA
 2. 同一 API 经可代理线路（`gh-proxy.com`、`cdn.gh-proxy.org`，形式 `https://<proxy>/https://api.github.com/...`）；
 3. `https://github.com/Boos4721/MiOSFlasher/releases/latest` 重定向解析 tag（避开 API 限流/配额），再按命名约定构造资产地址 `https://github.com/Boos4721/MiOSFlasher/releases/download/<tag>/MiOSFlasher-<上游版本>-build<N>-adhoc-hotspot.ipa`。
 
-- tag 约定 `v<上游版本>-build<N>`：`<上游版本>` 为点分数字（如 `1.6.2`）作 versionName，`N` 为正整数作 versionCode；最新 build 大于当前 `CFBundleVersion` 即视为有更新。
+- tag 约定 `v<上游版本>-build<N>`：`<上游版本>` 为点分数字（如 `1.6.2`）作 versionName，`N` 为正整数作 versionCode；先比 versionName 再比 build（1.6.3 build1 起 build 号按上游版本重新计数）。
 - 偏好资产为 `MiOSFlasher-<上游版本>-build<N>-adhoc-hotspot.ipa`（找不到精确名称时回退匹配同 build 的 `…-adhoc-hotspot.ipa`）；`browser_download_url` 只在与约定地址完全一致时才采纳，`digest`（`sha256:<hex>`）用于下载后校验。
 - 成功结果缓存 7 天（UserDefaults，含版本、摘要、标签与原始发布说明），检查失败时显示缓存版本状态。自动检查默认开启、**每次启动都检查**（已移除 24 小时节流，仅受「自动检查更新」开关控制）；自动检查失败静默不弹窗，手动「检查更新」不受限制。
 

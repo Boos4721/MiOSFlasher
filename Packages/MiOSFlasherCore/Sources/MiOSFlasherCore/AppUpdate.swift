@@ -210,7 +210,27 @@ public struct AppUpdateInfo: Equatable, Sendable {
     public var displayVersion: String { "\(versionName) (build \(versionCode))" }
     public var notesSummary: String { AppUpdateNotes.summary(releaseNotes) }
 
-    public func updateAvailable(currentBuild: Int) -> Bool { versionCode > currentBuild }
+    /// 版本比较先比 versionName 再比 build：新版起 build 号按上游版本
+    /// 重新计数，仅比 build 会漏掉跨版本更新。未提供 currentVersion 时退回旧语义。
+    public func updateAvailable(currentBuild: Int, currentVersion: String? = nil) -> Bool {
+        if let currentVersion {
+            let order = Self.compareVersionNames(versionName, currentVersion)
+            if order != 0 { return order > 0 }
+        }
+        return versionCode > currentBuild
+    }
+
+    /// 点分数字版本比较：返回 1 / 0 / -1（lhs 大于 / 等于 / 小于 rhs）。
+    public static func compareVersionNames(_ lhs: String, _ rhs: String) -> Int {
+        let l = lhs.split(separator: ".").map { Int($0) ?? 0 }
+        let r = rhs.split(separator: ".").map { Int($0) ?? 0 }
+        for i in 0..<max(l.count, r.count) {
+            let a = i < l.count ? l[i] : 0
+            let b = i < r.count ? r[i] : 0
+            if a != b { return a > b ? 1 : -1 }
+        }
+        return 0
+    }
     public func isForceUpdate(currentBuild: Int) -> Bool { minimumBuild > currentBuild }
 }
 
@@ -688,10 +708,15 @@ public struct AppUpdateStore {
                              manifestForceUpdate: (json["manifestForceUpdate"] as? NSNumber)?.boolValue ?? false)
     }
 
-    public func promptPolicy(for info: AppUpdateInfo, currentBuild: Int) -> AppUpdatePromptPolicy {
-        guard info.updateAvailable(currentBuild: currentBuild) else { return .none }
+    public func promptPolicy(for info: AppUpdateInfo, currentBuild: Int,
+                             currentVersion: String? = nil) -> AppUpdatePromptPolicy {
+        guard info.updateAvailable(currentBuild: currentBuild, currentVersion: currentVersion) else { return .none }
         if info.isForceUpdate(currentBuild: currentBuild) { return .forced }
-        if let ignored = ignoredBuild, info.versionCode <= ignored { return .none }
+        // ignoredBuild 是旧版本线的 build 号；跨版本更新不被它压住。
+        let crossVersion = currentVersion.map {
+            AppUpdateInfo.compareVersionNames(info.versionName, $0) > 0
+        } ?? false
+        if !crossVersion, let ignored = ignoredBuild, info.versionCode <= ignored { return .none }
         return .optional
     }
 }
