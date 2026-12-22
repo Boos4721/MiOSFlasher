@@ -72,6 +72,8 @@ final class AssetsManifestTests: XCTestCase {
             let dir = repoRoot.appendingPathComponent(root)
             guard let walker = FileManager.default.enumerator(at: dir, includingPropertiesForKeys: nil) else { continue }
             for case let url as URL in walker where url.pathExtension == "swift" {
+                // FirmwareCatalog 是降级回退版本目录数据本身，版本号即其内容，豁免。
+                if url.lastPathComponent == "FirmwareCatalog.swift" { continue }
                 let text = try String(contentsOf: url, encoding: .utf8)
                 if pattern.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)) != nil {
                     offenders.append(url.path.replacingOccurrences(of: repoRoot.path + "/", with: ""))

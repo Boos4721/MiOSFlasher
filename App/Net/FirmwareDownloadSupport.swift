@@ -1,7 +1,7 @@
 import Foundation
 import MiOSFlasherCore
 
-/// 固件版本列表下载状态（降级回退到旧版本，如 v1.6.2）。
+/// 固件版本列表下载状态（降级回退到旧版本）。
 enum FirmwareDownloadState: Equatable {
     case downloading(tag: String, route: AppDownloadRoute)
     case failed(tag: String, message: String)

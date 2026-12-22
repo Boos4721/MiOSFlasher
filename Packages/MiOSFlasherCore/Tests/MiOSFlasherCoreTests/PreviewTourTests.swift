@@ -360,7 +360,7 @@ final class PreviewTourTests: XCTestCase {
 
         let cruiseHold = tour.tick(dt: 1.0)!
         XCTAssertEqual(cruiseHold.speedKmh, 42, accuracy: 0.001)
-        let slowing = tour.tick(dt: 1.5)!
+        let slowing = tour.tick(dt: 1.0)! // scene time 2.0，减速到 21
         XCTAssertEqual(tour.currentScene, .returnCruise)
         XCTAssertEqual(slowing.speedKmh, 21, accuracy: 0.001)
         XCTAssertEqual(slowing.gear, .d)
@@ -384,7 +384,7 @@ final class PreviewTourTests: XCTestCase {
         XCTAssertEqual(boot.powerState, .on)
         XCTAssertEqual(boot.bootRequest, base.bootRequest + 1)
 
-        let handoff = tour.tick(dt: 3.0)!
+        let handoff = tour.tick(dt: 3.4)! // 开机幕 3.4s
         XCTAssertEqual(tour.currentScene, .cruise)
         // build35：开机交接后先停在 P 档等 READY 点亮（巡航前 0.9s）
         XCTAssertEqual(handoff.gear, .p)
@@ -421,10 +421,9 @@ final class PreviewTourTests: XCTestCase {
     func testLargeTickWrapsMultipleScenes() {
         var tour = PreviewTour(baseState: base)
         tour.start()
-        // boot+cruise+boost+shift = 12s, reverse = 4s (16), charging 19, incomingCall 22,
-        // inCall 25, volumeHUD 28, signals 31, tireAlert 34, overheatAlert 37,
-        // faultAlert 40, noticeAlert 43, navigation 46, settingsPage starts at 46.
-        let state = tour.tick(dt: 46.5)!
+        // boot 3.4 + cruise/boost/shift 9 + reverse 4 + charging..tireMonitor 8×3
+        // + 四报警 4×2.5 + navigation 2.5 = settingsPage starts at 49.9.
+        let state = tour.tick(dt: 50.4)!
         XCTAssertEqual(tour.currentScene, .settingsPage)
         XCTAssertEqual(tour.completedLoops, 0)
         XCTAssertEqual(tour.sceneElapsed, 0.5, accuracy: 0.0001)
@@ -550,7 +549,7 @@ final class PreviewTourTests: XCTestCase {
         XCTAssertEqual(flippedOptions.setEdit, 1)
         XCTAssertEqual(flippedOptions.setVals?[1], 2)
 
-        let confirmed = tour.tick(dt: 0.7)! // scene time 2.60
+        let confirmed = tour.tick(dt: 0.5)! // scene time 2.40（设置幕 2.5s）
         XCTAssertFalse(confirmed.settings.editing)
         XCTAssertEqual(confirmed.settings.value(forRow: 1), 2)
         XCTAssertEqual(ThemeSimulatorBridge.renderOptions(for: confirmed).setEdit, 0)
@@ -802,7 +801,7 @@ final class PreviewTourTests: XCTestCase {
         XCTAssertFalse(state.effectiveReady)
         XCTAssertEqual(state.gear, .p)
         // 巡航幕前段：仍 P 档 READY 熄灭、车速 0
-        state = tour.tick(dt: 1.6)!
+        state = tour.tick(dt: 2.0)! // 开机幕 3.4s，巡航幕 t=0.1
         XCTAssertEqual(tour.currentScene, .cruise)
         XCTAssertFalse(state.effectiveReady)
         XCTAssertEqual(state.gear, .p)
