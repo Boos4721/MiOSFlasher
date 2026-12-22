@@ -14,6 +14,7 @@ import argparse
 import hashlib
 import json
 import os
+import re
 import shutil
 import sys
 import tempfile
@@ -120,7 +121,34 @@ def markdown_table(manifest: dict) -> str:
     return "\n".join(lines)
 
 
+def sync_build_number_to_github_env() -> None:
+    """Derive BUILD_NUMBER from project.yml for later CI steps.
+
+    project.yml (CURRENT_PROJECT_VERSION) is the single source of truth for
+    the build number; the workflow-level BUILD_NUMBER env is only a fallback
+    default. Writing GITHUB_ENV here (first repo script step in build-ipa.yml)
+    keeps IPA names, verification and update.json in sync automatically when
+    the build number bumps, with no workflow edit needed.
+    """
+    github_env = os.environ.get("GITHUB_ENV")
+    if not github_env:
+        return
+    project_yml = Path("project.yml")
+    if not project_yml.is_file():
+        return
+    match = re.search(
+        r'CURRENT_PROJECT_VERSION:\s*"(\d+)"', project_yml.read_text(encoding="utf-8")
+    )
+    if not match:
+        die("project.yml 未找到 CURRENT_PROJECT_VERSION")
+    build_number = match.group(1)
+    with open(github_env, "a", encoding="utf-8") as handle:
+        handle.write(f"BUILD_NUMBER={build_number}\n")
+    print(f"BUILD_NUMBER 已从 project.yml 同步为 {build_number}")
+
+
 def cmd_fetch(args: argparse.Namespace) -> None:
+    sync_build_number_to_github_env()
     manifest = load_manifest(Path(args.manifest))
     assets_dir = Path(args.assets_dir)
     fixtures_dir = Path(args.fixtures_dir) if args.fixtures_dir else None
