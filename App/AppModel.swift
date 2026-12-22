@@ -383,7 +383,7 @@ final class AppModel: ObservableObject {
     @Published var appUpdateLastCheckAt: Date?
     let appUpdateStore = AppUpdateStore()
     var appUpdateDownloadTask: Task<Void, Never>?
-    var appUpdatePromptedBuilds: Set<Int> = []
+    var appUpdatePromptedBuilds: Set<String> = []
 
     // MARK: internals
     private let session = VehicleSession()

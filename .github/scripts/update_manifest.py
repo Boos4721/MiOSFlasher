@@ -61,9 +61,31 @@ def parse_min_build(line: str) -> int | None:
     return int(digits)
 
 
-def parse_markers(notes: str) -> tuple[int, bool]:
+def parse_min_version(line: str) -> tuple[str, int] | None:
+    lower = line.lower()
+    if not lower.startswith("min-version"):
+        return None
+    rest = line[len("min-version"):].lstrip(" \t")
+    if not rest or rest[0] not in ":：":
+        return None
+    token = rest[1:].strip()
+    if token.startswith("v"):
+        token = token[1:]
+    match = re.fullmatch(r"(\d+(?:\.\d+){0,3})(?:-build(\d+))?", token)
+    if not match:
+        return None
+    return match.group(1), int(match.group(2) or 0)
+
+
+def version_key(name: str, build: int) -> tuple[tuple[int, ...], int]:
+    return tuple(int(part) for part in name.split(".")), build
+
+
+def parse_markers(notes: str) -> tuple[int, bool, str | None, int]:
     minimum = 0
     forced = False
+    min_version_name: str | None = None
+    min_version_build = 0
     for raw in notes.splitlines():
         line = normalize_marker_line(raw)
         if not line:
@@ -73,7 +95,12 @@ def parse_markers(notes: str) -> tuple[int, bool]:
         value = parse_min_build(line)
         if value is not None:
             minimum = max(minimum, value)
-    return minimum, forced
+        version_value = parse_min_version(line)
+        if version_value is not None:
+            name, build = version_value
+            if min_version_name is None or version_key(name, build) > version_key(min_version_name, min_version_build):
+                min_version_name, min_version_build = name, build
+    return minimum, forced, min_version_name, min_version_build
 
 
 def is_rule(line: str) -> bool:
@@ -85,7 +112,7 @@ def is_marker_line(raw: str) -> bool:
     line = normalize_marker_line(raw)
     if not line:
         return False
-    return "[force]" in line.lower() or parse_min_build(line) is not None
+    return "[force]" in line.lower() or parse_min_build(line) is not None or parse_min_version(line) is not None
 
 
 def summarize_notes(notes: str, max_lines: int = SUMMARY_LINE_LIMIT) -> str:
@@ -151,7 +178,12 @@ def generate(args: argparse.Namespace) -> None:
             "downloadURL": f"https://github.com/{args.repo}/releases/download/{canonical_tag}/{name}",
         })
 
-    min_build, force_update = parse_markers(notes_text)
+    min_build, force_update, min_version_name, min_version_build = parse_markers(notes_text)
+    if force_update:
+        # [force]：最低版本 = 本版本，低于它的全部强制更新（版本感知，旧 build 号更大也触发）。
+        min_build = max(min_build, build)
+        if min_version_name is None or version_key(version, build) > version_key(min_version_name, min_version_build):
+            min_version_name, min_version_build = version, build
     manifest = {
         "versionName": version,
         "versionCode": build,
@@ -159,6 +191,9 @@ def generate(args: argparse.Namespace) -> None:
         "releaseNotes": summarize_notes(notes_text),
         "minBuild": min_build,
         "forceUpdate": force_update,
+        # 远程最低版本（热配置）：低于 minVersionName/minVersionBuild 启动强制更新弹窗不可关闭。
+        "minVersionName": min_version_name,
+        "minVersionBuild": min_version_build,
         "assets": assets,
         # 远程公告热更新：新版启动弹窗优先显示此文案；旧版靠 releaseNotes 首行同文案。
         "announcement": "本软件免费开源，禁止倒卖。闲鱼倒卖狗死全家。",

@@ -32,14 +32,23 @@ public struct ParsedReleaseTag: Equatable, Sendable {
 /// 约定（写入 README 的 Release 说明）：
 /// - 单独一行 `min-build: N`（可写成列表项 / 加粗 / 行内代码）表示 build < N 的客户端强制更新；
 /// - 单独一行 `[force]` 表示该 Release 对低于它的所有版本强制更新（等价于 `min-build: <本版本 build>`）；
-/// - 两者同时出现时取较大值。
+/// - 单独一行 `min-version: <版本号>-build<N>` 表示低于该「版本号+build」的客户端强制更新
+///   （build 号跨上游版本重新计数，只比 build 会漏掉旧版本线 build 号更大的旧版）；
+/// - 多者同时出现时取较大值。
 public struct AppReleaseMarkers: Equatable, Sendable {
     public let minimumBuild: Int?
     public let hasForceFlag: Bool
+    /// `min-version:` 标记的最低版本号（点分数字），无则 nil。
+    public let minimumVersionName: String?
+    /// `min-version:` 标记的最低 build（裸版本号时为 0）。
+    public let minimumVersionBuild: Int
 
-    public init(minimumBuild: Int?, hasForceFlag: Bool) {
+    public init(minimumBuild: Int?, hasForceFlag: Bool,
+                minimumVersionName: String? = nil, minimumVersionBuild: Int = 0) {
         self.minimumBuild = minimumBuild
         self.hasForceFlag = hasForceFlag
+        self.minimumVersionName = minimumVersionName
+        self.minimumVersionBuild = minimumVersionBuild
     }
 
     public static let none = AppReleaseMarkers(minimumBuild: nil, hasForceFlag: false)
@@ -54,6 +63,8 @@ public struct AppReleaseMarkers: Equatable, Sendable {
     public static func parse(_ notes: String) -> AppReleaseMarkers {
         var minimum: Int?
         var forced = false
+        var minVersionName: String?
+        var minVersionBuild = 0
         for rawLine in notes.components(separatedBy: .newlines) {
             let line = normalizeLine(rawLine)
             guard !line.isEmpty else { continue }
@@ -64,8 +75,40 @@ public struct AppReleaseMarkers: Equatable, Sendable {
             if let value = parseMinBuild(lower) {
                 minimum = Swift.max(minimum ?? 0, value)
             }
+            if let value = parseMinVersion(lower) {
+                let order = minVersionName.map {
+                    AppUpdateInfo.compareVersionNames(value.name, $0)
+                } ?? 1
+                if order > 0 || (order == 0 && value.build > minVersionBuild) {
+                    minVersionName = value.name
+                    minVersionBuild = value.build
+                }
+            }
         }
-        return AppReleaseMarkers(minimumBuild: minimum, hasForceFlag: forced)
+        return AppReleaseMarkers(minimumBuild: minimum, hasForceFlag: forced,
+                                 minimumVersionName: minVersionName,
+                                 minimumVersionBuild: minVersionBuild)
+    }
+
+    /// 解析 `min-version: <版本号>-build<N>` / `min-version: <版本号>`（行首，冒号可全角）。
+    private static func parseMinVersion(_ line: String) -> (name: String, build: Int)? {
+        guard line.hasPrefix("min-version") else { return nil }
+        var rest = line.dropFirst("min-version".count)
+        rest = rest.drop(while: { $0 == " " || $0 == "\t" })
+        guard let colon = rest.first, colon == ":" || colon == "：" else { return nil }
+        var token = String(rest.dropFirst()).trimmingCharacters(in: .whitespacesAndNewlines)
+        if token.hasPrefix("v") { token.removeFirst() }
+        if let range = token.range(of: "-build") {
+            let name = String(token[..<range.lowerBound])
+            let buildText = String(token[range.upperBound...])
+            guard AppUpdateReleaseParser.isValidVersion(name),
+                  !buildText.isEmpty, buildText.count <= 9,
+                  buildText.allSatisfy({ $0.isASCII && $0.isNumber }),
+                  let build = Int(buildText) else { return nil }
+            return (name, build)
+        }
+        guard AppUpdateReleaseParser.isValidVersion(token) else { return nil }
+        return (token, 0)
     }
 
     /// 去掉 markdown 列表符号、引用、标题、强调与行内代码包裹，便于识别标记行。
@@ -99,7 +142,7 @@ public struct AppReleaseMarkers: Equatable, Sendable {
         let line = normalizeLine(raw)
         guard !line.isEmpty else { return false }
         let lower = line.lowercased()
-        return lower.contains("[force]") || parseMinBuild(lower) != nil
+        return lower.contains("[force]") || parseMinBuild(lower) != nil || parseMinVersion(lower) != nil
     }
 }
 
@@ -168,6 +211,11 @@ public struct AppUpdateInfo: Equatable, Sendable {
     public let minimumBuild: Int
     /// 清单显式声明强制更新时为 true。
     public let forceUpdateFlag: Bool
+    /// 生效的最低版本号（update.json `minVersionName` / 说明 `min-version:` /
+    /// `[force]` 合并后的最大值）；nil 表示只按 build 比较。
+    public let minimumVersionName: String?
+    /// 生效的最低版本号对应的 build。
+    public let minimumVersionBuild: Int
     /// 远程公告（update.json `announcement`），无则 nil 用内置兜底。
     public let announcement: String?
 
@@ -183,7 +231,9 @@ public struct AppUpdateInfo: Equatable, Sendable {
                 digestSource: AppUpdateDigestSource? = nil,
                 manifestMinBuild: Int? = nil,
                 manifestForceUpdate: Bool = false,
-                announcement: String? = nil) {
+                announcement: String? = nil,
+                manifestMinVersionName: String? = nil,
+                manifestMinVersionBuild: Int = 0) {
         self.versionName = versionName
         self.versionCode = versionCode
         self.tag = tag
@@ -206,6 +256,24 @@ public struct AppUpdateInfo: Equatable, Sendable {
         let manifestMinimum = forcedByManifest ? Swift.max(versionCode, explicitMin) : explicitMin
         self.minimumBuild = Swift.max(notesMinimum, manifestMinimum)
         self.forceUpdateFlag = manifestForceUpdate || markers.hasForceFlag
+        // 最低版本取各来源最大值：清单 minVersion、说明 min-version、[force]/forceUpdate（=本版本）。
+        var candidates: [(name: String, build: Int)] = []
+        if let manifestMinVersionName,
+           AppUpdateReleaseParser.isValidVersion(manifestMinVersionName) {
+            candidates.append((manifestMinVersionName, Swift.max(0, manifestMinVersionBuild)))
+        }
+        if let markerName = markers.minimumVersionName {
+            candidates.append((markerName, markers.minimumVersionBuild))
+        }
+        if self.forceUpdateFlag {
+            candidates.append((versionName, versionCode))
+        }
+        let best = candidates.max { lhs, rhs in
+            let order = Self.compareVersionNames(lhs.name, rhs.name)
+            return order != 0 ? order < 0 : lhs.build < rhs.build
+        }
+        self.minimumVersionName = best?.name
+        self.minimumVersionBuild = best?.build ?? 0
         let ann = announcement?.trimmingCharacters(in: .whitespacesAndNewlines)
         self.announcement = (ann?.isEmpty == false) ? String(ann!.prefix(500)) : nil
     }
@@ -250,6 +318,27 @@ public struct AppUpdateInfo: Equatable, Sendable {
         return 0
     }
     public func isForceUpdate(currentBuild: Int) -> Bool { minimumBuild > currentBuild }
+
+    /// 版本感知的强制更新判定：当前「版本号+build」低于最低版本即强制。
+    /// 旧版本线 build 号可能更大，只比 build 会漏判。
+    public func isForceUpdate(currentBuild: Int, currentVersion: String?) -> Bool {
+        if let minimumVersionName, let currentVersion {
+            let order = Self.compareVersionNames(currentVersion, minimumVersionName)
+            if order != 0 { return order < 0 }
+            return currentBuild < minimumVersionBuild
+        }
+        return isForceUpdate(currentBuild: currentBuild)
+    }
+
+    /// 最低版本展示文案（版本号 + build）；无最低版本号时退回 `build N`。
+    public var minimumVersionDisplay: String {
+        if let minimumVersionName {
+            return minimumVersionBuild > 0
+                ? "\(minimumVersionName) build \(minimumVersionBuild)"
+                : minimumVersionName
+        }
+        return "build \(minimumBuild)"
+    }
 }
 
 /// 应用更新发布数据来源常量。
@@ -314,6 +403,10 @@ public struct AppUpdateManifest: Equatable, Sendable {
     public let forceUpdate: Bool
     public let assets: [AppUpdateManifestAsset]
     public let announcement: String?
+    /// update.json `minVersionName`：低于此版本号强制更新（远程热配置）。
+    public let minVersionName: String?
+    /// update.json `minVersionBuild`：最低版本号对应的 build。
+    public let minVersionBuild: Int
 
     public init(versionName: String,
                 versionCode: Int,
@@ -322,7 +415,9 @@ public struct AppUpdateManifest: Equatable, Sendable {
                 minBuild: Int,
                 forceUpdate: Bool,
                 assets: [AppUpdateManifestAsset],
-                announcement: String? = nil) {
+                announcement: String? = nil,
+                minVersionName: String? = nil,
+                minVersionBuild: Int = 0) {
         self.versionName = versionName
         self.versionCode = versionCode
         self.tag = tag
@@ -331,6 +426,8 @@ public struct AppUpdateManifest: Equatable, Sendable {
         self.forceUpdate = forceUpdate
         self.assets = assets
         self.announcement = announcement
+        self.minVersionName = minVersionName
+        self.minVersionBuild = minVersionBuild
     }
 
     /// 选择当前版本的偏好资产（adhoc-hotspot；遵循与 API 路径相同的命名规则）。
@@ -363,7 +460,9 @@ public struct AppUpdateManifest: Equatable, Sendable {
                              digestSource: .manifest,
                              manifestMinBuild: minBuild,
                              manifestForceUpdate: forceUpdate,
-                             announcement: announcement)
+                             announcement: announcement,
+                             manifestMinVersionName: minVersionName,
+                             manifestMinVersionBuild: minVersionBuild)
     }
 }
 
@@ -382,7 +481,7 @@ public enum AppUpdateReleaseParser {
         return ParsedReleaseTag(versionName: version, build: build)
     }
 
-    private static func isValidVersion(_ value: String) -> Bool {
+    static func isValidVersion(_ value: String) -> Bool {
         guard !value.isEmpty, value.count <= 24 else { return false }
         let parts = value.split(separator: ".", omittingEmptySubsequences: false)
         guard (1...4).contains(parts.count) else { return false }
@@ -512,6 +611,18 @@ public enum AppUpdateReleaseParser {
             }
             assets.append(AppUpdateManifestAsset(name: name, size: size, sha256: sha256, downloadURL: url))
         }
+        var minVersionName: String?
+        var minVersionBuild = 0
+        if let rawName = json["minVersionName"] as? String {
+            let name = rawName.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard isValidVersion(name) else { return nil }
+            minVersionName = name
+            let rawBuild = (json["minVersionBuild"] as? NSNumber)?.intValue ?? 0
+            guard rawBuild >= 0, rawBuild <= 999_999_999 else { return nil }
+            minVersionBuild = rawBuild
+        } else if let raw = json["minVersionName"], !(raw is NSNull) {
+            return nil
+        }
         let announcementRaw = (json["announcement"] as? String)?
             .trimmingCharacters(in: .whitespacesAndNewlines)
         let announcement = (announcementRaw?.isEmpty == false)
@@ -523,7 +634,9 @@ public enum AppUpdateReleaseParser {
                                  minBuild: minBuildRaw,
                                  forceUpdate: forceUpdate,
                                  assets: assets,
-                                 announcement: announcement)
+                                 announcement: announcement,
+                                 minVersionName: minVersionName,
+                                 minVersionBuild: minVersionBuild)
     }
 
     /// 选择最终更新信息：清单有效且匹配 tag 时优先于 API 结果；否则回退 API 信息。
@@ -691,6 +804,8 @@ public struct AppUpdateStore {
             "manifestForceUpdate": info.forceUpdateFlag,
             "releasePageURL": info.releasePageURL?.absoluteString ?? "",
             "announcement": info.announcement ?? "",
+            "minVersionName": info.minimumVersionName ?? "",
+            "minVersionBuild": info.minimumVersionBuild,
         ]
         if let data = try? JSONSerialization.data(withJSONObject: payload, options: [.sortedKeys]) {
             defaults.set(data, forKey: Self.cacheKey)
@@ -734,13 +849,15 @@ public struct AppUpdateStore {
                              digestSource: source,
                              manifestMinBuild: json["manifestMinBuild"] as? Int,
                              manifestForceUpdate: (json["manifestForceUpdate"] as? NSNumber)?.boolValue ?? false,
-                             announcement: (json["announcement"] as? String).flatMap { $0.isEmpty ? nil : $0 })
+                             announcement: (json["announcement"] as? String).flatMap { $0.isEmpty ? nil : $0 },
+                             manifestMinVersionName: (json["minVersionName"] as? String).flatMap { $0.isEmpty ? nil : $0 },
+                             manifestMinVersionBuild: (json["minVersionBuild"] as? NSNumber)?.intValue ?? 0)
     }
 
     public func promptPolicy(for info: AppUpdateInfo, currentBuild: Int,
                              currentVersion: String? = nil) -> AppUpdatePromptPolicy {
         guard info.updateAvailable(currentBuild: currentBuild, currentVersion: currentVersion) else { return .none }
-        if info.isForceUpdate(currentBuild: currentBuild) { return .forced }
+        if info.isForceUpdate(currentBuild: currentBuild, currentVersion: currentVersion) { return .forced }
         // ignoredBuild 是旧版本线的 build 号；跨版本更新不被它压住。
         let crossVersion = currentVersion.map {
             AppUpdateInfo.compareVersionNames(info.versionName, $0) > 0

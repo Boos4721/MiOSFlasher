@@ -42,8 +42,9 @@ extension AppModel {
         if ProcessInfo.processInfo.environment["MIOS_UI_DEMO"] == "1" { return }
         #endif
         guard appUpdateState != .checking else { return }
-        guard LaunchUpdatePolicy.shouldAutoCheck(autoCheckEnabled: appUpdateStore.autoCheckEnabled) else { return }
-        log("\(Self.appUpdateTag) 启动自动检查更新（每次启动）")
+        // 强制更新检查不受「自动检查更新」开关控制：关掉自动检查也不能绕过最低版本。
+        // 开关关闭时只弹强制更新，普通更新提示保持静默。
+        log("\(Self.appUpdateTag) 启动自动检查更新（每次启动，含强制更新检查）")
         Task { await checkForAppUpdate(manual: false) }
     }
 
@@ -62,7 +63,10 @@ extension AppModel {
             if let announcement = info.announcement {
                 remoteAnnouncement = announcement
             }
-            let policy = appUpdateStore.promptPolicy(for: info, currentBuild: AppModel.appBuild, currentVersion: AppModel.appVersion)
+            var policy = appUpdateStore.promptPolicy(for: info, currentBuild: AppModel.appBuild, currentVersion: AppModel.appVersion)
+            if !manual, policy == .optional, !appUpdateStore.autoCheckEnabled {
+                policy = .none
+            }
             switch policy {
             case .forced: appUpdateState = .available(info, forced: true)
             case .optional: appUpdateState = .available(info, forced: false)
@@ -84,13 +88,14 @@ extension AppModel {
             presentAppUpdatePromptIfNeeded(info: info, policy: policy, force: manual, automatic: !manual)
         case .failure(let message):
             if let cached = appUpdateStore.cachedInfo() {
-                let forced = cached.isForceUpdate(currentBuild: AppModel.appBuild)
+                let forced = cached.isForceUpdate(currentBuild: AppModel.appBuild, currentVersion: AppModel.appVersion)
                 appUpdateState = .cached(cached, forced: forced)
                 log("[WARN] \(Self.appUpdateTag) 检查失败（\(message)），使用缓存版本 \(cached.displayVersion)")
-                if LaunchUpdatePolicy.shouldSurfaceFailure(manual: manual) {
+                // 缓存命中强制更新时离线也要弹（不可关闭），不走自动失败静默。
+                if forced || LaunchUpdatePolicy.shouldSurfaceFailure(manual: manual) {
                     presentAppUpdatePromptIfNeeded(info: cached,
                                                    policy: appUpdateStore.promptPolicy(for: cached, currentBuild: AppModel.appBuild, currentVersion: AppModel.appVersion),
-                                                   force: manual)
+                                                   force: manual || forced)
                 } else {
                     log("\(Self.appUpdateTag) 自动检查失败已静默处理（不弹窗）")
                 }
@@ -106,17 +111,17 @@ extension AppModel {
                                                 force: Bool = false,
                                                 automatic: Bool = false) {
         guard policy != .none else { return }
-        guard force || !appUpdatePromptedBuilds.contains(info.versionCode) else { return }
-        appUpdatePromptedBuilds.insert(info.versionCode)
+        guard force || policy == .forced || !appUpdatePromptedBuilds.contains(info.tag) else { return }
+        appUpdatePromptedBuilds.insert(info.tag)
         resetInactiveAppUpdateDownload()
         appUpdatePrompt = AppUpdatePromptRequest(info: info, forced: policy == .forced, automatic: automatic)
-        log("\(Self.appUpdateTag) 弹出更新提示: \(info.displayVersion)" + (policy == .forced ? "（强制更新 min-build: \(info.minimumBuild)）" : ""))
+        log("\(Self.appUpdateTag) 弹出更新提示: \(info.displayVersion)" + (policy == .forced ? "（强制更新，最低版本 \(info.minimumVersionDisplay)）" : ""))
     }
 
     /// 从「日志 → 应用更新」卡片或手动检查打开更新提示/下载面板。
     func presentAppUpdateFromSettings(info: AppUpdateInfo) {
         let forced = appUpdateStore.promptPolicy(for: info, currentBuild: AppModel.appBuild, currentVersion: AppModel.appVersion) == .forced
-            || info.isForceUpdate(currentBuild: AppModel.appBuild)
+            || info.isForceUpdate(currentBuild: AppModel.appBuild, currentVersion: AppModel.appVersion)
         resetInactiveAppUpdateDownload()
         appUpdatePrompt = AppUpdatePromptRequest(info: info, forced: forced)
     }
@@ -138,6 +143,11 @@ extension AppModel {
 
     func dismissAppUpdatePrompt(ignore: Bool) {
         guard let prompt = appUpdatePrompt else { return }
+        // 强制更新弹窗不可关闭：只能下载更新或打开 Release 页，更新后自然消失。
+        guard !prompt.forced else {
+            log("\(Self.appUpdateTag) 强制更新弹窗不可关闭（最低版本 \(prompt.info.minimumVersionDisplay)）")
+            return
+        }
         if ignore, !prompt.forced {
             appUpdateStore.ignore(build: prompt.info.versionCode)
             log("\(Self.appUpdateTag) 已忽略 build \(prompt.info.versionCode)（更高 build 发布前不再提示）")

@@ -3,7 +3,7 @@ import UIKit
 import MiOSFlasherCore
 
 /// build31 应用内更新检查 UI：
-/// - `AppUpdatePromptView`：发现新版本提示（下载更新 / 稍后 / 忽略此版本；强制更新无忽略且不可滑动关闭）
+/// - `AppUpdatePromptView`：发现新版本提示（下载更新 / 稍后 / 忽略此版本；强制更新不可关闭，只能下载或打开 Release 页）
 /// - `AppUpdateDownloadView`：线路选择、进度条、取消、SHA-256 校验结果与自签说明
 /// - `AppUpdateCard`：日志页「关于与更新」卡片（自动检查开关、线路、手动检查、状态）
 struct AppUpdateSheet: View {
@@ -25,9 +25,9 @@ struct AppUpdateSheet: View {
                 .padding(.bottom, 16)
             }
         }
-        .interactiveDismissDisabled(prompt.forced && !model.appUpdateDownload.isOpen)
+        .interactiveDismissDisabled(prompt.forced)
         .onDisappear {
-            // 滑动关闭 = 稍后；强制更新只有「稍后」返回下次启动再提示。
+            // 滑动关闭 = 稍后；强制更新不可关闭（dismiss 内部拦截）。
             if model.appUpdatePrompt?.id == prompt.id {
                 model.dismissAppUpdatePrompt(ignore: false)
             }
@@ -56,9 +56,9 @@ struct AppUpdatePromptView: View {
             }
             if forced {
                 MessageBanner(tone: .warning,
-                              message: "此版本要求最低 build \(info.minimumBuild)（当前 build \(AppModel.appBuild)），必须更新后才能继续使用新功能。",
+                              message: "当前版本 v\(AppModel.appVersion) build \(AppModel.appBuild) 低于最低版本 \(info.minimumVersionDisplay)，必须更新后才能继续使用。",
                               title: "强制更新",
-                              guidance: "可选择「稍后」暂时关闭，但下次启动会再次提示，且不提供「忽略此版本」。")
+                              guidance: "此弹窗不可关闭。请下载更新并签名安装，或打开 Release 页下载；更新到最低版本后弹窗自动消失。")
             }
             actionButtons
             Text("下载的是 adhoc-hotspot IPA（未签名 / 仅 ad-hoc 签名），App 无法自动安装；下载后需用你自己的证书签名安装。")
@@ -110,7 +110,7 @@ struct AppUpdatePromptView: View {
                                 color: forced ? Palette.amber : Palette.green)
                 }
                 if forced {
-                    Text("强制更新 · min-build \(info.minimumBuild)")
+                    Text("强制更新 · 最低版本 \(info.minimumVersionDisplay)")
                         .font(.caption.weight(.semibold))
                         .foregroundColor(Palette.amber)
                 }
@@ -155,8 +155,14 @@ struct AppUpdatePromptView: View {
             AppButton(title: "下载更新", icon: "arrow.down.circle.fill", tone: .accent, filled: true) {
                 model.openAppUpdateDownloadView()
             }
-            AppButton(title: "稍后", icon: "clock", tone: .neutral) {
-                model.dismissAppUpdatePrompt(ignore: false)
+            if forced {
+                AppButton(title: "打开 Release 页下载", icon: "safari", tone: .secondary) {
+                    UIApplication.shared.open(info.releasePageURL ?? AppUpdateEndpoint.releasePageURL(tag: info.tag))
+                }
+            } else {
+                AppButton(title: "稍后", icon: "clock", tone: .neutral) {
+                    model.dismissAppUpdatePrompt(ignore: false)
+                }
             }
             if !forced {
                 AppButton(title: "忽略此版本", icon: "eye.slash", tone: .neutral) {
@@ -246,7 +252,7 @@ struct AppUpdateDownloadView: View {
                     .lineLimit(2)
             }
             Spacer(minLength: 0)
-            if !model.appUpdateDownload.isActive {
+            if !model.appUpdateDownload.isActive && !forced {
                 Button {
                     model.dismissAppUpdatePrompt(ignore: false)
                 } label: {

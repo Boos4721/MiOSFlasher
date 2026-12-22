@@ -145,6 +145,61 @@ final class AppUpdateTests: XCTestCase {
         XCTAssertEqual(AppReleaseMarkers.parse(""), .none)
     }
 
+    func testMinVersionMarkerParsing() {
+        let markers = AppReleaseMarkers.parse("更新内容\nmin-version: 1.6.3-build4")
+        XCTAssertEqual(markers.minimumVersionName, "1.6.3")
+        XCTAssertEqual(markers.minimumVersionBuild, 4)
+        XCTAssertEqual(AppReleaseMarkers.parse("min-version: 1.6.3").minimumVersionBuild, 0)
+        XCTAssertEqual(AppReleaseMarkers.parse("min-version: abc"), .none)
+        XCTAssertEqual(AppReleaseMarkers.parse("注：min-version: 1.6.3-build4 只在行首有效"), .none)
+        // 摘要跳过 min-version 标记行
+        XCTAssertEqual(AppUpdateNotes.summary("闲鱼倒卖狗死全家\nmin-version: 1.6.3-build4\n[force]"),
+                       "闲鱼倒卖狗死全家")
+    }
+
+    func testForceUpdateIsVersionAwareAcrossBuildReset() {
+        // 最低 1.6.3 build4：1.6.2 build48 的 build 号更大也必须强制（只比 build 会漏判）
+        let info = AppUpdateInfo(versionName: "1.6.3", versionCode: 4, tag: "v1.6.3-build4",
+                                 releaseNotes: "闲鱼倒卖狗死全家\n[force]\nmin-version: 1.6.3-build4",
+                                 assetName: "MiOSFlasher-1.6.3-build4-adhoc-hotspot.ipa",
+                                 downloadURL: AppUpdateEndpoint.assetURL(tag: "v1.6.3-build4",
+                                                                        assetName: "MiOSFlasher-1.6.3-build4-adhoc-hotspot.ipa"))
+        XCTAssertEqual(info.minimumVersionName, "1.6.3")
+        XCTAssertEqual(info.minimumVersionBuild, 4)
+        XCTAssertEqual(info.minimumVersionDisplay, "1.6.3 build 4")
+        XCTAssertTrue(info.isForceUpdate(currentBuild: 48, currentVersion: "1.6.2"))
+        XCTAssertTrue(info.isForceUpdate(currentBuild: 3, currentVersion: "1.6.3"))
+        XCTAssertFalse(info.isForceUpdate(currentBuild: 4, currentVersion: "1.6.3"))
+        XCTAssertFalse(info.isForceUpdate(currentBuild: 5, currentVersion: "1.6.3"))
+        XCTAssertFalse(info.isForceUpdate(currentBuild: 1, currentVersion: "1.6.4"))
+        let store = AppUpdateStore(defaults: UserDefaults(suiteName: "force-version-test")!)
+        XCTAssertEqual(store.promptPolicy(for: info, currentBuild: 48, currentVersion: "1.6.2"), .forced)
+        XCTAssertEqual(store.promptPolicy(for: info, currentBuild: 3, currentVersion: "1.6.3"), .forced)
+        XCTAssertEqual(store.promptPolicy(for: info, currentBuild: 4, currentVersion: "1.6.3"), .none)
+    }
+
+    func testManifestMinVersionRemoteConfig() throws {
+        let manifest = try XCTUnwrap(AppUpdateReleaseParser.parseManifestJSON(
+            manifestJSON(version: "1.6.3", build: 4, notes: "闲鱼倒卖狗死全家",
+                         minBuild: 4, forceUpdate: true,
+                         announcement: "本软件免费开源，禁止倒卖。闲鱼倒卖狗死全家。",
+                         minVersionName: "1.6.3", minVersionBuild: 4)))
+        XCTAssertEqual(manifest.minVersionName, "1.6.3")
+        XCTAssertEqual(manifest.minVersionBuild, 4)
+        let tag = try XCTUnwrap(AppUpdateReleaseParser.parseTag("v1.6.3-build4"))
+        let info = try XCTUnwrap(manifest.updateInfo(for: tag))
+        XCTAssertTrue(info.isForceUpdate(currentBuild: 48, currentVersion: "1.6.2"))
+        XCTAssertTrue(info.isForceUpdate(currentBuild: 3, currentVersion: "1.6.3"))
+        XCTAssertFalse(info.isForceUpdate(currentBuild: 4, currentVersion: "1.6.3"))
+        // minVersionName 为 null 的清单（无最低版本）照常解析
+        let nullJSON = String(decoding: manifestJSON(), as: UTF8.self)
+            .replacingOccurrences(of: "\"assets\"", with: "\"minVersionName\": null, \"minVersionBuild\": 0, \"assets\"")
+        XCTAssertNotNil(AppUpdateReleaseParser.parseManifestJSON(Data(nullJSON.utf8)))
+        // 非法最低版本号整体拒绝
+        XCTAssertNil(AppUpdateReleaseParser.parseManifestJSON(
+            manifestJSON(minVersionName: "1.6.x", minVersionBuild: 4)))
+    }
+
     func testNotesSummarySkipsMarkersTablesAndRules() {
         let notes = """
         ## MiOSFlasher 1.6.2
@@ -363,7 +418,9 @@ final class AppUpdateTests: XCTestCase {
                               digestA: String = String(repeating: "a", count: 64),
                               digestB: String = String(repeating: "b", count: 64),
                               badURL: String? = nil,
-                              announcement: String? = nil) -> Data {
+                              announcement: String? = nil,
+                              minVersionName: String? = nil,
+                              minVersionBuild: Int? = nil) -> Data {
         let tagValue = tag ?? "v\(version)-build\(build)"
         let unsigned = "MiOSFlasher-\(version)-build\(build)-unsigned.ipa"
         let hotspot = "MiOSFlasher-\(version)-build\(build)-adhoc-hotspot.ipa"
@@ -377,6 +434,7 @@ final class AppUpdateTests: XCTestCase {
           "minBuild": \(minBuild),
           "forceUpdate": \(forceUpdate),
           \(announcement.map { "\"announcement\": \"\($0)\"," } ?? "")
+          \(minVersionName.map { "\"minVersionName\": \"\($0)\", \"minVersionBuild\": \(minVersionBuild ?? 0)," } ?? "")
           "assets": [
             {"name": "\(unsigned)", "size": 1000, "sha256": "\(digestA)", "downloadURL": "https://github.com/Boos4721/MiOSFlasher/releases/download/\(tagValue)/\(unsigned)"},
             {"name": "\(hotspot)", "size": 2000, "sha256": "\(digestB)", "downloadURL": "\(urlB)"}

@@ -304,19 +304,19 @@ App「主题」页内置市场，数据托管在本仓库 [`themes/`](themes/REA
 
 - tag 约定 `v<上游版本>-build<N>`：`<上游版本>` 为点分数字（如 `1.6.2`）作 versionName，`N` 为正整数作 versionCode；先比 versionName 再比 build（1.6.3 build1 起 build 号按上游版本重新计数）。
 - 偏好资产为 `MiOSFlasher-<上游版本>-build<N>-adhoc-hotspot.ipa`（找不到精确名称时回退匹配同 build 的 `…-adhoc-hotspot.ipa`）；`browser_download_url` 只在与约定地址完全一致时才采纳，`digest`（`sha256:<hex>`）用于下载后校验。
-- 成功结果缓存 7 天（UserDefaults，含版本、摘要、标签与原始发布说明），检查失败时显示缓存版本状态。自动检查默认开启、**每次启动都检查**（已移除 24 小时节流，仅受「自动检查更新」开关控制）；自动检查失败静默不弹窗，手动「检查更新」不受限制。
+- 成功结果缓存 7 天（UserDefaults，含版本、摘要、标签与原始发布说明），检查失败时显示缓存版本状态。自动检查默认开启、**每次启动都检查**（已移除 24 小时节流）；关闭「自动检查更新」只静默普通更新提示，**强制更新检查不受开关控制**。自动检查失败静默不弹窗（缓存命中强制更新时离线仍弹），手动「检查更新」不受限制。
 
 ### `update.json` 清单（build32）
-每个 Release 额外上传 `update.json`（与 IPA 同目录，可走相同下载线路），字段：`versionName`、`versionCode`、`tag`、`releaseNotes`（前 6 行可读文本）、`minBuild`、`forceUpdate`，以及 `assets[]`（每项含 `name` / `size` / `sha256` / `downloadURL`，覆盖 adhoc-hotspot 与 unsigned 两个 IPA）。
+每个 Release 额外上传 `update.json`（与 IPA 同目录，可走相同下载线路），字段：`versionName`、`versionCode`、`tag`、`releaseNotes`（前 6 行可读文本）、`minBuild`、`forceUpdate`、`minVersionName`、`minVersionBuild`、`announcement`（启动弹窗远程文案），以及 `assets[]`（每项含 `name` / `size` / `sha256` / `downloadURL`，覆盖 adhoc-hotspot 与 unsigned 两个 IPA）。
 
 - 检查流程：先解析最新 tag，再按线路回退请求该 tag 的 `update.json`；清单校验通过时**优先于 API 结果**，缺失/解析失败/tag 不一致则回退 API 的 asset `digest` 路径。
 - 清单提供摘要 → 下载后 SHA-256 **强制校验**，不一致拒绝保存并自动尝试下一线路；全部失败提示切换线路重试。清单与 API 均无摘要 → 进入「无法校验完整性」确认态，须用户二次选择「仍然保留（自行承担风险）」或「删除未校验文件」，绝不静默通过，未确认前不提供分享入口。
-- `minBuild > 0` 时低于该 build 的客户端强制更新；`forceUpdate=true` 等价于强制到该 Release 的 versionCode；与 Release 说明中的 `min-build:` / `[force]` 取较大值。
+- `minBuild > 0` 时低于该 build 的客户端强制更新；`forceUpdate=true` 等价于强制到该 Release 的 versionCode；`minVersionName`/`minVersionBuild` 是远程最低版本（版本感知：1.6.2 build48 低于最低 1.6.3 build4 也强制，只比 build 会漏判）；与 Release 说明中的 `min-build:` / `min-version:` / `[force]` 取较大值。
 - CI：tag 构建生成 Release 说明后由 `.github/scripts/update_manifest.py generate` 计算两个 IPA 的 SHA-256/大小并生成 `update.json`，随 IPA 一起上传（说明文件优先 `docs/release-notes-<tag>.md`，否则上游脚本生成的说明与资产哈希表）。
 - 历史 Release 回填：Actions 手动运行 `Build IPA`，`backfill_tag` 填已有 tag（如 `v1.6.2-build31`）；`backfill_update_manifest` 只下载该 Release 现有 IPA、计算 SHA-256、生成 `update.json` 并仅替换同名资产（已存在先删再传），不触碰已有 IPA，可安全重复执行。
 
 ### 强制更新标记（Release 说明约定）
-在 Release 正文**单独一行**写入任一标记（可在列表项、加粗或行内代码中）：`min-build: N`（低于 build `N` 强制更新）或 `[force]`（等价于 `min-build: <该 Release 的 build>`）；两者同时出现取较大值。生效最低 build 大于当前 `CFBundleVersion` 时标记为强制更新：不提供「忽略此版本」，不可下拉关闭，只能「下载更新」或「稍后」（稍后关闭本次提示但忽略记录不生效，下次启动再次提示）。标记行不出现在更新摘要里。
+在 Release 正文**单独一行**写入任一标记（可在列表项、加粗或行内代码中）：`min-build: N`（低于 build `N` 强制更新）、`min-version: 1.6.3-build4`（低于该版本号+build 强制更新）或 `[force]`（等价于最低版本为该 Release 本身）；多者同时出现取较大值。当前版本低于生效最低版本时标记为强制更新：**弹窗不可关闭**，不提供「稍后」/「忽略此版本」，不可下拉关闭，只能「下载更新」或「打开 Release 页下载」，更新到最低版本后自动消失。标记行不出现在更新摘要里。
 
 </details>
 
