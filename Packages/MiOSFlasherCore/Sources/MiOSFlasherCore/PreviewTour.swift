@@ -12,6 +12,8 @@ public enum PreviewTourScene: Int, CaseIterable, Equatable, Sendable {
     case inCall
     case volumeHUD
     case signals
+    case headlight
+    case tireMonitor
     case tireAlert
     case overheatAlert
     case faultAlert
@@ -36,6 +38,8 @@ public enum PreviewTourScene: Int, CaseIterable, Equatable, Sendable {
         case .inCall: return "通话中"
         case .volumeHUD: return "音量 HUD"
         case .signals: return "转向/双闪"
+        case .headlight: return "灯光/自动大灯"
+        case .tireMonitor: return "胎压监测"
         case .tireAlert: return "胎压报警"
         case .overheatAlert: return "高温报警"
         case .faultAlert: return "故障报警"
@@ -54,7 +58,11 @@ public enum PreviewTourScene: Int, CaseIterable, Equatable, Sendable {
     /// 其余场景 3s。
     public var duration: Double {
         switch self {
+        case .boot: return 3.4        // 容纳完整开机动画（含 RACE 停顿）再交接
         case .reverse: return 4.0
+        case .tireAlert, .overheatAlert, .faultAlert, .noticeAlert: return 2.5
+        case .navigation, .settingsPage, .musicPage, .batteryPage, .phonePage: return 2.5
+        case .returnCruise: return 2.5
         default: return 3.0
         }
     }
@@ -303,6 +311,8 @@ public struct PreviewTour: Equatable, Sendable {
         }
         steps.append(fixed(.volumeHUD))
         steps.append(fixed(.signals))
+        steps.append(fixed(.headlight))
+        steps.append(fixed(.tireMonitor))
         steps.append(fixed(.tireAlert))
         steps.append(fixed(.overheatAlert))
         steps.append(fixed(.faultAlert))
@@ -343,6 +353,11 @@ public struct PreviewTour: Equatable, Sendable {
         state.turnRight = false
         state.hazard = false
         state.activeNotifications = []
+        state.lightMode = .off
+        state.tpmsHasData = true
+        state.frontTirePressureBar = baseState.frontTirePressureBar
+        state.rearTirePressureBar = baseState.rearTirePressureBar
+        state.simulatedNotification = nil
         state.incomingCall = false
         state.naviMode = false
         state.callState = 0
@@ -438,6 +453,18 @@ public struct PreviewTour: Equatable, Sendable {
             } else {
                 state.hazard = true
             }
+        case .headlight:
+            state.gear = .d
+            state.speedKmh = 42
+            // 近光 → 远光 → 自动大灯（EXT180/181/194 全覆盖）。
+            state.lightMode = t < 1.0 ? .lowBeam : (t < 2.0 ? .highBeam : .auto)
+        case .tireMonitor:
+            state.gear = .d
+            state.speedKmh = 42
+            if t >= 1.5 {
+                // 无 TPMS 数据：主题应自动隐藏胎压格（随后胎压报警幕再展示低压）。
+                state.tpmsHasData = false
+            }
         case .tireAlert:
             state.gear = .d
             state.speedKmh = 42
@@ -446,7 +473,7 @@ public struct PreviewTour: Equatable, Sendable {
             state.gear = .d
             state.speedKmh = 42
             // 前半电池高温、后半电机过热：两类高温弹窗各展示一次。
-            state.activeNotifications = t < 1.5 ? [.batteryOverheat] : [.motorOverheat]
+            state.activeNotifications = t < 1.25 ? [.batteryOverheat] : [.motorOverheat]
         case .faultAlert:
             state.gear = .d
             state.speedKmh = 42
@@ -455,6 +482,7 @@ public struct PreviewTour: Equatable, Sendable {
             state.gear = .d
             state.speedKmh = 42
             state.activeNotifications = [.lowBattery, .maintenance]
+            state.simulatedNotification = ThemeSimulatorSimulatedNotification(type: .maintenance, level: 0)
             state.batteryPercent = 8
         case .navigation:
             state.gear = .d
@@ -477,7 +505,7 @@ public struct PreviewTour: Equatable, Sendable {
                 let next = (settings.value(forRow: row) + 1) % ThemeSimulatorSettingsCatalog.optionCount(row: row)
                 settings.setValue(next, forRow: row)
             }
-            settings.setEditing(t >= 1.8 && t < 2.4)
+            settings.setEditing(t >= 1.8 && t < 2.3)
             state.settings = settings
         case .musicPage:
             state.gear = .d
@@ -519,16 +547,17 @@ public struct PreviewTour: Equatable, Sendable {
             } else if t < 2.0 {
                 state.weatherFlag = 0
                 state.weatherType = 1
+                state.lightMode = .auto
             } else {
                 state.weatherFlag = 1
                 state.weatherType = 1
             }
         case .returnCruise:
             state.gear = .d
-            if t < 2.0 {
+            if t < 1.5 {
                 state.speedKmh = 42
             } else {
-                state.speedKmh = 42 * Swift.max(0, 1 - (t - 2.0))
+                state.speedKmh = 42 * Swift.max(0, 1 - (t - 1.5))
             }
         }
         return state
@@ -560,7 +589,7 @@ public struct PreviewTour: Equatable, Sendable {
                 let next = (settings.value(forRow: row) + 1) % ThemeSimulatorSettingsCatalog.optionCount(row: row)
                 settings.setValue(next, forRow: row)
             }
-            settings.setEditing(t >= 1.8 && t < 2.4)
+            settings.setEditing(t >= 1.8 && t < 2.3)
             state.settings = settings
         case .music:
             state.musicPlaying = true

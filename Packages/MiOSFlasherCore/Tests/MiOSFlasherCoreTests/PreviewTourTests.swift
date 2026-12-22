@@ -16,13 +16,21 @@ final class PreviewTourTests: XCTestCase {
         let scenes = PreviewTourScene.allCases.filter { $0 != .phonePage }
         XCTAssertEqual(scenes.map(\.title), [
             "开机动画", "驾驶舱巡航", "全屏加速", "换挡", "倒车", "充电",
-            "来电响铃", "通话中", "音量 HUD", "转向/双闪", "胎压报警",
+            "来电响铃", "通话中", "音量 HUD", "转向/双闪", "灯光/自动大灯", "胎压监测", "胎压报警",
             "高温报警", "故障报警", "提醒通知", "导航投屏", "设置页",
             "音乐页", "电量页", "夜间模式", "回到驾驶舱"
         ])
         XCTAssertEqual(scenes.first, .boot)
         for scene in scenes {
-            let expected = scene == .reverse ? 4.0 : 3.0
+            let expected: Double
+            switch scene {
+            case .boot: expected = 3.4
+            case .reverse: expected = 4.0
+            case .tireAlert, .overheatAlert, .faultAlert, .noticeAlert,
+                 .navigation, .settingsPage, .musicPage, .batteryPage, .phonePage,
+                 .returnCruise: expected = 2.5
+            default: expected = 3.0
+            }
             XCTAssertEqual(scene.duration, expected, accuracy: 0.0001, "\(scene)")
         }
     }
@@ -811,5 +819,22 @@ final class PreviewTourTests: XCTestCase {
         state = tour.tick(dt: 0.2)!
         XCTAssertEqual(tour.currentScene, .boost)
         XCTAssertGreaterThanOrEqual(state.speedKmh, 88)
+    }
+}
+
+extension PreviewTourTests {
+    func testHeadlightSceneCyclesLowHighAuto() {
+        XCTAssertEqual(sample(.headlight, elapsed: 0.5).lightMode, .lowBeam)
+        XCTAssertEqual(sample(.headlight, elapsed: 1.5).lightMode, .highBeam)
+        XCTAssertEqual(sample(.headlight, elapsed: 2.5).lightMode, .auto)
+    }
+    func testTireMonitorSceneShowsDataThenNoData() {
+        XCTAssertTrue(sample(.tireMonitor, elapsed: 0.5).tpmsHasData)
+        XCTAssertFalse(sample(.tireMonitor, elapsed: 2.0).tpmsHasData)
+        XCTAssertTrue(sample(.tireAlert, elapsed: 0.5).tpmsHasData)
+    }
+    func testNightModeEnablesAutoHeadlight() {
+        XCTAssertEqual(sample(.nightMode, elapsed: 1.5).lightMode, .auto)
+        XCTAssertEqual(sample(.nightMode, elapsed: 0.5).lightMode, .off)
     }
 }
