@@ -6,23 +6,23 @@ import CoreVideo
 final class TourVideoExportTests: XCTestCase {
     func testFrameCountAndDurationMath() {
         // 23 scenes: boot 3.4 + reverse 4 + 9×2.5 + 12×3 = 65.4 s.
-        // Default is 60 fps => 64 × 60 = 3840 frames.
+        // Default is 60 fps => 65.4 × 60 = 3924 frames.
         let plan = TourVideoPlan()
         XCTAssertEqual(plan.sceneCount, PreviewTourScene.allCases.count)
         XCTAssertEqual(plan.sceneCount, 23)
-        XCTAssertEqual(plan.sceneDurations.first ?? 0, 3.0, accuracy: 0.0001)
+        XCTAssertEqual(plan.sceneDurations.first ?? 0, 3.4, accuracy: 0.0001)
         XCTAssertEqual(plan.sceneDurations[PreviewTourScene.reverse.rawValue], 4.0, accuracy: 0.0001)
         XCTAssertEqual(plan.sceneDuration, 65.4 / 23.0, accuracy: 0.0001)
         XCTAssertEqual(plan.fps, 60, "默认导出 60 fps")
-        XCTAssertEqual(plan.frameCount, 3840)
+        XCTAssertEqual(plan.frameCount, 3924)
         XCTAssertEqual(plan.duration, 65.4, accuracy: 0.0001)
         XCTAssertEqual(plan.frameInterval, 1.0 / 60.0, accuracy: 0.000001)
         XCTAssertEqual(plan.duration, Double(plan.frameCount) / Double(plan.fps), accuracy: 0.000001)
 
-        // 30 fps option: same 64 s => 1920 frames.
+        // 30 fps option: same 65.4 s => 1962 frames.
         let plan30 = TourVideoPlan(fps: 30)
         XCTAssertEqual(plan30.fps, 30)
-        XCTAssertEqual(plan30.frameCount, 1920)
+        XCTAssertEqual(plan30.frameCount, 1962)
         XCTAssertEqual(plan30.duration, 65.4, accuracy: 0.0001)
         XCTAssertEqual(plan30.frameInterval, 1.0 / 30.0, accuracy: 0.000001)
         XCTAssertEqual(plan30.time(forFrame: 30), 1.0, accuracy: 0.000001)

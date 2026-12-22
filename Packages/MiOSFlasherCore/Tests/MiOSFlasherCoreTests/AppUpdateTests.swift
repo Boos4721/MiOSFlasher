@@ -572,6 +572,9 @@ extension AppUpdateTests {
         XCTAssertFalse(v163b1.updateAvailable(currentBuild: 1, currentVersion: "1.6.3"))
         let v163b2 = AppUpdateInfo(tag: ParsedReleaseTag(versionName: "1.6.3", build: 2))
         XCTAssertTrue(v163b2.updateAvailable(currentBuild: 1, currentVersion: "1.6.3"))
+        // Pure 实测回归：1.6.2 build48 检查不到 1.6.3 新版（旧版仅比 build 号）。
+        XCTAssertTrue(v163b2.updateAvailable(currentBuild: 48, currentVersion: "1.6.2"),
+                      "1.6.3 build2 对 1.6.2 build48 是更新")
         let v162b50 = AppUpdateInfo(tag: ParsedReleaseTag(versionName: "1.6.2", build: 50))
         XCTAssertFalse(v162b50.updateAvailable(currentBuild: 1, currentVersion: "1.6.3"),
                        "旧版本线不算更新")
