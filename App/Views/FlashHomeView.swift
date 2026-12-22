@@ -960,6 +960,21 @@ struct OtaCard: View {
             LocalFileList(ext: "bin", asTheme: false)
 
             InsetPanel {
+                VStack(alignment: .leading, spacing: 6) {
+                    Label("固件版本（降级回退）", systemImage: "clock.arrow.circlepath")
+                        .font(.footnote.weight(.semibold))
+                        .foregroundColor(Palette.toneA)
+                    Text("经代理线路加速下载上游固件包（失败自动切换线路），校验大小与 D2X5 结构后载入。降级到旧版本会缺少新寄存器（如 EXT199 原始档位），新主题部分功能回退；回原厂请选择「原厂 2.5.15 回滚包」。")
+                        .font(.caption)
+                        .foregroundColor(Palette.textSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    ForEach(FirmwareCatalog.entries) { entry in
+                        firmwareVersionRow(entry)
+                    }
+                }
+            }
+
+            InsetPanel {
                 KeyValueRow(key: "当前包", value: choiceTitle)
             }
 
@@ -1026,6 +1041,40 @@ struct OtaCard: View {
                     warningRow("回滚请选择「原厂 2.5.15 回滚包」，流程完全一致")
                     warningRow("本版支持 mios-tft \(AppModel.firmwareReleaseLabel)：蓝牙音量守卫与 NTM1 音量接口 (EXT 136..139)、独立倒车寄存器 (EXT 198)、原始档位寄存器 (EXT 199，E/C/F/D/S 全档位)、天气预报寄存器 (EXT 280..284)、通话状态寄存器 (EXT 285..286)，向后兼容旧主题")
                 }
+            }
+        }
+    }
+
+    private func firmwareVersionRow(_ entry: FirmwareCatalogEntry) -> some View {
+        HStack(spacing: 8) {
+            VStack(alignment: .leading, spacing: 1) {
+                Text("mios-tft \(entry.tag)" + (entry.isBundled ? " · 内置" : entry.isDowngrade ? " · 降级" : ""))
+                    .font(.caption.weight(.semibold))
+                    .foregroundColor(Palette.text)
+                Text("\(entry.releasedAt) · \(entry.size) B")
+                    .font(.caption2)
+                    .foregroundColor(Palette.muted)
+            }
+            Spacer()
+            switch model.firmwareDownloadState {
+            case .downloading(let tag, let route) where tag == entry.tag:
+                Text("下载中 · \(route.title)")
+                    .font(.caption2)
+                    .foregroundColor(Palette.toneA)
+                Button("取消") { model.cancelFirmwareDownload() }
+                    .font(.caption2)
+            case .done(let tag) where tag == entry.tag:
+                Text("已载入")
+                    .font(.caption2.weight(.semibold))
+                    .foregroundColor(Palette.toneB)
+            case .failed(let tag, _) where tag == entry.tag:
+                Button("重试下载") { model.downloadFirmware(entry) }
+                    .font(.caption2)
+                    .disabled(model.flashing || model.firmwareDownloadTask != nil)
+            default:
+                Button(entry.isBundled ? "重新下载" : "下载") { model.downloadFirmware(entry) }
+                    .font(.caption2)
+                    .disabled(model.flashing || model.firmwareDownloadTask != nil)
             }
         }
     }

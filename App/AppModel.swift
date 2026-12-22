@@ -246,6 +246,9 @@ final class AppModel: ObservableObject {
     @Published var firmwareChoice: FirmwareChoice = AppModel.hasBundledMios ? .mios : .custom
     @Published var importedFirmwareName: String?
     @Published var importedFirmwareData: [UInt8]?
+    /// 固件版本列表下载状态（降级回退，build2）：nil 空闲。
+    @Published var firmwareDownloadState: FirmwareDownloadState?
+    var firmwareDownloadTask: Task<Void, Never>?
     @Published var flashStage = "状态: 待命"
     @Published var flashProgress: Double = 0
     @Published var flashStats = "进度: 0% | 速率: - | 剩余: -"
@@ -406,7 +409,7 @@ final class AppModel: ObservableObject {
     private var validatedFirmwareCache: ValidatedFirmware?
     /// build49 已二次确认的非标准固件 cacheKey；startFlash 据此放行。
     private var confirmedNonstandardCacheKey: String?
-    private var importedFirmwareStamp: String?
+    var importedFirmwareStamp: String?
     private var importedThemePath: String?
     private var firmwareValidationGeneration = 0
     private var hotspotJoiner: HotspotJoiner?
