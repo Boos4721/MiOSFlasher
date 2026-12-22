@@ -78,6 +78,9 @@ struct FlashHomeView: View {
 
 struct FlashPipelineCard: View {
     @EnvironmentObject private var model: AppModel
+    /// 实时进度卡折叠状态：待命默认折叠，流水线启动/失败/待确认时自动展开，用户可手动折叠/展开。
+    @State private var progressExpanded = false
+    @State private var pipelineStartedAt: Date?
 
     private var primaryDisabled: Bool {
         model.pipelineActive || model.flashing || model.busy || model.flashConflictReason != nil
@@ -100,7 +103,7 @@ struct FlashPipelineCard: View {
         SectionCard(step: "一键",
                     icon: "bolt.horizontal.fill",
                     title: "一键刷机流水线",
-                    subtitle: "连接 → 自动登录/配对 → 读 Wi-Fi → 自动连热点 → 校验固件 → 刷前确认 → 刷写 → 冷却 → 重连核对",
+                    subtitle: "连接 → 配对 → 热点 → 校验 → 刷写 → 重启",
                     tint: Palette.toneA) {
             AdaptiveActionRow {
                 AppButton(title: primaryTitle,
@@ -121,18 +124,10 @@ struct FlashPipelineCard: View {
                 MessageBanner(tone: .warning, message: reason)
             }
 
-            if model.pipelineActive || model.pipelineFinished || model.pipelineFailure != nil {
-                statusPanel
-            }
-
-            stageList
+            realtimeProgressCard
 
             if model.pipelineAwaitingConfirmation, let target = model.pipelineConfirmationTarget {
                 confirmationPanel(target)
-            }
-
-            if model.pipelineStage == .flash, model.pipelineConfirmed {
-                flashProgressPanel
             }
 
             if let failure = model.pipelineFailure {
@@ -152,32 +147,27 @@ struct FlashPipelineCard: View {
             }
         }
         .id("pipeline-card")
-    }
-
-    private var statusPanel: some View {
-        InsetPanel(tint: statusTone.color) {
-            VStack(alignment: .leading, spacing: 6) {
-                HStack(spacing: 6) {
-                    Image(systemName: statusIcon)
-                        .font(.caption.weight(.semibold))
-                        .foregroundColor(statusTone.color)
-                    Text(model.pipelineFinished ? "已完成" : (model.pipelineFailure != nil ? "已停止" : "进行中"))
-                        .font(.caption.weight(.semibold))
-                        .foregroundColor(statusTone.color)
-                    Spacer(minLength: 0)
-                    if model.pipelineStage == .cooldown, model.cooldownRemaining > 0 {
-                        StatusBadge(text: "冷却 \(model.cooldownRemaining)s", icon: "hourglass", color: Palette.amber)
-                    }
-                }
-                Text(model.pipelineStatus)
-                    .font(.footnote)
-                    .foregroundColor(Palette.text)
-                    .fixedSize(horizontal: false, vertical: true)
+        .onAppear {
+            if model.pipelineActive || model.pipelineFailure != nil || model.pipelineAwaitingConfirmation {
+                progressExpanded = true
+                if pipelineStartedAt == nil { pipelineStartedAt = Date() }
             }
         }
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel(model.pipelineStatus)
+        .onChange(of: model.pipelineActive) { active in
+            if active {
+                pipelineStartedAt = Date()
+                withAnimation(.easeInOut(duration: 0.25)) { progressExpanded = true }
+            }
+        }
+        .onChange(of: model.pipelineFailure != nil) { failed in
+            if failed { withAnimation(.easeInOut(duration: 0.25)) { progressExpanded = true } }
+        }
+        .onChange(of: model.pipelineAwaitingConfirmation) { waiting in
+            if waiting { withAnimation(.easeInOut(duration: 0.25)) { progressExpanded = true } }
+        }
     }
+
+    // MARK: 实时进度卡（可折叠，build52）
 
     private var statusIcon: String {
         if model.pipelineFailure != nil { return "exclamationmark.triangle.fill" }
@@ -186,58 +176,204 @@ struct FlashPipelineCard: View {
         return "bolt.horizontal.fill"
     }
 
-    private var stageList: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            ForEach(FlashPipelineStage.allCases, id: \.self) { stage in
-                stageRow(stage)
+    /// 9 个流水线阶段合并为预览图的 6 个节点。
+    private var progressNodes: [(title: String, stages: [FlashPipelineStage])] {
+        [("连接", [.connect]),
+         ("配对", [.authenticate]),
+         ("热点", [.readWifi, .joinHotspot]),
+         ("校验", [.validateFirmware, .confirm]),
+         ("刷写", [.flash]),
+         ("重启", [.cooldown, .reconnectVerify])]
+    }
+
+    private enum NodeState { case done, current, failed, pending }
+
+    private func nodeState(_ stages: [FlashPipelineStage]) -> NodeState {
+        if let failure = model.pipelineFailure, stages.contains(failure.stage) { return .failed }
+        if model.pipelineFinished || stages.allSatisfy({ model.pipelineCompleted.contains($0) }) { return .done }
+        if model.pipelineActive, let stage = model.pipelineStage, stages.contains(stage) { return .current }
+        if stages.contains(where: { model.pipelineCompleted.contains($0) }) { return .current }
+        return .pending
+    }
+
+    /// 总进度：已完成阶段占比，刷写阶段内叠加实时刷写进度。
+    private var overallProgress: Double {
+        if model.pipelineFinished { return 1 }
+        let total = Double(FlashPipelineStage.allCases.count)
+        var done = Double(model.pipelineCompleted.count)
+        if model.pipelineStage == .flash, model.pipelineConfirmed {
+            done += max(0, min(1, model.flashProgress))
+        } else if model.pipelineActive {
+            done += 0.5
+        }
+        return max(0, min(1, done / total))
+    }
+
+    private var progressBadgeText: String {
+        if model.pipelineFailure != nil { return "已停止" }
+        if model.pipelineFinished { return "已完成" }
+        if model.pipelineAwaitingConfirmation { return "待确认" }
+        if model.pipelineActive { return model.pipelineStage == .flash ? "刷写中" : "进行中" }
+        return "待命"
+    }
+
+    private var progressBadgeColor: Color {
+        if model.pipelineFailure != nil { return Palette.red }
+        if model.pipelineFinished { return Palette.green }
+        if model.pipelineAwaitingConfirmation { return Palette.amber }
+        if model.pipelineActive { return Palette.toneA }
+        return Palette.muted
+    }
+
+    private var realtimeProgressCard: some View {
+        InsetPanel(tint: model.pipelineActive || model.pipelineFinished || model.pipelineFailure != nil ? statusTone.color : nil) {
+            VStack(alignment: .leading, spacing: 10) {
+                Button {
+                    withAnimation(.easeInOut(duration: 0.25)) { progressExpanded.toggle() }
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: statusIcon)
+                            .font(.caption.weight(.semibold))
+                            .foregroundColor(progressBadgeColor)
+                        Text("实时进度")
+                            .font(.footnote.weight(.semibold))
+                            .foregroundColor(Palette.text)
+                        StatusBadge(text: progressBadgeText, color: progressBadgeColor)
+                        Spacer(minLength: 0)
+                        if model.pipelineActive || model.pipelineFinished {
+                            Text("\(Int((overallProgress * 100).rounded()))%")
+                                .font(.system(.caption, design: .monospaced).weight(.bold))
+                                .foregroundColor(progressBadgeColor)
+                        }
+                        Image(systemName: "chevron.down")
+                            .font(.caption.weight(.semibold))
+                            .foregroundColor(Palette.muted)
+                            .rotationEffect(.degrees(progressExpanded ? 180 : 0))
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(progressExpanded ? "折叠实时进度" : "展开实时进度")
+
+                if progressExpanded {
+                    nodeTrack
+                    ProgressView(value: overallProgress)
+                        .tint(model.pipelineFinished ? Palette.green : (model.pipelineFailure != nil ? Palette.red : Palette.toneA))
+                        .animation(.easeInOut(duration: 0.3), value: overallProgress)
+                    realtimeDetail
+                } else {
+                    Text(collapsedSummary)
+                        .font(.caption)
+                        .foregroundColor(Palette.textSecondary)
+                        .lineLimit(1)
+                }
             }
         }
-        .padding(10)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: Layout.innerRadius, style: .continuous).fill(Palette.surfaceInset))
-        .overlay(RoundedRectangle(cornerRadius: Layout.innerRadius, style: .continuous).stroke(Palette.border, lineWidth: 1))
-        .animation(.easeInOut(duration: 0.25), value: model.pipelineStage)
-        .animation(.easeInOut(duration: 0.25), value: model.pipelineFinished)
-        .accessibilityElement(children: .combine)
+        .accessibilityElement(children: .contain)
         .accessibilityLabel("一键刷机阶段：\(model.pipelineStage?.title ?? (model.pipelineFinished ? "已完成" : "待命"))")
     }
 
-    private func stageRow(_ stage: FlashPipelineStage) -> some View {
-        let state = stageState(stage)
-        return HStack(spacing: 8) {
-            Image(systemName: state.icon)
+    private var collapsedSummary: String {
+        if model.pipelineActive || model.pipelineFinished || model.pipelineFailure != nil {
+            return model.pipelineStatus
+        }
+        return progressNodes.map(\.title).joined(separator: " → ")
+    }
+
+    private var nodeTrack: some View {
+        HStack(alignment: .top, spacing: 0) {
+            ForEach(Array(progressNodes.enumerated()), id: \.offset) { index, node in
+                VStack(spacing: 4) {
+                    ZStack {
+                        Circle()
+                            .fill(nodeColor(nodeState(node.stages)))
+                            .frame(width: 26, height: 26)
+                        nodeGlyph(nodeState(node.stages), index: index)
+                    }
+                    Text(node.title)
+                        .font(.caption2.weight(nodeState(node.stages) == .current ? .bold : .regular))
+                        .foregroundColor(nodeState(node.stages) == .pending ? Palette.muted : Palette.text)
+                }
+                .frame(maxWidth: .infinity)
+                if index < progressNodes.count - 1 {
+                    Rectangle()
+                        .fill(nodeState(progressNodes[index + 1].stages) == .pending && nodeState(node.stages) != .done
+                              ? Palette.border : Palette.toneA)
+                        .frame(height: 3)
+                        .padding(.top, 12)
+                        .frame(maxWidth: .infinity)
+                }
+            }
+        }
+        .animation(.easeInOut(duration: 0.25), value: model.pipelineStage)
+        .animation(.easeInOut(duration: 0.25), value: model.pipelineFinished)
+    }
+
+    private func nodeColor(_ state: NodeState) -> Color {
+        switch state {
+        case .done, .current: return Palette.toneA
+        case .failed: return Palette.red
+        case .pending: return Palette.surfaceInset
+        }
+    }
+
+    @ViewBuilder
+    private func nodeGlyph(_ state: NodeState, index: Int) -> some View {
+        switch state {
+        case .done:
+            Image(systemName: "checkmark").font(.caption.weight(.bold)).foregroundColor(.white)
+        case .failed:
+            Image(systemName: "exclamationmark").font(.caption.weight(.bold)).foregroundColor(.white)
+        case .current, .pending:
+            Text("\(index + 1)")
                 .font(.caption.weight(.bold))
-                .foregroundColor(state.color)
-                .frame(width: 18)
-            Text("\(stage.orderIndex + 1). \(stage.title)")
-                .font(.caption.weight(state.active ? .semibold : .regular))
-                .foregroundColor(state.active ? Palette.text : Palette.textSecondary)
-            Spacer(minLength: 0)
-            if let trailing = state.trailing {
-                Text(trailing)
-                    .font(.caption2.weight(.semibold))
-                    .foregroundColor(state.color)
+                .foregroundColor(state == .current ? .white : Palette.muted)
+        }
+    }
+
+    @ViewBuilder
+    private var realtimeDetail: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                Text(model.pipelineActive || model.pipelineFinished || model.pipelineFailure != nil
+                     ? model.pipelineStatus : "待命：点「一键刷机」开始")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundColor(Palette.text)
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 0)
+                if model.pipelineStage == .cooldown, model.cooldownRemaining > 0 {
+                    StatusBadge(text: "冷却 \(model.cooldownRemaining)s", icon: "hourglass", color: Palette.amber)
+                }
+            }
+            if model.pipelineActive, let startedAt = pipelineStartedAt {
+                TimelineView(.periodic(from: startedAt, by: 1)) { context in
+                    Text("已用 \(Self.elapsedText(from: startedAt, to: context.date))\(flashStatsSuffix)")
+                        .font(.system(.caption2, design: .monospaced))
+                        .foregroundColor(Palette.textSecondary)
+                }
+            } else if model.pipelineFinished, let startedAt = pipelineStartedAt {
+                Text("总耗时 \(Self.elapsedText(from: startedAt, to: Date())) · 仪表已重启校验")
+                    .font(.system(.caption2, design: .monospaced))
+                    .foregroundColor(Palette.textSecondary)
+            }
+            if model.pipelineStage == .flash, model.pipelineConfirmed {
+                Text(model.flashStage)
+                    .font(.caption2)
+                    .foregroundColor(Palette.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
         }
     }
 
-    private func stageState(_ stage: FlashPipelineStage) -> (icon: String, color: Color, active: Bool, trailing: String?) {
-        if let failure = model.pipelineFailure, failure.stage == stage {
-            return ("exclamationmark.triangle.fill", Palette.red, true, "失败")
-        }
-        if model.pipelineFinished || model.pipelineCompleted.contains(stage) {
-            return ("checkmark.circle.fill", Palette.green, false, "完成")
-        }
-        guard model.pipelineActive, model.pipelineStage == stage else {
-            return ("circle", Palette.muted, false, nil)
-        }
-        if model.pipelineAwaitingConfirmation {
-            return ("hand.raised.fill", Palette.amber, true, "待确认")
-        }
-        if stage == .cooldown, model.cooldownRemaining > 0 {
-            return ("hourglass", Palette.amber, true, "冷却 \(model.cooldownRemaining)s")
-        }
-        return ("circle.inset.filled", Palette.toneB, true, "当前")
+    /// 刷写中把速率/剩余拼到已用时间后（flashStats 已含进度/速率/剩余）。
+    private var flashStatsSuffix: String {
+        guard model.pipelineStage == .flash, model.pipelineConfirmed else { return "" }
+        return " · \(model.flashStats)"
+    }
+
+    private static func elapsedText(from start: Date, to end: Date) -> String {
+        let seconds = max(0, Int(end.timeIntervalSince(start)))
+        return String(format: "%02d:%02d", seconds / 60, seconds % 60)
     }
 
     private func confirmationPanel(_ target: FlashPipelineTarget) -> some View {
@@ -275,31 +411,6 @@ struct FlashPipelineCard: View {
         .id("pipeline-confirm")
     }
 
-    @ViewBuilder
-    private var flashProgressPanel: some View {
-        InsetPanel {
-            VStack(alignment: .leading, spacing: 6) {
-                HStack {
-                    Text("刷写进度")
-                        .font(.footnote.weight(.semibold))
-                        .foregroundColor(Palette.text)
-                    Spacer(minLength: 0)
-                    Text("\(Int((model.flashProgress * 100).rounded()))%")
-                        .font(.system(.caption, design: .monospaced).weight(.semibold))
-                        .foregroundColor(Palette.toneB)
-                }
-                ProgressView(value: max(0, min(1, model.flashProgress)))
-                    .tint(Palette.toneA)
-                Text(model.flashStats)
-                    .font(.system(.caption2, design: .monospaced))
-                    .foregroundColor(Palette.textSecondary)
-                Text(model.flashStage)
-                    .font(.caption)
-                    .foregroundColor(Palette.textSecondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-        }
-    }
 }
 
 // MARK: - Card 1: BLE connection
