@@ -63,6 +63,8 @@ public struct SimulatorSceneSnapshot: Codable, Equatable, Sendable {
     public var rearTirePressureBar: Double
     public var frontTireTempC: Double
     public var rearTireTempC: Double
+    /// 是否有胎压数据（build49）；可选以兼容旧预设存档，nil = 有数据。
+    public var tpmsHasData: Bool?
 
     public init(state: ThemeSimulatorState) {
         speedKmh = state.speedKmh
@@ -106,6 +108,7 @@ public struct SimulatorSceneSnapshot: Codable, Equatable, Sendable {
         rearTirePressureBar = state.rearTirePressureBar
         frontTireTempC = state.frontTireTempC
         rearTireTempC = state.rearTireTempC
+        tpmsHasData = state.tpmsHasData
     }
 
     /// 应用到当前状态：只替换快照内的字段，保留当前主题的底栏布局与单调令牌。
@@ -164,6 +167,7 @@ public struct SimulatorSceneSnapshot: Codable, Equatable, Sendable {
         next.rearTirePressureBar = rearTirePressureBar
         next.frontTireTempC = frontTireTempC
         next.rearTireTempC = rearTireTempC
+        next.tpmsHasData = tpmsHasData ?? true
         return next
     }
 

@@ -180,6 +180,72 @@ public enum ThemeSimulatorNotification: String, CaseIterable, Equatable, Hashabl
     }
 }
 
+/// 模拟发送的通知类型（build49）：类型决定消息槽 kind 与弹窗 src，
+/// 等级由用户另选（0 通知 / 1 警告 / 2 严重）。
+public enum ThemeSimulatorSimulatedNotificationType: String, CaseIterable, Identifiable, Sendable {
+    case tirePressure
+    case fault
+    case maintenance
+    case sideStand
+    case headLock
+
+    public var id: String { rawValue }
+    public var title: String {
+        switch self {
+        case .tirePressure: return "胎压"
+        case .fault: return "故障"
+        case .maintenance: return "保养"
+        case .sideStand: return "边撑"
+        case .headLock: return "龙头锁"
+        }
+    }
+    public var msgKind: Int {
+        switch self {
+        case .tirePressure: return 0
+        case .fault, .maintenance: return 1
+        case .sideStand: return 3
+        case .headLock: return 4
+        }
+    }
+    public var popupSrc: Int {
+        switch self {
+        case .tirePressure: return 4
+        case .fault: return 2
+        case .maintenance, .sideStand, .headLock: return 5
+        }
+    }
+    public var popupTitle: String {
+        switch self {
+        case .tirePressure: return "胎压异常预警"
+        case .fault: return "整车故障码"
+        case .maintenance: return "保养提醒"
+        case .sideStand: return "边撑未收起"
+        case .headLock: return "龙头锁已上锁"
+        }
+    }
+    public var popupText: String {
+        switch self {
+        case .tirePressure: return "胎压偏低，请减速并及时检查补气"
+        case .fault: return "检测到系统预警，请停车检查"
+        case .maintenance: return "已达保养里程，请预约保养"
+        case .sideStand: return "请先收起边撑再启动骑行"
+        case .headLock: return "解锁龙头锁后即可切换 READY"
+        }
+    }
+}
+
+/// 一条用户模拟发送的通知（build49）：进入消息槽与顶部弹窗，
+/// 与报警开关共存；等级更高（或同级）时弹窗优先显示本条，来电仍最高。
+public struct ThemeSimulatorSimulatedNotification: Equatable, Sendable {
+    public var type: ThemeSimulatorSimulatedNotificationType
+    /// 0 通知 / 1 警告 / 2 严重。
+    public var level: Int
+    public init(type: ThemeSimulatorSimulatedNotificationType, level: Int) {
+        self.type = type
+        self.level = min(2, max(0, level))
+    }
+}
+
 public struct ThemeSimulatorState: Equatable, Sendable {
     public var speedKmh: Double
     public var gear: ThemeSimulatorGear
@@ -258,6 +324,11 @@ public struct ThemeSimulatorState: Equatable, Sendable {
     public var rearTirePressureBar: Double
     public var frontTireTempC: Double
     public var rearTireTempC: Double
+    /// 是否有胎压数据（build49）：false = 无 TPMS，胎压/胎温寄存器下发 0，
+    /// 主题按无数据隐藏胎压格；true 时滑杆值即寄存器值（低压自动报警）。
+    public var tpmsHasData: Bool
+    /// 用户模拟发送的通知（build49）；nil = 未发送。
+    public var simulatedNotification: ThemeSimulatorSimulatedNotification?
 
     public init(speedKmh: Double = 0,
                 gear: ThemeSimulatorGear = .p,
@@ -306,7 +377,9 @@ public struct ThemeSimulatorState: Equatable, Sendable {
                 frontTirePressureBar: Double = 2.4,
                 rearTirePressureBar: Double = 2.5,
                 frontTireTempC: Double = 28,
-                rearTireTempC: Double = 30) {
+                rearTireTempC: Double = 30,
+                tpmsHasData: Bool = true,
+                simulatedNotification: ThemeSimulatorSimulatedNotification? = nil) {
         self.speedKmh = speedKmh
         self.gear = gear
         self.batteryPercent = batteryPercent
@@ -355,6 +428,8 @@ public struct ThemeSimulatorState: Equatable, Sendable {
         self.rearTirePressureBar = rearTirePressureBar
         self.frontTireTempC = frontTireTempC
         self.rearTireTempC = rearTireTempC
+        self.tpmsHasData = tpmsHasData
+        self.simulatedNotification = simulatedNotification
     }
 
     /// 生效的 READY：手动覆盖优先，否则随档位（P/H 关，其余开）。
@@ -753,7 +828,10 @@ public enum ThemeSimulatorBridge {
         let alertPopup = notifications.sorted {
             $0.level != $1.level ? $0.level > $1.level : $0.priority < $1.priority
         }.first
-        let popupActive = callPopupActive || alertPopup != nil
+        // build49 模拟通知：等级不低于最高报警时弹窗显示模拟条。
+        let simulated = state.simulatedNotification
+        let simulatedWinsPopup = simulated.map { $0.level >= (alertPopup?.level ?? -1) } ?? false
+        let popupActive = callPopupActive || alertPopup != nil || simulated != nil
         // Message slots (EXT_MSG_*): one bit per kind; the call occupies
         // kind 2 while ringing / in-call. Per-slot level/title/body come
         // from the highest-priority alert of that kind.
@@ -772,12 +850,27 @@ public enum ThemeSimulatorBridge {
                 msgBodies[kind] = lead.popupText
             }
         }
+        if let simulated {
+            let kind = simulated.type.msgKind
+            msgVisible |= (1 << kind)
+            if simulated.level >= msgLevels[kind] {
+                msgLevels[kind] = simulated.level
+                msgTitles[kind] = simulated.type.popupTitle
+                msgBodies[kind] = simulated.type.popupText
+            }
+        }
         if state.incomingCall || state.callState > 0 {
             msgVisible |= (1 << 2)
         }
         let contact = state.callContact.isEmpty && callPopupActive
             ? ThemeSimulatorBridge.defaultCallContact
             : state.callContact
+        // build49 胎压滑杆即寄存器值：无数据下发 0；胎压报警开关把前轮压到 1.8。
+        let tpmsFrontBar = state.tpmsHasData
+            ? min(4.5, max(0, notifications.contains(.tirePressure)
+                ? min(state.frontTirePressureBar, 1.8) : state.frontTirePressureBar)) : 0
+        let tpmsRearBar = state.tpmsHasData
+            ? min(4.5, max(0, state.rearTirePressureBar)) : 0
         let musicDuration = ThemeSimulatorBridge.musicDurationSeconds
         let musicProgress = Swift.min(musicDuration, Swift.max(0, state.musicProgressSeconds))
         return ThemeSimulatorTelemetry(
@@ -793,10 +886,10 @@ public enum ThemeSimulatorBridge {
             ready: ready,
             hillHold: hill,
             nitroAct: state.gear == .x2 ? 1 : 0,
-            fTpBar: notifications.contains(.tirePressure) ? 1.8 : state.frontTirePressureBar,
-            rTpBar: state.rearTirePressureBar,
-            fTpTemp: state.frontTireTempC,
-            rTpTemp: state.rearTireTempC,
+            fTpBar: tpmsFrontBar,
+            rTpBar: tpmsRearBar,
+            fTpTemp: state.tpmsHasData ? state.frontTireTempC : 0,
+            rTpTemp: state.tpmsHasData ? state.rearTireTempC : 0,
             ambTemp: 18,
             odoKm: state.odoKm,
             tripKm: state.tripKm,
@@ -829,7 +922,8 @@ public enum ThemeSimulatorBridge {
             indAbsState: notifications.contains(.absFault) ? 4 : 1,
             indSideStand: notifications.contains(.sideStand) ? 1 : 0,
             indHeadLock: notifications.contains(.headLock) ? 1 : 0,
-            indTpErr: notifications.contains(.tirePressure) ? 1 : 0,
+            indTpErr: (notifications.contains(.tirePressure)
+                || (state.tpmsHasData && min(tpmsFrontBar, tpmsRearBar) < 1.8)) ? 1 : 0,
             indObdFault: notifications.contains(.obdFault) ? 1 : 0,
             indHeatedGrip: 0,
             indBleConn: 1,
@@ -847,11 +941,11 @@ public enum ThemeSimulatorBridge {
             volumeDir: state.volumeDirection == 0 ? 0 : 1,
             popupActive: popupActive ? 1 : 0,
             popupMix: popupActive ? 1 : 0,
-            popupLevel: callPopupActive ? 1 : (alertPopup?.level ?? 0),
-            popupSrc: callPopupActive ? 6 : (alertPopup?.popupSrc ?? 0),
-            popupId: callPopupActive ? 0 : (alertPopup?.popupId ?? 0),
-            popupTitle: callPopupActive ? "蓝牙来电" : (alertPopup?.popupTitle ?? ""),
-            popupText: callPopupActive ? "138****8888 来电" : (alertPopup?.popupText ?? ""),
+            popupLevel: callPopupActive ? 1 : (simulatedWinsPopup ? (simulated?.level ?? 0) : (alertPopup?.level ?? 0)),
+            popupSrc: callPopupActive ? 6 : (simulatedWinsPopup ? (simulated?.type.popupSrc ?? 0) : (alertPopup?.popupSrc ?? 0)),
+            popupId: callPopupActive ? 0 : (simulatedWinsPopup ? 900 : (alertPopup?.popupId ?? 0)),
+            popupTitle: callPopupActive ? "蓝牙来电" : (simulatedWinsPopup ? (simulated?.type.popupTitle ?? "") : (alertPopup?.popupTitle ?? "")),
+            popupText: callPopupActive ? "138****8888 来电" : (simulatedWinsPopup ? (simulated?.type.popupText ?? "") : (alertPopup?.popupText ?? "")),
             msgVisible: msgVisible,
             msgSel: 0,
             msgLevels: msgLevels,

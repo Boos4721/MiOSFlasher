@@ -45,6 +45,9 @@ struct ThemeSimulatorScreen: View {
     @State private var gestureLastWrittenSpeed: Double = UIDemo.simulatorInitialState.speedKmh
     @AppStorage("simulatorGestureHintDismissed") private var gestureHintDismissed = false
     @State private var inputFeedback: String?
+    /// build49 模拟通知发送：所选类型与等级。
+    @State private var simulatedType: ThemeSimulatorSimulatedNotificationType = .fault
+    @State private var simulatedLevel: Int = 1
     @State private var inputFeedbackTask: Task<Void, Never>?
     @State private var booting = false
     @State private var editPulseFeedback: String?
@@ -1035,6 +1038,7 @@ struct ThemeSimulatorScreen: View {
                     lightsCard
                     musicCard.id("music")
                     weatherCard
+                    tpmsCard.id("tpms")
                     notificationCard.id("notifications")
                     popupCard
                     footerHint
@@ -1812,8 +1816,146 @@ struct ThemeSimulatorScreen: View {
                         .foregroundColor(Palette.muted)
                         .fixedSize(horizontal: false, vertical: true)
                 }
+                Divider()
+                Text("模拟发送通知（选类型与等级，发送后进消息槽与顶部弹窗）")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundColor(Palette.text)
+                AdaptiveActionRow {
+                    ForEach(ThemeSimulatorSimulatedNotificationType.allCases) { type in
+                        SimulatorChip(title: type.title,
+                                      icon: simulatedTypeIcon(type),
+                                      isOn: simulatedType == type,
+                                      color: Palette.toneB) {
+                            simulatedType = type
+                        }
+                    }
+                }
+                AdaptiveActionRow {
+                    SimulatorChip(title: "通知", icon: "info.circle", isOn: simulatedLevel == 0, color: Palette.toneB) { simulatedLevel = 0 }
+                    SimulatorChip(title: "警告", icon: "exclamationmark.triangle", isOn: simulatedLevel == 1, color: Palette.amber) { simulatedLevel = 1 }
+                    SimulatorChip(title: "严重", icon: "exclamationmark.octagon.fill", isOn: simulatedLevel == 2, color: Palette.red) { simulatedLevel = 2 }
+                }
+                AdaptiveActionRow {
+                    SimulatorChip(title: "发送通知",
+                                  icon: "paperplane.fill",
+                                  isOn: state.simulatedNotification != nil,
+                                  color: Palette.red) {
+                        state.simulatedNotification = ThemeSimulatorSimulatedNotification(type: simulatedType, level: simulatedLevel)
+                    }
+                    if state.simulatedNotification != nil {
+                        SimulatorChip(title: "清除通知", icon: "bell.slash", isOn: false, color: Palette.muted) {
+                            state.simulatedNotification = nil
+                        }
+                    }
+                    SimulatorChip(title: state.callState == 1 ? "挂断来电" : "发送来电",
+                                  icon: state.callState == 1 ? "phone.down.fill" : "phone.arrow.down.left",
+                                  isOn: state.callState == 1,
+                                  color: Palette.green) {
+                        if state.callState == 1 {
+                            selectCallState(0)
+                        } else {
+                            selectCallState(1)
+                        }
+                    }
+                }
+                if let simulated = state.simulatedNotification {
+                    Text("已发送：\(simulated.type.title) · \(["通知", "警告", "严重"][simulated.level])级（弹窗同级优先于报警，来电最高）")
+                        .font(.caption2)
+                        .foregroundColor(Palette.muted)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
         }
+    }
+
+    private func simulatedTypeIcon(_ type: ThemeSimulatorSimulatedNotificationType) -> String {
+        switch type {
+        case .tirePressure: return "gauge.with.dots.needle.33percent"
+        case .fault: return "wrench.and.screwdriver.fill"
+        case .maintenance: return "calendar.badge.clock"
+        case .sideStand: return "parkingsign.circle.fill"
+        case .headLock: return "lock.fill"
+        }
+    }
+
+    // MARK: 胎压监测（build49 可调）
+
+    private var tpmsCard: some View {
+        SimulatorControlCard(title: "胎压监测", icon: "gauge.with.dots.needle.50percent", tint: Palette.amber) {
+            VStack(alignment: .leading, spacing: 8) {
+                Text("前后轮气压/温度滑杆直达胎压寄存器；低于 2.1 bar 偏低、低于 1.8 bar 自动胎压报警（EXT186）。关掉数据开关模拟无 TPMS 车型（寄存器为 0，主题隐藏胎压格）。")
+                    .font(.caption2)
+                    .foregroundColor(Palette.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                Toggle(isOn: bind(\.tpmsHasData)) {
+                    Text(state.tpmsHasData ? "有胎压数据" : "无数据（无 TPMS）")
+                        .font(.footnote.weight(.semibold))
+                        .foregroundColor(Palette.text)
+                }
+                .tint(Palette.amber)
+                .accessibilityLabel("胎压数据开关")
+                if state.tpmsHasData {
+                    tpmsSlider(title: "前轮气压", value: bind(\.frontTirePressureBar),
+                               range: 0...4, step: 0.1, unit: "bar", digits: 1)
+                    tpmsSlider(title: "后轮气压", value: bind(\.rearTirePressureBar),
+                               range: 0...4, step: 0.1, unit: "bar", digits: 1)
+                    tpmsSlider(title: "前轮温度", value: bind(\.frontTireTempC),
+                               range: -10...70, step: 1, unit: "°C", digits: 0)
+                    tpmsSlider(title: "后轮温度", value: bind(\.rearTireTempC),
+                               range: -10...70, step: 1, unit: "°C", digits: 0)
+                    Text(tpmsStatusText)
+                        .font(.caption2.weight(.semibold))
+                        .foregroundColor(tpmsStatusColor)
+                }
+                AdaptiveActionRow {
+                    SimulatorChip(title: "正常 2.4/2.5", icon: "checkmark.circle", isOn: false, color: Palette.green) {
+                        state.tpmsHasData = true
+                        state.frontTirePressureBar = 2.4
+                        state.rearTirePressureBar = 2.5
+                    }
+                    SimulatorChip(title: "低压 1.7", icon: "exclamationmark.triangle.fill", isOn: false, color: Palette.red) {
+                        state.tpmsHasData = true
+                        state.frontTirePressureBar = 1.7
+                    }
+                    SimulatorChip(title: "无数据", icon: "gauge.with.dots.needle.0percent", isOn: !state.tpmsHasData, color: Palette.muted) {
+                        state.tpmsHasData = false
+                    }
+                }
+            }
+        }
+    }
+
+    private func tpmsSlider(title: String, value: Binding<Double>,
+                            range: ClosedRange<Double>, step: Double,
+                            unit: String, digits: Int) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            HStack {
+                Text(title)
+                    .font(.footnote.weight(.semibold))
+                    .foregroundColor(Palette.text)
+                Spacer()
+                Text(String(format: "%.*f %@", digits, value.wrappedValue, unit))
+                    .font(.system(.footnote, design: .monospaced).weight(.semibold))
+                    .foregroundColor(Palette.amber)
+            }
+            Slider(value: value, in: range, step: step)
+                .tint(Palette.amber)
+                .accessibilityLabel(title)
+        }
+    }
+
+    private var tpmsStatusText: String {
+        let lowest = min(state.frontTirePressureBar, state.rearTirePressureBar)
+        if lowest < 1.8 { return "低压报警：最低 \(String(format: "%.1f", lowest)) bar（EXT186 已置位）" }
+        if lowest < 2.1 { return "气压偏低：最低 \(String(format: "%.1f", lowest)) bar" }
+        return "气压正常"
+    }
+
+    private var tpmsStatusColor: Color {
+        let lowest = min(state.frontTirePressureBar, state.rearTirePressureBar)
+        if lowest < 1.8 { return Palette.red }
+        if lowest < 2.1 { return Palette.amber }
+        return Palette.green
     }
 
     private func notificationChip(_ notification: ThemeSimulatorNotification, icon: String) -> some View {

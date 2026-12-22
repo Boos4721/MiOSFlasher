@@ -125,6 +125,66 @@ final class SimulatorNotificationTests: XCTestCase {
         XCTAssertEqual(tour.currentState?.activeNotifications, [], "non-alert scenes clear notifications")
     }
 
+    // MARK: build49 胎压可调 + 模拟通知
+
+    func testTpmsSlidersDriveRegistersAndLowPressureAlarm() {
+        var state = ThemeSimulatorState.cockpitDefault
+        state.frontTirePressureBar = 1.6
+        state.rearTirePressureBar = 2.9
+        state.frontTireTempC = 41
+        state.rearTireTempC = 12
+        let t = ThemeSimulatorBridge.telemetry(for: state)
+        XCTAssertEqual(t.fTpBar, 1.6, accuracy: 0.001)
+        XCTAssertEqual(t.rTpBar, 2.9, accuracy: 0.001)
+        XCTAssertEqual(t.fTpTemp, 41, accuracy: 0.001)
+        XCTAssertEqual(t.rTpTemp, 12, accuracy: 0.001)
+        XCTAssertEqual(t.indTpErr, 1, "below 1.8 bar auto-raises EXT186")
+        state.frontTirePressureBar = 2.0
+        XCTAssertEqual(ThemeSimulatorBridge.telemetry(for: state).indTpErr, 0,
+                       "2.0 bar is low-ish but not an error")
+    }
+
+    func testTpmsNoDataZeroesRegistersAndClearsError() {
+        var state = ThemeSimulatorState.cockpitDefault
+        state.tpmsHasData = false
+        state.frontTirePressureBar = 1.2
+        let t = ThemeSimulatorBridge.telemetry(for: state)
+        XCTAssertEqual(t.fTpBar, 0, accuracy: 0.001)
+        XCTAssertEqual(t.rTpBar, 0, accuracy: 0.001)
+        XCTAssertEqual(t.fTpTemp, 0, accuracy: 0.001)
+        XCTAssertEqual(t.rTpTemp, 0, accuracy: 0.001)
+        XCTAssertEqual(t.indTpErr, 0, "no TPMS hardware means no TP error")
+    }
+
+    func testSimulatedNotificationTypeAndLevelReachMsgSlotAndPopup() {
+        var state = ThemeSimulatorState.cockpitDefault
+        state.simulatedNotification = ThemeSimulatorSimulatedNotification(type: .maintenance, level: 1)
+        let t = ThemeSimulatorBridge.telemetry(for: state)
+        XCTAssertEqual(t.msgVisible & (1 << 1), 1 << 1)
+        XCTAssertEqual(t.msgLevels[1], 1, "chosen level, not the preset default")
+        XCTAssertEqual(t.msgTitles[1], "保养提醒")
+        XCTAssertEqual(t.popupActive, 1)
+        XCTAssertEqual(t.popupLevel, 1)
+        XCTAssertEqual(t.popupSrc, 5)
+        XCTAssertEqual(t.popupTitle, "保养提醒")
+    }
+
+    func testSimulatedNotificationArbitrationAndCallPriority() {
+        var state = ThemeSimulatorState.cockpitDefault
+        state.activeNotifications = [.tirePressure]
+        state.simulatedNotification = ThemeSimulatorSimulatedNotification(type: .fault, level: 0)
+        var t = ThemeSimulatorBridge.telemetry(for: state)
+        XCTAssertEqual(t.popupTitle, "胎压异常预警", "critical alert beats notice-level simulated")
+        XCTAssertEqual(t.msgLevels[1], 0, "simulated still listed in its slot")
+        state.simulatedNotification = ThemeSimulatorSimulatedNotification(type: .fault, level: 2)
+        t = ThemeSimulatorBridge.telemetry(for: state)
+        XCTAssertEqual(t.popupTitle, "整车故障码", "same level: simulated wins")
+        state.incomingCall = true
+        state.callState = 1
+        t = ThemeSimulatorBridge.telemetry(for: state)
+        XCTAssertEqual(t.popupSrc, 6, "call still wins over simulated")
+    }
+
     func testNotificationTelemetryEncodesMsgKeys() throws {
         let t = telemetry([.tirePressure, .maintenance])
         let json = ThemeSimulatorBridge.encodeTelemetry(t)
