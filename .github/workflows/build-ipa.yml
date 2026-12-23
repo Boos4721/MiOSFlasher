@@ -16,7 +16,7 @@ permissions:
 
 env:
   APP_VERSION: "1.6.4"
-  BUILD_NUMBER: "53"
+  BUILD_NUMBER: "54"
 
 jobs:
   build:
@@ -144,6 +144,10 @@ jobs:
           rm -rf adhoc-hotspot && mkdir -p adhoc-hotspot/Payload
           cp -R "$APP_PATH" adhoc-hotspot/Payload/
           APP="adhoc-hotspot/Payload/MiOSFlasher.app"
+          # Widget 扩展先单独 ad-hoc 签名，再签主 App（build54 灵动岛）。
+          for APPEX in "$APP"/PlugIns/*.appex; do
+            [ -d "$APPEX" ] && codesign --force --sign - --timestamp=none "$APPEX"
+          done
           codesign --force --sign - --timestamp=none \
             --entitlements "$ENTITLEMENTS" "$APP"
           echo "==> 签名信息"
@@ -166,6 +170,10 @@ jobs:
           for IPA in "$UNSIGNED" "$HOTSPOT"; do
             echo "===== $IPA"
             unzip -l "$IPA"
+            unzip -l "$IPA" | grep -q 'Payload/MiOSFlasher\.app/PlugIns/MiOSFlasherWidgets\.appex/' || {
+              echo "::error::$IPA 缺少灵动岛 Widget 扩展 (MiOSFlasherWidgets.appex)"
+              exit 1
+            }
             if unzip -l "$IPA" | grep -q '__MACOSX'; then
               echo "::error::$IPA 含 __MACOSX 条目"; exit 1
             fi

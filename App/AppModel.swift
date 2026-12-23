@@ -249,9 +249,9 @@ final class AppModel: ObservableObject {
     /// 固件版本列表下载状态（降级回退，build2）：nil 空闲。
     @Published var firmwareDownloadState: FirmwareDownloadState?
     var firmwareDownloadTask: Task<Void, Never>?
-    @Published var flashStage = "状态: 待命"
-    @Published var flashProgress: Double = 0
-    @Published var flashStats = "进度: 0% | 速率: - | 剩余: -"
+    @Published var flashStage = "状态: 待命" { didSet { syncLiveActivity() } }
+    @Published var flashProgress: Double = 0 { didSet { syncLiveActivity() } }
+    @Published var flashStats = "进度: 0% | 速率: - | 剩余: -" { didSet { syncLiveActivity() } }
     @Published var flashing = false
     /// build49 非标准固件头强警告（手动刷机二次确认）；nil = 无待确认警告。
     @Published var nonstandardFirmwareWarning: String?
@@ -265,8 +265,8 @@ final class AppModel: ObservableObject {
     /// /data 分区容量（FS_STAT）；旧固件不支持时为 nil 且 dataStatUnsupported=true。
     @Published var dataStat: MthClient.FsStat?
     @Published var dataStatUnsupported = false
-    @Published var themeStage = "主题传输状态: 待命"
-    @Published var themeProgress: Double = 0
+    @Published var themeStage = "主题传输状态: 待命" { didSet { syncLiveActivity() } }
+    @Published var themeProgress: Double = 0 { didSet { syncLiveActivity() } }
     @Published var themeBusy = false
     @Published var themeFailed = false
     @Published var importedThemeName: String?
@@ -532,6 +532,9 @@ final class AppModel: ObservableObject {
         autoJoinHotspotAfterRead = hotspotPreferences.autoJoinEnabled
         loadAppUpdatePreferences()
         shareHistory = shareHistoryStore.load()
+        FlashLiveActivityController.shared.onLog = { [weak self] message in
+            self?.log(message)
+        }
         log("miosflasher iOS v\(AppModel.appVersion) 初始化完成")
         if AppModel.bundledAssetsManifest == nil {
             log("[WARN] 未找到 assets.json：内置固件/主题视为未内置，请重新生成工程或本地导入")
@@ -1057,6 +1060,11 @@ final class AppModel: ObservableObject {
 
     private func beginFlashGuard(_ operation: FlashGuard.Operation) {
         _ = flashGuard.begin(operation)
+        FlashLiveActivityController.shared.start(
+            operation: operation,
+            stage: operation == .firmwareFlash ? flashStage : themeStage,
+            progress: operation == .firmwareFlash ? flashProgress : themeProgress,
+            detail: operation == .firmwareFlash ? flashStats : "")
         flashGuardResumeMessage = nil
         flashGuardResumeStatus = .idle
         applyGuardSideEffects()
@@ -1066,6 +1074,7 @@ final class AppModel: ObservableObject {
     private func finishFlashGuardSuccess(_ operation: FlashGuard.Operation, detail: String) {
         guard flashGuard.activeOperation == operation else { return }
         let notification = flashGuard.complete()
+        FlashLiveActivityController.shared.finish(success: true, detail: detail)
         applyGuardSideEffects()
         log("\(operation.title)完成: \(detail)")
         if let notification = notification {
@@ -1077,6 +1086,7 @@ final class AppModel: ObservableObject {
     private func finishFlashGuardFailure(_ operation: FlashGuard.Operation, reason: String) {
         guard flashGuard.activeOperation == operation else { return }
         let notification = flashGuard.fail(reason: reason)
+        FlashLiveActivityController.shared.finish(success: false, detail: reason)
         applyGuardSideEffects()
         if let notification = notification {
             log("[WARN] 本地通知: \(notification.title) — \(notification.body)")
@@ -1106,6 +1116,21 @@ final class AppModel: ObservableObject {
         if let warning = flashGuard.batteryLevelChanged(percent) {
             applyGuardSideEffects()
             log("[WARN] \(warning.message)")
+        }
+    }
+
+    /// Pushes the current flash/theme progress to the Live Activity
+    /// (Dynamic Island / Lock Screen, build54). No-op when no guarded
+    /// operation is running; the controller throttles updates.
+    private func syncLiveActivity() {
+        guard let operation = flashGuardActive else { return }
+        switch operation {
+        case .firmwareFlash:
+            FlashLiveActivityController.shared.update(
+                stage: flashStage, progress: flashProgress, detail: flashStats)
+        case .themeUpload:
+            FlashLiveActivityController.shared.update(
+                stage: themeStage, progress: themeProgress, detail: "")
         }
     }
 

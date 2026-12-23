@@ -83,9 +83,14 @@
 	<string>用于音乐页节拍演示（仅在主题支持电平寄存器时使用）。</string>
 	<key>NSPhotoLibraryAddUsageDescription</key>
 	<string>用于将导出的主题预览视频保存到相册</string>
+	<key>NSSupportsLiveActivities</key>
+	<true/>
+	<key>NSSupportsLiveActivitiesFrequentUpdates</key>
+	<true/>
 	<key>UIBackgroundModes</key>
 	<array>
 		<string>location</string>
+		<string>bluetooth-central</string>
 	</array>
 	<key>UIFileSharingEnabled</key>
 	<true/>
