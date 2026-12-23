@@ -46,7 +46,7 @@ final class FlashLiveActivityController {
             title: operation.title,
             stage: FlashLiveActivityPolicy.displayStage(stage),
             progress: progress,
-            detail: detail)
+            detail: FlashLiveActivityPolicy.displayDetail(detail))
         requestActivity(snapshot)
         publish(snapshot, force: true)
     }
@@ -57,7 +57,7 @@ final class FlashLiveActivityController {
             title: operation.title,
             stage: FlashLiveActivityPolicy.displayStage(stage),
             progress: progress,
-            detail: detail)
+            detail: FlashLiveActivityPolicy.displayDetail(detail))
         publish(snapshot, force: false)
     }
 
@@ -70,7 +70,7 @@ final class FlashLiveActivityController {
             title: operation.title,
             stage: success ? "已完成" : "失败",
             progress: success ? 1 : (lastSnapshot?.progress ?? 0),
-            detail: detail,
+            detail: FlashLiveActivityPolicy.displayDetail(detail),
             finished: success,
             failed: !success)
         publish(snapshot, force: true)

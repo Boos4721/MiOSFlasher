@@ -18,6 +18,7 @@ struct FlashLiveActivityWidget: Widget {
                 DynamicIslandExpandedRegion(.leading) {
                     Label(context.state.title, systemImage: iconName(context.state))
                         .font(.caption.bold())
+                        .lineLimit(1)
                         .foregroundStyle(statusColor(context.state))
                 }
                 DynamicIslandExpandedRegion(.trailing) {
@@ -26,19 +27,29 @@ struct FlashLiveActivityWidget: Widget {
                         .foregroundStyle(statusColor(context.state))
                 }
                 DynamicIslandExpandedRegion(.bottom) {
-                    VStack(alignment: .leading, spacing: 4) {
+                    VStack(alignment: .leading, spacing: 6) {
                         ProgressView(value: context.state.progress)
+                            .progressViewStyle(.linear)
                             .tint(statusColor(context.state))
-                        Text(context.state.stage)
-                            .font(.caption)
-                            .lineLimit(1)
-                        if !context.state.detail.isEmpty {
-                            Text(context.state.detail)
-                                .font(.caption2)
-                                .foregroundStyle(.secondary)
+                        HStack(alignment: .firstTextBaseline, spacing: 8) {
+                            Text(context.state.stage)
+                                .font(.caption.weight(.semibold))
                                 .lineLimit(1)
+                                .minimumScaleFactor(0.8)
+                                .truncationMode(.tail)
+                            Spacer(minLength: 0)
+                            if !context.state.detail.isEmpty {
+                                Text(context.state.detail)
+                                    .font(.caption2.monospacedDigit())
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(1)
+                                    .minimumScaleFactor(0.8)
+                                    .truncationMode(.tail)
+                                    .layoutPriority(1)
+                            }
                         }
                     }
+                    .padding(.horizontal, 4)
                 }
             } compactLeading: {
                 Image(systemName: iconName(context.state))
@@ -72,15 +83,24 @@ private struct LockScreenView: View {
                     .foregroundStyle(statusColor(state))
             }
             ProgressView(value: state.progress)
+                .progressViewStyle(.linear)
                 .tint(statusColor(state))
-            Text(state.stage)
-                .font(.subheadline)
-                .lineLimit(1)
-            if !state.detail.isEmpty {
-                Text(state.detail)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Text(state.stage)
+                    .font(.subheadline.weight(.semibold))
                     .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+                    .truncationMode(.tail)
+                Spacer(minLength: 0)
+                if !state.detail.isEmpty {
+                    Text(state.detail)
+                        .font(.caption.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
+                        .truncationMode(.tail)
+                        .layoutPriority(1)
+                }
             }
         }
         .padding(14)

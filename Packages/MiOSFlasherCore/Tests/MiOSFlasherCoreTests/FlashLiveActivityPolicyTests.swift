@@ -55,9 +55,41 @@ final class FlashLiveActivityPolicyTests: XCTestCase {
     }
 
     func testDisplayStageStripsPrefixes() {
-        XCTAssertEqual(FlashLiveActivityPolicy.displayStage("状态: 开始高速传输..."), "开始高速传输...")
         XCTAssertEqual(FlashLiveActivityPolicy.displayStage("主题传输状态: 已上传 420 KB"), "已上传 420 KB")
-        XCTAssertEqual(FlashLiveActivityPolicy.displayStage("一键刷机: 连接车辆"), "连接车辆")
         XCTAssertEqual(FlashLiveActivityPolicy.displayStage("  "), "进行中")
+    }
+
+    func testDisplayStageMapsTechnicalLogLines() {
+        XCTAssertEqual(
+            FlashLiveActivityPolicy.displayStage(
+                "状态: BEGIN 握手成功 (batchAck=128, resume=-1, 共 32541 包)，开始高速传输..."),
+            "高速传输中")
+        XCTAssertEqual(FlashLiveActivityPolicy.displayStage("状态: 开始高速传输..."), "高速传输中")
+        XCTAssertEqual(FlashLiveActivityPolicy.displayStage("一键刷机: 连接车辆"), "连接车机中")
+        XCTAssertEqual(FlashLiveActivityPolicy.displayStage("状态: 正在连接车机 192.168.1.1:16869 ..."), "连接车机中")
+        XCTAssertEqual(FlashLiveActivityPolicy.displayStage("状态: 刷机指令完成，等待仪表写入并重启（30-60 秒）"), "等待仪表写入重启")
+        XCTAssertEqual(FlashLiveActivityPolicy.displayStage("包信息: mios-tft | 版本 1.6.5 | 4165222 B"), "固件包已就绪")
+    }
+
+    func testDisplayStageSanitizesUnknownText() {
+        XCTAssertEqual(
+            FlashLiveActivityPolicy.displayStage("状态: 正在做一件很长很长很长很长的事情啊啊啊"),
+            "正在做一件很长很长很长很长的事情…")
+        XCTAssertEqual(FlashLiveActivityPolicy.displayStage("状态: 待命"), "准备中")
+    }
+
+    func testDisplayDetailKeepsRateAndRemainingOnly() {
+        XCTAssertEqual(
+            FlashLiveActivityPolicy.displayDetail(
+                "进度: 3% (1024/32541) | 速率: 30 KB/s | 剩余: 130.1 s"),
+            "30 KB/s · 剩余约 2分11秒")
+        XCTAssertEqual(
+            FlashLiveActivityPolicy.displayDetail(
+                "进度: 50% (100/200) | 速率: 128 KB/s | 剩余: 45.0 s | 重传中"),
+            "128 KB/s · 剩余约 45秒 · 重传中")
+        XCTAssertEqual(
+            FlashLiveActivityPolicy.displayDetail("进度: 0% | 速率: - | 剩余: -"), "")
+        XCTAssertEqual(FlashLiveActivityPolicy.displayDetail(""), "")
+        XCTAssertEqual(FlashLiveActivityPolicy.displayDetail("mios-tft_v1.6.5"), "mios-tft_v1.6.5")
     }
 }
