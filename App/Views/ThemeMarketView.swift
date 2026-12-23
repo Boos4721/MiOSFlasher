@@ -3,13 +3,15 @@ import MiOSFlasherCore
 
 /// 主题市场页（build44）：索引缓存秒开 + 竞速刷新；列表展示预览图/名称/
 /// 作者/体积，详情可模拟器预览、导入主题库、一键刷入；「提交我的主题」
-/// 打开仓库 themes/README 投稿指南。
+/// 打开 App 内一键投稿页（build60，社区投稿合并展示带角标，
+/// 仓库 PR 投稿与旧分享节点保留备用）。
 struct ThemeMarketView: View {
     @EnvironmentObject private var model: AppModel
     @Environment(\.dismiss) private var dismiss
     @Environment(\.openURL) private var openURL
     @State private var searchText = ""
     @State private var selectedEntry: ThemeMarketEntry?
+    @State private var showSubmit = false
 
     private var filteredEntries: [ThemeMarketEntry] {
         ThemeMarketSearch.filter(model.marketIndex?.themes ?? [], query: searchText)
@@ -43,6 +45,10 @@ struct ThemeMarketView: View {
             }
             .sheet(item: $selectedEntry) { entry in
                 ThemeMarketDetailView(entry: entry)
+                    .appSheetPresentation()
+            }
+            .sheet(isPresented: $showSubmit) {
+                ThemeMarketSubmitView()
                     .appSheetPresentation()
             }
         }
@@ -142,7 +148,8 @@ struct ThemeMarketView: View {
 
     private var submitCard: some View {
         Button {
-            openURL(ThemeMarketEndpoint.guideURL)
+            Haptics.light()
+            showSubmit = true
         } label: {
             HStack(spacing: 10) {
                 Image(systemName: "paperplane.fill")
@@ -152,14 +159,14 @@ struct ThemeMarketView: View {
                     Text("提交我的主题")
                         .font(.footnote.weight(.semibold))
                         .foregroundColor(Palette.text)
-                    Text("Fork 仓库 → 在 themes/ 下放主题包与预览图 → 开 PR，CI 自动校验后上架")
+                    Text("选本地主题一键投稿到社区市场，预览图自动渲染；仓库 PR 投稿保留备用")
                         .font(.caption2)
                         .foregroundColor(Palette.textSecondary)
                         .lineLimit(2)
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer(minLength: 4)
-                Image(systemName: "arrow.up.right")
+                Image(systemName: "chevron.right")
                     .font(.caption.weight(.semibold))
                     .foregroundColor(Palette.textSecondary)
             }
@@ -169,7 +176,7 @@ struct ThemeMarketView: View {
             .overlay(RoundedRectangle(cornerRadius: Layout.innerRadius, style: .continuous).stroke(Palette.border, lineWidth: 1))
         }
         .buttonStyle(PressableButtonStyle())
-        .accessibilityLabel("提交我的主题，打开投稿指南")
+        .accessibilityLabel("提交我的主题，打开一键投稿")
     }
 }
 
@@ -204,6 +211,14 @@ private struct ThemeMarketCard: View {
                             .padding(.horizontal, 8)
                             .padding(.vertical, 3)
                             .background(Capsule().fill(Palette.toneA.opacity(0.14)))
+                    }
+                    if let sourceBadge = entry.source.badgeText {
+                        Text(sourceBadge)
+                            .font(.caption2.weight(.semibold))
+                            .foregroundColor(Palette.toneB)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 3)
+                            .background(Capsule().fill(Palette.toneB.opacity(0.14)))
                     }
                     if downloading {
                         ProgressView()
@@ -272,9 +287,19 @@ private struct ThemeMarketDetailView: View {
                     VStack(alignment: .leading, spacing: 12) {
                         preview
                         VStack(alignment: .leading, spacing: 4) {
-                            Text(entry.name)
-                                .font(.title3.weight(.bold))
-                                .foregroundColor(Palette.text)
+                            HStack(spacing: 8) {
+                                Text(entry.name)
+                                    .font(.title3.weight(.bold))
+                                    .foregroundColor(Palette.text)
+                                if let sourceBadge = entry.source.badgeText {
+                                    Text(sourceBadge)
+                                        .font(.caption2.weight(.semibold))
+                                        .foregroundColor(Palette.toneB)
+                                        .padding(.horizontal, 8)
+                                        .padding(.vertical, 3)
+                                        .background(Capsule().fill(Palette.toneB.opacity(0.14)))
+                                }
+                            }
                             Text("\(entry.author) · 版本 \(entry.version) · 固件 \(entry.firmware) · \(entry.sizeLabel) · \(entry.license)")
                                 .font(.caption)
                                 .foregroundColor(Palette.textSecondary)
@@ -323,8 +348,12 @@ private struct ThemeMarketDetailView: View {
                             .fixedSize(horizontal: false, vertical: true)
 
                         VStack(alignment: .leading, spacing: 2) {
-                            Text("SHA-256 \(String(entry.sha256.prefix(16)))…")
-                            Text("CRC32 \(entry.crc32) · \(entry.size) B")
+                            Text(entry.sha256.isEmpty
+                                 ? "SHA-256 社区索引未提供（下载后仍校验 NTM 包结构）"
+                                 : "SHA-256 \(String(entry.sha256.prefix(16)))…")
+                            Text(entry.crc32.isEmpty
+                                 ? "\(entry.size) B"
+                                 : "CRC32 \(entry.crc32) · \(entry.size) B")
                         }
                         .font(.caption2.monospaced())
                         .foregroundColor(Palette.muted)

@@ -565,13 +565,26 @@ struct ConnectionCard: View {
                 .foregroundColor(Palette.textSecondary)
                 .fixedSize(horizontal: false, vertical: true)
 
-            AppButton(title: "连接自查", icon: "checklist", tone: .secondary) {
+            // build60：连接自查弱化为卡片底部小字链接，不再占按钮位；
+            // 自查页本身（逐项原因 + 一键修复）不变。
+            Button {
+                Haptics.light()
                 model.openConnectionSelfCheck()
-            }
-            Text("连不上时先自查：蓝牙/定位/本地网络权限、热点加入状态、16869 可达性、已记住车辆与配对密钥，逐项给出原因和一键修复。")
-                .font(.caption)
+            } label: {
+                HStack(spacing: 3) {
+                    Image(systemName: "checklist")
+                        .font(.caption2)
+                    Text("连不上？连接自查")
+                        .font(.caption)
+                        .underline()
+                }
                 .foregroundColor(Palette.textSecondary)
-                .fixedSize(horizontal: false, vertical: true)
+                .padding(.vertical, 4)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(PressableButtonStyle())
+            .accessibilityLabel("连接自查")
+            .accessibilityHint("检查蓝牙、定位、本地网络权限、热点与 16869 可达性")
         }
         .confirmationDialog("清除本机保存的全部配对密钥？清除后需要重新临时配对（按车把键）。",
                             isPresented: $confirmClearKeys, titleVisibility: .visible) {

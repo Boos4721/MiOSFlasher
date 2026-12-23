@@ -1,0 +1,145 @@
+import Foundation
+import Security
+import MiOSFlasherCore
+
+/// 社区投稿（build60）App 侧配置：Worker 基地址与ownerToken的本机保存。
+/// - 基地址：优先本机手动填写（UserDefaults），否则用 Core 常量
+///   `CommunityMarketEndpoint.defaultWorkerBaseURLString`
+///   （待后端部署后填正式地址，见该常量注释）。
+/// - ownerToken：存钥匙串（与配对密钥同级保护），投稿时带
+///   `X-Owner-Token` 头；后端响应返回新令牌时自动更新保存。
+enum CommunityMarketConfig {
+    private static let baseURLKey = "themeMarket.communityWorkerBaseURL"
+
+    static var storedBaseURLString: String {
+        get { UserDefaults.standard.string(forKey: baseURLKey) ?? "" }
+        set {
+            let trimmed = newValue.trimmingCharacters(in: .whitespacesAndNewlines)
+            if trimmed.isEmpty {
+                UserDefaults.standard.removeObject(forKey: baseURLKey)
+            } else {
+                UserDefaults.standard.set(trimmed, forKey: baseURLKey)
+            }
+        }
+    }
+
+    /// 当前生效的 Worker 基地址；nil 表示尚未配置（投稿禁用，
+    /// 市场只显示仓库条目，现有分享/下载节点照常）。
+    static var baseURL: URL? {
+        CommunityMarketEndpoint.normalizedBaseURL(storedBaseURLString)
+            ?? CommunityMarketEndpoint.normalizedBaseURL(
+                CommunityMarketEndpoint.defaultWorkerBaseURLString)
+    }
+
+    static var isConfigured: Bool { baseURL != nil }
+}
+
+/// ownerToken钥匙串存储（单条 generic password）。
+enum CommunityMarketTokenStore {
+    private static let service = "com.mios.flasher.market"
+    private static let account = "manage-token"
+
+    private static func baseQuery() -> [String: Any] {
+        [kSecClass as String: kSecClassGenericPassword,
+         kSecAttrService as String: service,
+         kSecAttrAccount as String: account]
+    }
+
+    static func load() -> String {
+        var query = baseQuery()
+        query[kSecReturnData as String] = true
+        query[kSecMatchLimit as String] = kSecMatchLimitOne
+        var item: CFTypeRef?
+        guard SecItemCopyMatching(query as CFDictionary, &item) == errSecSuccess,
+              let data = item as? Data,
+              let token = String(data: data, encoding: .utf8) else { return "" }
+        return token
+    }
+
+    static func save(_ token: String) {
+        let trimmed = token.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty {
+            SecItemDelete(baseQuery() as CFDictionary)
+            return
+        }
+        let data = Data(trimmed.utf8)
+        let attributes: [String: Any] = [
+            kSecValueData as String: data,
+            kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+        ]
+        if SecItemUpdate(baseQuery() as CFDictionary, attributes as CFDictionary)
+            == errSecItemNotFound {
+            var insert = baseQuery()
+            insert[kSecValueData as String] = data
+            insert[kSecAttrAccessible as String] =
+                kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+            SecItemAdd(insert as CFDictionary, nil)
+        }
+    }
+}
+
+@MainActor
+extension AppModel {
+    /// 一键投稿：multipart POST 到 Worker `/market/submit`
+    /// （.ntm + 模拟器渲染预览图 + 名称/作者/简介等字段）。
+    /// 成功后保存后端返回的ownerToken（如有）并刷新市场列表，
+    /// 新投稿合并进列表带「社区投稿」角标；仓库条目与现有
+    /// 分享/下载节点不受影响。
+    func submitCommunityTheme(submission: ThemeMarketSubmission,
+                              themeFileName: String,
+                              themeData: Data,
+                              previewData: Data) async -> Result<String, FailureMessage> {
+        guard let base = CommunityMarketConfig.baseURL else {
+            return .failure(FailureMessage(
+                message: "投稿服务地址尚未配置：请在投稿页「高级设置」填写 Worker 地址后重试。"))
+        }
+        if let message = submission.validationMessage {
+            return .failure(FailureMessage(message: message))
+        }
+        let sha256 = ThemeShareDigest.sha256Hex(of: [UInt8](themeData))
+        let boundary = "MiOSFlasher-\(UUID().uuidString)"
+        var request = URLRequest(url: CommunityMarketEndpoint.submitURL(base: base))
+        request.httpMethod = "POST"
+        request.timeoutInterval = 60
+        request.setValue(ThemeMarketSubmissionMultipart.contentType(boundary: boundary),
+                         forHTTPHeaderField: "Content-Type")
+        request.setValue(ThemeShareDownloadPolicy.userAgent,
+                         forHTTPHeaderField: "User-Agent")
+        let token = CommunityMarketTokenStore.load()
+        if !token.isEmpty {
+            request.setValue(token, forHTTPHeaderField: "X-Owner-Token")
+        }
+        request.httpBody = ThemeMarketSubmissionMultipart.body(
+            submission: submission, themeFileName: themeFileName,
+            themeData: themeData, previewData: previewData,
+            sha256: sha256, ownerToken: token, boundary: boundary)
+        log("主题市场投稿：\(submission.name)（\(themeData.count) B · slug \(submission.slug)）→ \(base.host ?? "")")
+        do {
+            let (data, response) = try await URLSession.shared.data(for: request)
+            let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+            let parsed = ThemeMarketSubmissionResponse.parse(data)
+            guard (200..<300).contains(status) else {
+                let reason = parsed.message ?? "HTTP \(status)"
+                log("[ERR] 主题市场投稿失败: \(reason)")
+                return .failure(FailureMessage(message: "投稿失败：\(reason)"))
+            }
+            if let newToken = parsed.manageToken {
+                CommunityMarketTokenStore.save(newToken)
+                log("主题市场投稿：ownerToken 已保存到本机钥匙串")
+            }
+            let statusText = parsed.status.map { "（状态：\($0)）" } ?? ""
+            // KV 最终一致：索引全网可见最长约 60 秒，不立刻断言已上架。
+            let message = "已提交，稍后出现在市场\(statusText)"
+                + (parsed.manageToken != nil
+                   ? "。ownerToken 已存入本机钥匙串（只返回一次，请勿丢失）" : "")
+            log("主题市场投稿成功: \(submission.name)\(statusText)")
+            marketNotice = message
+            refreshThemeMarketIndex(force: true)
+            return .success(message)
+        } catch {
+            log("[ERR] 主题市场投稿失败: \(error.localizedDescription)")
+            return .failure(FailureMessage(
+                message: "投稿失败：\(error.localizedDescription)"))
+        }
+    }
+}

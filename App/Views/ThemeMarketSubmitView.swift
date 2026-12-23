@@ -1,0 +1,383 @@
+import SwiftUI
+import UIKit
+import MiOSFlasherCore
+
+/// 主题市场投稿页（build60）：一键选本机主题 → 模拟器自动渲染
+/// 854×480 预览图 → 填名称/作者/简介 + 原创声明 → multipart
+/// 投稿到社区 Worker，合并进市场列表带「社区投稿」角标。
+/// 旧分享节点（catbox/litterbox/filebin/uguu）与仓库 PR 投稿
+/// 全部保留备用，本页只是新增一条更省事的路。
+struct ThemeMarketSubmitView: View {
+    @EnvironmentObject private var model: AppModel
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.openURL) private var openURL
+
+    @State private var selectedEntry: ThemeFileEntry?
+    @State private var themeData: Data?
+    @State private var previewImage: UIImage?
+    @State private var previewData: Data?
+    @State private var renderingPreview = false
+    @State private var name = ""
+    @State private var author = UserDefaults.standard.string(
+        forKey: "themeMarket.submitAuthor") ?? ""
+    @State private var description = ""
+    @State private var slug = ""
+    @State private var version = "1.0"
+    @State private var originalDeclared = false
+    @State private var showFilePicker = false
+    @State private var showAdvanced = false
+    @State private var workerURLText = CommunityMarketConfig.storedBaseURLString
+    @State private var manageTokenText = CommunityMarketTokenStore.load()
+    @State private var submitting = false
+    @State private var resultMessage: String?
+    @State private var errorMessage: String?
+    private let renderer = ThemeThumbnailRenderer(
+        cacheDirectory: ThemeThumbnailStore.cacheDirectory)
+
+    private var validLocalThemes: [ThemeFileEntry] {
+        model.localThemeFiles.filter(\.isValid)
+    }
+
+    private var submission: ThemeMarketSubmission {
+        ThemeMarketSubmission(name: name, author: author,
+                              description: description, slug: slug,
+                              version: version,
+                              firmware: AppModel.bundledAssetsManifest?
+                                  .firmwareVersion ?? "",
+                              originalDeclared: originalDeclared)
+    }
+
+    private var canSubmit: Bool {
+        !submitting && themeData != nil && previewData != nil
+            && submission.validationMessage == nil
+            && CommunityMarketConfig.isConfigured
+    }
+
+    var body: some View {
+        NavigationView {
+            ZStack {
+                Palette.bg.ignoresSafeArea()
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 12) {
+                        intro
+                        themePicker
+                        if selectedEntry != nil { previewSection }
+                        formSection
+                        advancedSection
+                        if let resultMessage {
+                            MessageBanner(tone: .success, message: resultMessage)
+                        }
+                        if let errorMessage {
+                            MessageBanner(tone: .error, message: errorMessage)
+                        }
+                        submitButton
+                        guideLink
+                    }
+                    .padding(Layout.screenPadding)
+                }
+                .appScrollDismissKeyboard()
+            }
+            .navigationTitle("提交我的主题")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .navigationBarTrailing) {
+                    Button("关闭") { dismiss() }
+                }
+            }
+            .sheet(isPresented: $showFilePicker) {
+                DocumentPicker(onPick: { url in
+                    showFilePicker = false
+                    pickFile(url)
+                }, onCancel: { showFilePicker = false })
+            }
+        }
+        .onAppear { model.refreshLocalThemeFiles() }
+    }
+
+    private var intro: some View {
+        Text("选一个本机主题，预览图由模拟器自动渲染，填好信息即可一键投稿到社区市场，上架后在列表里带「社区投稿」角标。原来的分享二维码（catbox 等节点）和仓库 PR 投稿都保留备用。")
+            .font(.caption)
+            .foregroundColor(Palette.textSecondary)
+            .fixedSize(horizontal: false, vertical: true)
+    }
+
+    private var themePicker: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            ListSectionTitle(title: "选择本地主题",
+                             subtitle: validLocalThemes.isEmpty
+                                ? "主题库里还没有校验通过的主题，可从文件选择"
+                                : "主题库中校验通过的主题",
+                             icon: "doc.on.doc")
+            ForEach(validLocalThemes) { entry in
+                Button {
+                    select(entry)
+                } label: {
+                    HStack(spacing: 8) {
+                        Image(systemName: selectedEntry?.path == entry.path
+                              ? "checkmark.circle.fill" : "circle")
+                            .foregroundColor(Palette.toneB)
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(entry.displayName)
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundColor(Palette.text)
+                                .lineLimit(1)
+                            Text("\(entry.fileName) · \(FileSizeText.format(entry.size))")
+                                .font(.caption2)
+                                .foregroundColor(Palette.textSecondary)
+                                .lineLimit(1)
+                        }
+                        Spacer(minLength: 4)
+                    }
+                    .padding(10)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(RoundedRectangle(cornerRadius: Layout.innerRadius,
+                                                 style: .continuous)
+                        .fill(Palette.surface))
+                    .overlay(RoundedRectangle(cornerRadius: Layout.innerRadius,
+                                              style: .continuous)
+                        .stroke(selectedEntry?.path == entry.path
+                                ? Palette.toneB : Palette.border, lineWidth: 1))
+                }
+                .buttonStyle(PressableButtonStyle())
+                .accessibilityLabel("选择主题 \(entry.displayName) 投稿")
+            }
+            AppButton(title: "从文件选择 .ntm", icon: "folder",
+                      tone: .secondary) {
+                showFilePicker = true
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var previewSection: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            ListSectionTitle(title: "预览图（模拟器自动渲染）",
+                             subtitle: "854 × 480，随投稿一起上传",
+                             icon: "photo")
+            if let previewImage {
+                Image(uiImage: previewImage)
+                    .resizable()
+                    .aspectRatio(854.0 / 480.0, contentMode: .fit)
+                    .frame(maxWidth: .infinity)
+                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+            } else {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .fill(Palette.surfaceInset)
+                    if renderingPreview {
+                        ProgressView()
+                    } else {
+                        Text("预览渲染失败，可重新选择主题重试")
+                            .font(.caption)
+                            .foregroundColor(Palette.textSecondary)
+                    }
+                }
+                .aspectRatio(854.0 / 480.0, contentMode: .fit)
+                .frame(maxWidth: .infinity)
+            }
+        }
+    }
+
+    private var formSection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            ListSectionTitle(title: "投稿信息", icon: "square.and.pencil")
+            field("主题名称", text: $name, placeholder: "如：极简橙蓝")
+            field("作者", text: $author, placeholder: "你的署名")
+            field("简介", text: $description, placeholder: "一句话介绍这个主题")
+            field("版本", text: $version, placeholder: "如 1.0")
+            field("slug（英文标识，须与包内 slug 一致）", text: $slug,
+                  placeholder: "小写字母/数字/下划线")
+            Toggle(isOn: $originalDeclared) {
+                Text("原创声明：这是我原创或已获授权的主题，同意在社区市场公开下载")
+                    .font(.footnote)
+                    .foregroundColor(Palette.text)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .tint(Palette.toneA)
+            .accessibilityLabel("原创声明")
+        }
+    }
+
+    private func field(_ label: String, text: Binding<String>,
+                       placeholder: String) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text(label)
+                .font(.caption.weight(.semibold))
+                .foregroundColor(Palette.textSecondary)
+            TextField(placeholder, text: text)
+                .font(.subheadline)
+                .padding(10)
+                .background(RoundedRectangle(cornerRadius: Layout.innerRadius,
+                                             style: .continuous)
+                    .fill(Palette.surface))
+                .overlay(RoundedRectangle(cornerRadius: Layout.innerRadius,
+                                          style: .continuous)
+                    .stroke(Palette.border, lineWidth: 1))
+                .accessibilityLabel(label)
+        }
+    }
+
+    private var advancedSection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Button {
+                withAnimation(.easeInOut(duration: 0.2)) { showAdvanced.toggle() }
+            } label: {
+                HStack(spacing: 4) {
+                    Image(systemName: showAdvanced ? "chevron.down" : "chevron.right")
+                        .font(.caption2.weight(.semibold))
+                    Text("高级设置（投稿服务地址 / ownerToken）")
+                        .font(.caption.weight(.semibold))
+                    Spacer()
+                    if !CommunityMarketConfig.isConfigured {
+                        Text("未配置")
+                            .font(.caption2.weight(.semibold))
+                            .foregroundColor(Palette.amber)
+                    }
+                }
+                .foregroundColor(Palette.textSecondary)
+            }
+            .accessibilityLabel("高级设置")
+            if showAdvanced {
+                field("Worker 地址", text: $workerURLText,
+                      placeholder: "留空用内置投稿服务地址")
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("ownerToken（保存在本机钥匙串）")
+                        .font(.caption.weight(.semibold))
+                        .foregroundColor(Palette.textSecondary)
+                    SecureField("投稿返回或管理员给的令牌，可留空",
+                                text: $manageTokenText)
+                        .font(.subheadline)
+                        .padding(10)
+                        .background(RoundedRectangle(cornerRadius: Layout.innerRadius,
+                                                     style: .continuous)
+                            .fill(Palette.surface))
+                        .overlay(RoundedRectangle(cornerRadius: Layout.innerRadius,
+                                                  style: .continuous)
+                            .stroke(Palette.border, lineWidth: 1))
+                        .accessibilityLabel("ownerToken")
+                }
+                AppButton(title: "保存高级设置", icon: "checkmark",
+                          tone: .secondary, compact: true) {
+                    CommunityMarketConfig.storedBaseURLString = workerURLText
+                    CommunityMarketTokenStore.save(manageTokenText)
+                    errorMessage = nil
+                    resultMessage = "已保存，投稿服务地址生效"
+                }
+            } else if !CommunityMarketConfig.isConfigured {
+                Text("投稿服务地址被清空且内置地址不可用时，可在高级设置里手动填写 Worker 地址。")
+                    .font(.caption2)
+                    .foregroundColor(Palette.amber)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
+    private var submitButton: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            AppButton(title: submitting ? "投稿中…" : "一键投稿到社区市场",
+                      icon: "paperplane.fill", tone: .accent, filled: true,
+                      disabled: !canSubmit, showsProgress: submitting) {
+                submit()
+            }
+            if let hint = submitHint {
+                Text(hint)
+                    .font(.caption2)
+                    .foregroundColor(Palette.textSecondary)
+            }
+        }
+    }
+
+    private var submitHint: String? {
+        if submitting { return nil }
+        if selectedEntry == nil { return "先选择一个本地主题" }
+        if renderingPreview { return "正在渲染预览图…" }
+        if previewData == nil { return "预览图未就绪，重新选择主题重试" }
+        if let message = submission.validationMessage { return message }
+        if !CommunityMarketConfig.isConfigured {
+            return "投稿服务地址未配置，展开高级设置填写 Worker 地址"
+        }
+        return nil
+    }
+
+    private var guideLink: some View {
+        Button {
+            openURL(ThemeMarketEndpoint.guideURL)
+        } label: {
+            HStack(spacing: 4) {
+                Text("也可以走仓库 PR 投稿（投稿指南）")
+                    .font(.caption)
+                Image(systemName: "arrow.up.right")
+                    .font(.caption2.weight(.semibold))
+            }
+            .foregroundColor(Palette.toneB)
+        }
+        .accessibilityLabel("打开仓库 PR 投稿指南")
+    }
+
+    // MARK: - Actions
+
+    private func pickFile(_ url: URL) {
+        let entry = AppModel.probeThemeFile(url: url)
+        guard entry.isValid else {
+            errorMessage = "所选文件不是有效的 .ntm 主题包：\(entry.failureReason ?? "校验未通过")"
+            return
+        }
+        select(entry)
+    }
+
+    private func select(_ entry: ThemeFileEntry) {
+        selectedEntry = entry
+        errorMessage = nil
+        resultMessage = nil
+        if name.isEmpty { name = entry.displayName }
+        slug = ThemeMarketSubmission.derivedSlug(
+            packageSlug: entry.slugSubtitle, fileName: entry.fileName)
+        themeData = nil
+        previewImage = nil
+        previewData = nil
+        renderingPreview = true
+        Task { @MainActor in
+            let data = await Task.detached(priority: .userInitiated) {
+                try? Data(contentsOf: entry.url)
+            }.value
+            guard selectedEntry?.path == entry.path else { return }
+            guard let data, !data.isEmpty else {
+                renderingPreview = false
+                errorMessage = "无法读取主题文件，无法投稿"
+                return
+            }
+            themeData = data
+            let key = ThemeShareDigest.sha256Hex(of: data)
+            renderer.render(key: key, data: data) { image, pngData in
+                guard selectedEntry?.path == entry.path else { return }
+                renderingPreview = false
+                previewImage = image
+                previewData = pngData
+                if pngData == nil {
+                    errorMessage = "预览图渲染失败，可重新选择主题重试"
+                }
+            }
+        }
+    }
+
+    private func submit() {
+        guard let entry = selectedEntry, let themeData, let previewData else { return }
+        submitting = true
+        errorMessage = nil
+        resultMessage = nil
+        UserDefaults.standard.set(author, forKey: "themeMarket.submitAuthor")
+        Task { @MainActor in
+            let outcome = await model.submitCommunityTheme(
+                submission: submission, themeFileName: entry.fileName,
+                themeData: themeData, previewData: previewData)
+            submitting = false
+            switch outcome {
+            case .success(let message):
+                resultMessage = message
+                manageTokenText = CommunityMarketTokenStore.load()
+            case .failure(let failure):
+                errorMessage = failure.message
+            }
+        }
+    }
+}

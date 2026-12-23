@@ -6,6 +6,9 @@ import MiOSFlasherCore
 /// 下载复用分享链（下载器 UA、HTML 嗅探、SHA-256 硬校验），再对
 /// 市场索引的 size/CRC32；校验通过后由用户选择模拟器预览、导入
 /// 主题库或一键刷入（走既有车辆体检门）。永不自动刷写。
+/// build60：仓库索引与社区投稿索引（Worker /market/index.json）
+/// 并行拉取后合并展示（社区带角标）；仓库 7 镜像竞速与旧分享
+/// 节点全部保留，社区拉取失败不影响仓库列表。
 @MainActor
 extension AppModel {
 
@@ -43,18 +46,26 @@ extension AppModel {
         log("主题市场：已加载缓存索引（\(index.themes.count) 个主题）")
     }
 
-    /// 竞速拉取索引：jsDelivr 镜像与 GitHub raw 并行，任一解析成功即用并取消其余；
-    /// 全部失败时保留缓存并标注离线，无缓存才报错。
+    /// 竞速拉取索引：仓库索引 jsDelivr 镜像与 GitHub raw 并行竞速，
+    /// 任一解析成功即用；社区投稿索引（已配置 Worker 时）同时拉取，
+    /// 成功则合并进列表（带「社区投稿」角标），失败只记日志不拖垮
+    /// 仓库列表。全部失败时保留缓存并标注离线，无缓存才报错。
     func refreshThemeMarketIndex(force: Bool = false) {
         guard !marketLoading else { return }
         marketLoading = true
         marketError = nil
         let candidates = ThemeMarketEndpoint.indexCandidates
+        let communityBase = CommunityMarketConfig.baseURL
         Task { @MainActor in
-            let outcome = await Self.raceMarketIndex(candidates: candidates)
+            async let repoOutcome = Self.raceMarketIndex(candidates: candidates)
+            async let communityIndex = Self.fetchCommunityIndex(base: communityBase)
+            let outcome = await repoOutcome
+            let community = await communityIndex
             self.marketLoading = false
             switch outcome {
-            case .success(let (index, data, source)):
+            case .success(let (repoIndex, data, source)):
+                let index = ThemeMarketIndexMerger.merge(repository: repoIndex,
+                                                         community: community) ?? repoIndex
                 let diff = ThemeMarketIndexDiff.diff(old: self.marketIndex, new: index)
                 self.marketNewEntryIDs = diff.newIDs
                 self.marketUpdatedEntryIDs = diff.updatedIDs
@@ -69,10 +80,17 @@ extension AppModel {
                     try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
                     try? data.write(to: cacheURL, options: .atomic)
                 }
-                self.log("主题市场索引已更新（\(index.themes.count) 个主题 · \(source.host ?? "")）")
+                let communityCount = index.themes.filter { $0.source == .community }.count
+                self.log("主题市场索引已更新（\(index.themes.count) 个主题 · \(source.host ?? "")"
+                         + (communityCount > 0 ? " · 社区投稿 \(communityCount) 个" : "") + "）")
             case .failure(let failure):
                 let reason = failure.message
-                if self.marketIndex != nil {
+                if let community, self.marketIndex == nil {
+                    // 仓库全挂但社区可用：先展示社区投稿，不空白报错。
+                    self.marketIndex = community
+                    self.marketOffline = true
+                    self.log("[WARN] 仓库市场刷新失败，先显示社区投稿: \(reason)")
+                } else if self.marketIndex != nil {
                     self.marketOffline = true
                     self.log("[WARN] 主题市场刷新失败，继续显示缓存: \(reason)")
                 } else {
@@ -81,6 +99,24 @@ extension AppModel {
                 }
             }
         }
+    }
+
+    /// 拉取社区投稿索引；未配置 Worker 或拉取/解析失败返回 nil
+    /// （仓库列表照常显示，现有节点不受影响）。
+    private static func fetchCommunityIndex(base: URL?) async -> ThemeMarketIndex? {
+        guard let base else { return nil }
+        var request = URLRequest(url: CommunityMarketEndpoint.indexURL(base: base))
+        request.timeoutInterval = 12
+        request.cachePolicy = .reloadIgnoringLocalCacheData
+        for (field, value) in ThemeShareDownloadPolicy.requestHeaders() {
+            request.setValue(value, forHTTPHeaderField: field)
+        }
+        guard let (data, response) = try? await URLSession.shared.data(for: request),
+              ((response as? HTTPURLResponse)?.statusCode ?? 200) == 200,
+              case .success(let index) = ThemeMarketIndexParser.parse(
+                data, source: .community,
+                baseURL: base.appendingPathComponent("market")) else { return nil }
+        return index
     }
 
     private struct MarketFetchFailure: Error, Sendable { let message: String }

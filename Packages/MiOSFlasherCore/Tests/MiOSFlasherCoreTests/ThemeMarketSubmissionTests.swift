@@ -1,0 +1,163 @@
+import XCTest
+@testable import MiOSFlasherCore
+
+/// build60 社区投稿：合并保留现有节点、社区索引容错解析、
+/// 投稿校验 / slug 派生 / multipart / 响应解析。
+final class ThemeMarketSubmissionTests: XCTestCase {
+    private func repoEntry(id: String = "pure_minimal") -> ThemeMarketEntry {
+        ThemeMarketEntry(id: id, name: "简约", author: "Boos4721",
+                         description: "仓库主题", version: "1",
+                         size: 100, sha256: String(repeating: "a", count: 64),
+                         crc32: "0x1234abcd",
+                         previewPath: "\(id)/preview.png",
+                         downloadPath: "\(id)/\(id).ntm",
+                         firmware: "1.6.5", license: "MIT")
+    }
+
+    private func communityJSON(themes: [[String: Any]]) -> Data {
+        try! JSONSerialization.data(withJSONObject: ["version": 1, "themes": themes])
+    }
+
+    func testMergeKeepsRepositoryNodesAndAppendsCommunity() throws {
+        let repo = ThemeMarketIndex(version: 1, updatedAt: nil, themes: [repoEntry()])
+        let communityData = communityJSON(themes: [[
+            "id": "my_theme", "name": "我的主题", "author": "Tester",
+            "description": "社区投稿", "version": "1.0", "size": 200,
+            "sha256": String(repeating: "b", count: 64), "crc32": "0x00000001",
+            "downloadUrl": "https://worker.example/market/my_theme/my_theme.ntm",
+            "previewUrl": "https://worker.example/market/my_theme/preview.png",
+            "altDownloadUrls": ["https://files.catbox.moe/my_theme.ntm",
+                                "https://filebin.net/bin/my_theme.ntm"]
+        ]])
+        guard case .success(let community) = ThemeMarketIndexParser.parse(
+            communityData, source: .community,
+            baseURL: URL(string: "https://worker.example/market")) else {
+            return XCTFail("社区索引必须可解析")
+        }
+        let merged = try XCTUnwrap(ThemeMarketIndexMerger.merge(
+            repository: repo, community: community))
+        XCTAssertEqual(merged.themes.map(\.id), ["pure_minimal", "my_theme"])
+        // 仓库条目 7 节点原样保留
+        XCTAssertEqual(merged.themes[0].downloadCandidates.count, 7)
+        XCTAssertEqual(merged.themes[0].source, .repository)
+        // 社区条目主链 + 旧分享备用链一起竞速，带角标
+        let entry = merged.themes[1]
+        XCTAssertEqual(entry.source, .community)
+        XCTAssertEqual(entry.source.badgeText, "社区投稿")
+        XCTAssertEqual(entry.downloadCandidates.map(\.host),
+                       ["worker.example", "files.catbox.moe", "filebin.net"])
+    }
+
+    func testMergeSameIDKeepsRepoEntryAndMergesCommunityChains() throws {
+        let repo = ThemeMarketIndex(version: 1, updatedAt: nil, themes: [repoEntry()])
+        let communityData = communityJSON(themes: [[
+            "id": "pure_minimal", "name": "简约（社区镜像）",
+            "download": "pure_minimal/pure_minimal.ntm",
+            "preview": "pure_minimal/preview.png",
+            "shareUrls": ["https://files.catbox.moe/pure_minimal.ntm"]
+        ]])
+        guard case .success(let community) = ThemeMarketIndexParser.parse(
+            communityData, source: .community,
+            baseURL: URL(string: "https://worker.example/market")) else {
+            return XCTFail("社区索引必须可解析")
+        }
+        let merged = try XCTUnwrap(ThemeMarketIndexMerger.merge(
+            repository: repo, community: community))
+        XCTAssertEqual(merged.themes.count, 1)
+        let entry = merged.themes[0]
+        XCTAssertEqual(entry.source, .repository)
+        // 7 镜像 + 社区主链 + catbox 备用链，一个节点都不丢
+        XCTAssertEqual(entry.downloadCandidates.count, 9)
+        XCTAssertTrue(entry.downloadCandidates.contains {
+            $0.host == "worker.example"
+        })
+        XCTAssertTrue(entry.downloadCandidates.contains {
+            $0.host == "files.catbox.moe"
+        })
+    }
+
+    func testCommunityParserSkipsBadEntriesAndDefaults() {
+        let data = communityJSON(themes: [
+            ["id": "Bad-ID", "name": "坏条目",
+             "downloadUrl": "https://worker.example/x.ntm",
+             "previewUrl": "https://worker.example/x.png"],
+            ["id": "ok_theme", "name": "好主题",
+             "download": "ok_theme/ok_theme.ntm",
+             "preview": "ok_theme/preview.png"]
+        ])
+        guard case .success(let index) = ThemeMarketIndexParser.parse(
+            data, source: .community,
+            baseURL: URL(string: "https://worker.example/market")) else {
+            return XCTFail("社区索引坏条目应跳过而非整表拒绝")
+        }
+        XCTAssertEqual(index.themes.map(\.id), ["ok_theme"])
+        let entry = index.themes[0]
+        XCTAssertEqual(entry.author, "社区作者")
+        XCTAssertEqual(entry.size, 0)
+        XCTAssertEqual(entry.sha256, "")
+        XCTAssertEqual(entry.downloadURL.absoluteString,
+                       "https://worker.example/market/ok_theme/ok_theme.ntm")
+    }
+
+    func testEndpointNormalization() {
+        XCTAssertNil(CommunityMarketEndpoint.normalizedBaseURL(""))
+        XCTAssertNil(CommunityMarketEndpoint.normalizedBaseURL("http://worker.example"))
+        XCTAssertNil(CommunityMarketEndpoint.normalizedBaseURL("不是地址"))
+        let base = CommunityMarketEndpoint.normalizedBaseURL("https://worker.example/")
+        XCTAssertEqual(base?.absoluteString, "https://worker.example")
+        XCTAssertEqual(CommunityMarketEndpoint.indexURL(base: base!).absoluteString,
+                       "https://worker.example/market/index.json")
+        XCTAssertEqual(CommunityMarketEndpoint.submitURL(base: base!).absoluteString,
+                       "https://worker.example/market/submit")
+        XCTAssertEqual(CommunityMarketEndpoint.defaultWorkerBaseURLString,
+                       "https://ntm-theme-market.boos6.workers.dev")
+    }
+
+    func testSubmissionValidationAndSlug() {
+        var submission = ThemeMarketSubmission(
+            name: "主题", author: "Tester", description: "简介",
+            slug: "my_theme", firmware: "1.6.5", originalDeclared: false)
+        XCTAssertEqual(submission.validationMessage, "请先勾选原创声明")
+        submission.originalDeclared = true
+        XCTAssertNil(submission.validationMessage)
+        submission.slug = "Bad Slug"
+        XCTAssertNotNil(submission.validationMessage)
+
+        XCTAssertEqual(ThemeMarketSubmission.derivedSlug(
+            packageSlug: "pure_minimal", fileName: "x.ntm"), "pure_minimal")
+        XCTAssertEqual(ThemeMarketSubmission.derivedSlug(
+            packageSlug: nil, fileName: "My Theme-2.ntm"), "my_theme_2")
+        XCTAssertEqual(ThemeMarketSubmission.derivedSlug(
+            packageSlug: "明日香", fileName: "明日香.ntm"), "community_theme")
+    }
+
+    func testMultipartBody() {
+        let submission = ThemeMarketSubmission(
+            name: "我的主题", author: "Tester", description: "简介",
+            slug: "my_theme", originalDeclared: true)
+        let body = ThemeMarketSubmissionMultipart.body(
+            submission: submission, themeFileName: "my_theme.ntm",
+            themeData: Data([0x4E, 0x54, 0x4D, 0x31]),
+            previewData: Data([0x89, 0x50, 0x4E, 0x47]),
+            sha256: String(repeating: "c", count: 64),
+            ownerToken: "tok123", boundary: "BOUNDARY")
+        let text = String(decoding: body, as: UTF8.self)
+        XCTAssertTrue(text.contains("name=\"theme\"; filename=\"my_theme.ntm\""))
+        XCTAssertTrue(text.contains("name=\"preview\"; filename=\"preview.png\""))
+        XCTAssertTrue(text.contains("name=\"name\"\r\n\r\n我的主题"))
+        XCTAssertTrue(text.contains("name=\"author\"\r\n\r\nTester"))
+        XCTAssertTrue(text.contains("name=\"originalDeclaration\"\r\n\r\n1"))
+        XCTAssertTrue(text.contains("name=\"ownerToken\"\r\n\r\ntok123"))
+        XCTAssertTrue(text.hasSuffix("--BOUNDARY--\r\n"))
+        XCTAssertEqual(ThemeMarketSubmissionMultipart.contentType(boundary: "B"),
+                       "multipart/form-data; boundary=B")
+    }
+
+    func testResponseParsing() {
+        let json = Data(#"{"ok":true,"created":true,"ownerToken":"tok123"}"#.utf8)
+        let parsed = ThemeMarketSubmissionResponse.parse(json)
+        XCTAssertNil(parsed.id)
+        XCTAssertEqual(parsed.manageToken, "tok123")
+        XCTAssertNil(ThemeMarketSubmissionResponse.parse(Data()).manageToken)
+    }
+}

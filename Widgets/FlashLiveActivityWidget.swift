@@ -15,41 +15,48 @@ struct FlashLiveActivityWidget: Widget {
                 .activitySystemActionForegroundColor(.white)
         } dynamicIsland: { context in
             DynamicIsland {
+                // build60：左右区加内边距，文字不再贴展开态圆角被挡；
+                // 底部拆两行 + 加大间距，展开态纵向更舒展（更长）。
                 DynamicIslandExpandedRegion(.leading) {
                     Label(context.state.title, systemImage: iconName(context.state))
                         .font(.caption.bold())
                         .lineLimit(1)
+                        .minimumScaleFactor(0.8)
                         .foregroundStyle(statusColor(context.state))
+                        .padding(.leading, 14)
+                        .padding(.top, 6)
                 }
                 DynamicIslandExpandedRegion(.trailing) {
                     Text(percentText(context.state))
                         .font(.title3.bold().monospacedDigit())
                         .foregroundStyle(statusColor(context.state))
+                        .padding(.trailing, 14)
+                        .padding(.top, 6)
                 }
                 DynamicIslandExpandedRegion(.bottom) {
-                    VStack(alignment: .leading, spacing: 6) {
+                    VStack(alignment: .leading, spacing: 10) {
                         ProgressView(value: context.state.progress)
                             .progressViewStyle(.linear)
                             .tint(statusColor(context.state))
-                        HStack(alignment: .firstTextBaseline, spacing: 8) {
-                            Text(context.state.stage)
-                                .font(.caption.weight(.semibold))
+                        // 阶段与详情拆两行：长详情（如帧数/剩余秒数）
+                        // 不再与阶段挤同一行互相截断，展开态也更长。
+                        Text(context.state.stage)
+                            .font(.caption.weight(.semibold))
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.8)
+                            .truncationMode(.tail)
+                        if !context.state.detail.isEmpty {
+                            Text(context.state.detail)
+                                .font(.caption2.monospacedDigit())
+                                .foregroundStyle(.secondary)
                                 .lineLimit(1)
                                 .minimumScaleFactor(0.8)
                                 .truncationMode(.tail)
-                            Spacer(minLength: 0)
-                            if !context.state.detail.isEmpty {
-                                Text(context.state.detail)
-                                    .font(.caption2.monospacedDigit())
-                                    .foregroundStyle(.secondary)
-                                    .lineLimit(1)
-                                    .minimumScaleFactor(0.8)
-                                    .truncationMode(.tail)
-                                    .layoutPriority(1)
-                            }
                         }
                     }
-                    .padding(.horizontal, 4)
+                    .padding(.horizontal, 18)
+                    .padding(.top, 8)
+                    .padding(.bottom, 14)
                 }
             } compactLeading: {
                 Image(systemName: iconName(context.state))
@@ -72,7 +79,7 @@ private struct LockScreenView: View {
     let state: FlashActivityAttributes.ContentState
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: 10) {
             HStack {
                 Label(state.title, systemImage: iconName(state))
                     .font(.headline)
@@ -85,25 +92,22 @@ private struct LockScreenView: View {
             ProgressView(value: state.progress)
                 .progressViewStyle(.linear)
                 .tint(statusColor(state))
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Text(state.stage)
-                    .font(.subheadline.weight(.semibold))
+            Text(state.stage)
+                .font(.subheadline.weight(.semibold))
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+                .truncationMode(.tail)
+            if !state.detail.isEmpty {
+                Text(state.detail)
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(.secondary)
                     .lineLimit(1)
                     .minimumScaleFactor(0.8)
                     .truncationMode(.tail)
-                Spacer(minLength: 0)
-                if !state.detail.isEmpty {
-                    Text(state.detail)
-                        .font(.caption.monospacedDigit())
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.8)
-                        .truncationMode(.tail)
-                        .layoutPriority(1)
-                }
             }
         }
-        .padding(14)
+        .padding(.horizontal, 20)
+        .padding(.vertical, 16)
         .foregroundStyle(.white)
     }
 }
