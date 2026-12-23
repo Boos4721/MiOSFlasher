@@ -29,101 +29,191 @@ extension AppModel {
 
     private var marketFetchedAtKey: String { "themeMarket.fetchedAt" }
 
+    /// build63：社区索引单独落盘 + ETag 条件请求，打开市场先合并
+    /// 双缓存秒开，CF 慢/304 时不再拖住整个列表。
+    private var communityIndexCacheURL: URL? {
+        marketCacheDirectory?.appendingPathComponent("community-index.json")
+    }
+    private var communityETagKey: String { "themeMarket.communityETag" }
+
     /// 打开市场（build47）：先展示缓存（秒开），每次打开都强制竞速
     /// 拉取最新索引（绕缓存新鲜度判断），列表更新到最新并标记
     /// 新增/新版本条目；刷新失败保留旧列表并提示离线。
     func openThemeMarket() {
         loadMarketCacheIfNeeded()
         marketFetchedAt = UserDefaults.standard.object(forKey: marketFetchedAtKey) as? Date
+        // build63：60 秒内刚拉过就直接用缓存，不重复打 CF/GitHub；
+        // 手动刷新按钮仍 force。
+        if let fetched = marketFetchedAt, marketIndex != nil,
+           Date().timeIntervalSince(fetched) < 60 { return }
         refreshThemeMarketIndex(force: true)
     }
 
     private func loadMarketCacheIfNeeded() {
-        guard marketIndex == nil, let url = marketIndexCacheURL,
-              let data = try? Data(contentsOf: url),
-              case .success(let index) = ThemeMarketIndexParser.parse(data) else { return }
-        marketIndex = index
-        log("主题市场：已加载缓存索引（\(index.themes.count) 个主题）")
+        guard marketIndex == nil else { return }
+        var repo: ThemeMarketIndex?
+        if let url = marketIndexCacheURL, let data = try? Data(contentsOf: url),
+           case .success(let index) = ThemeMarketIndexParser.parse(data) {
+            repo = index
+        }
+        var community: ThemeMarketIndex?
+        if let url = communityIndexCacheURL, let data = try? Data(contentsOf: url),
+           let base = CommunityMarketConfig.baseURL,
+           case .success(let index) = ThemeMarketIndexParser.parse(
+               data, source: .community,
+               baseURL: base.appendingPathComponent("market")) {
+            community = index
+        }
+        guard let merged = ThemeMarketIndexMerger.merge(
+            repository: repo, community: community) else { return }
+        marketIndex = merged
+        log("主题市场：已加载缓存索引（\(merged.themes.count) 个主题）")
     }
 
-    /// 竞速拉取索引：仓库索引 jsDelivr 镜像与 GitHub raw 并行竞速，
-    /// 任一解析成功即用；社区投稿索引（已配置 Worker 时）同时拉取，
-    /// 成功则合并进列表（带「社区投稿」角标），失败只记日志不拖垮
-    /// 仓库列表。全部失败时保留缓存并标注离线，无缓存才报错。
+    /// 竞速拉取索引（build63 增量合并）：仓库与社区并行，谁先到
+    /// 谁先刷新列表，不再等慢的 CF 社区索引拖住仓库列表；社区
+    /// 走 ETag 条件请求 + 落盘缓存，304 直接用缓存。全部失败时
+    /// 保留缓存并标注离线，无缓存才报错。
     func refreshThemeMarketIndex(force: Bool = false) {
         guard !marketLoading else { return }
+        if !force, let fetched = marketFetchedAt, marketIndex != nil,
+           Date().timeIntervalSince(fetched) < 60 { return }
         marketLoading = true
         marketError = nil
         let candidates = ThemeMarketEndpoint.indexCandidates
         let communityBase = CommunityMarketConfig.baseURL
+        let cachedETag = UserDefaults.standard.string(forKey: communityETagKey)
+        let cachedCommunityData = communityIndexCacheURL.flatMap { try? Data(contentsOf: $0) }
+        let previousIndex = marketIndex
         Task { @MainActor in
-            async let repoOutcome = Self.raceMarketIndex(candidates: candidates)
-            async let communityIndex = Self.fetchCommunityIndex(base: communityBase)
-            let outcome = await repoOutcome
-            let community = await communityIndex
-            self.marketLoading = false
-            switch outcome {
-            case .success(let (repoIndex, data, source)):
-                // 社区源本次失败时保留上次社区条目（build61），
-                // 不让已显示的社区投稿整批消失。
-                let previousCommunity = self.marketIndex.map {
-                    ThemeMarketIndex(version: $0.version, updatedAt: $0.updatedAt,
-                                     themes: $0.themes.filter { $0.source == .community })
+            enum Event: Sendable {
+                case repo(Result<(ThemeMarketIndex, Data, URL), MarketFetchFailure>)
+                case community(CommunityFetch?)
+            }
+            var repoIndex: ThemeMarketIndex?
+            var repoFailure: String?
+            var communityIndex: ThemeMarketIndex?
+            var communityDone = false
+            var repoDone = false
+            await withTaskGroup(of: Event.self) { group in
+                group.addTask { .repo(await Self.raceMarketIndex(candidates: candidates)) }
+                group.addTask {
+                    .community(await Self.fetchCommunityIndex(
+                        base: communityBase, etag: cachedETag,
+                        cachedData: cachedCommunityData))
                 }
-                let index = ThemeMarketIndexMerger.merge(
-                    repository: repoIndex,
-                    community: community ?? previousCommunity) ?? repoIndex
-                let diff = ThemeMarketIndexDiff.diff(old: self.marketIndex, new: index)
-                self.marketNewEntryIDs = diff.newIDs
-                self.marketUpdatedEntryIDs = diff.updatedIDs
-                if let notice = ThemeMarketIndexDiff.noticeText(for: diff) {
-                    self.marketNotice = notice
-                }
-                self.marketIndex = index
-                self.marketOffline = false
-                self.marketFetchedAt = Date()
-                UserDefaults.standard.set(self.marketFetchedAt, forKey: self.marketFetchedAtKey)
-                if let dir = self.marketCacheDirectory, let cacheURL = self.marketIndexCacheURL {
-                    try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-                    try? data.write(to: cacheURL, options: .atomic)
-                }
-                let communityCount = index.themes.filter { $0.source == .community }.count
-                self.log("主题市场索引已更新（\(index.themes.count) 个主题 · \(source.host ?? "")"
-                         + (communityCount > 0 ? " · 社区投稿 \(communityCount) 个" : "") + "）")
-            case .failure(let failure):
-                let reason = failure.message
-                if let community, self.marketIndex == nil {
-                    // 仓库全挂但社区可用：先展示社区投稿，不空白报错。
-                    self.marketIndex = community
-                    self.marketOffline = true
-                    self.log("[WARN] 仓库市场刷新失败，先显示社区投稿: \(reason)")
-                } else if self.marketIndex != nil {
-                    self.marketOffline = true
-                    self.log("[WARN] 主题市场刷新失败，继续显示缓存: \(reason)")
-                } else {
-                    self.marketError = "市场索引加载失败：\(reason)\n首次使用主题市场需联网拉取主题列表，请联网后下拉重试；主题也可通过分享二维码或本机文件导入。"
-                    self.log("[ERR] 主题市场索引加载失败: \(reason)")
+                for await event in group {
+                    switch event {
+                    case .repo(.success(let (index, data, source))):
+                        repoDone = true
+                        repoIndex = index
+                        if let dir = self.marketCacheDirectory,
+                           let cacheURL = self.marketIndexCacheURL {
+                            try? FileManager.default.createDirectory(
+                                at: dir, withIntermediateDirectories: true)
+                            try? data.write(to: cacheURL, options: .atomic)
+                        }
+                        self.log("主题市场仓库索引已更新（\(index.themes.count) 个 · \(source.host ?? "")）")
+                    case .repo(.failure(let failure)):
+                        repoDone = true
+                        repoFailure = failure.message
+                    case .community(let fetched):
+                        communityDone = true
+                        if let fetched {
+                            communityIndex = fetched.index
+                            if let data = fetched.data,
+                               let dir = self.marketCacheDirectory,
+                               let cacheURL = self.communityIndexCacheURL {
+                                try? FileManager.default.createDirectory(
+                                    at: dir, withIntermediateDirectories: true)
+                                try? data.write(to: cacheURL, options: .atomic)
+                            }
+                            if let etag = fetched.etag {
+                                UserDefaults.standard.set(etag, forKey: self.communityETagKey)
+                            }
+                        }
+                    }
+                    // 增量展示：任一源先到就先合并刷新（另一源未到时
+                    // 保留上次条目），不等慢源。
+                    let previousCommunity = previousIndex.map {
+                        ThemeMarketIndex(version: $0.version, updatedAt: $0.updatedAt,
+                                         themes: $0.themes.filter { $0.source == .community })
+                    }
+                    let previousRepo = previousIndex.map {
+                        ThemeMarketIndex(version: $0.version, updatedAt: $0.updatedAt,
+                                         themes: $0.themes.filter { $0.source == .repository })
+                    }
+                    if let merged = ThemeMarketIndexMerger.merge(
+                        repository: repoIndex ?? previousRepo,
+                        community: communityIndex ?? previousCommunity),
+                       !merged.themes.isEmpty {
+                        self.marketIndex = merged
+                    }
                 }
             }
+            self.marketLoading = false
+            if repoIndex != nil || communityIndex != nil {
+                if let index = self.marketIndex {
+                    let diff = ThemeMarketIndexDiff.diff(old: previousIndex, new: index)
+                    self.marketNewEntryIDs = diff.newIDs
+                    self.marketUpdatedEntryIDs = diff.updatedIDs
+                    if let notice = ThemeMarketIndexDiff.noticeText(for: diff) {
+                        self.marketNotice = notice
+                    }
+                    let communityCount = index.themes.filter { $0.source == .community }.count
+                    self.log("主题市场索引已更新（\(index.themes.count) 个主题"
+                             + (communityCount > 0 ? " · 社区投稿 \(communityCount) 个" : "") + "）")
+                }
+                self.marketOffline = repoIndex == nil
+                self.marketFetchedAt = Date()
+                UserDefaults.standard.set(self.marketFetchedAt, forKey: self.marketFetchedAtKey)
+                if repoIndex == nil, let repoFailure {
+                    self.log("[WARN] 仓库市场刷新失败，先显示社区投稿: \(repoFailure)")
+                }
+            } else if self.marketIndex != nil {
+                self.marketOffline = true
+                self.log("[WARN] 主题市场刷新失败，继续显示缓存: \(repoFailure ?? "社区索引失败")")
+            } else {
+                let reason = repoFailure ?? "无可用线路"
+                self.marketError = "市场索引加载失败：\(reason)\n首次使用主题市场需联网拉取主题列表，请联网后下拉重试；主题也可通过分享二维码或本机文件导入。"
+                self.log("[ERR] 主题市场索引加载失败: \(reason)")
+            }
+            _ = (repoDone, communityDone)
         }
     }
 
-    /// 拉取社区投稿索引；未配置 Worker 或拉取/解析失败返回 nil
-    /// （仓库列表照常显示，现有节点不受影响）。
-    private static func fetchCommunityIndex(base: URL?) async -> ThemeMarketIndex? {
+    private struct CommunityFetch: Sendable {
+        let index: ThemeMarketIndex
+        let data: Data?
+        let etag: String?
+    }
+
+    /// 拉取社区投稿索引（build63）：带 ETag 条件请求，304 用落盘
+    /// 缓存解析；未配置 Worker 或失败返回 nil（仓库列表照常）。
+    private static func fetchCommunityIndex(base: URL?, etag: String?,
+                                            cachedData: Data?) async -> CommunityFetch? {
         guard let base else { return nil }
         var request = URLRequest(url: CommunityMarketEndpoint.indexURL(base: base))
-        request.timeoutInterval = 12
+        request.timeoutInterval = 10
         request.cachePolicy = .reloadIgnoringLocalCacheData
+        if let etag { request.setValue(etag, forHTTPHeaderField: "If-None-Match") }
         for (field, value) in ThemeShareDownloadPolicy.requestHeaders() {
             request.setValue(value, forHTTPHeaderField: field)
         }
         guard let (data, response) = try? await URLSession.shared.data(for: request),
-              ((response as? HTTPURLResponse)?.statusCode ?? 200) == 200,
+              let http = response as? HTTPURLResponse else { return nil }
+        if http.statusCode == 304, let cachedData,
+           case .success(let index) = ThemeMarketIndexParser.parse(
+               cachedData, source: .community,
+               baseURL: base.appendingPathComponent("market")) {
+            return CommunityFetch(index: index, data: nil, etag: etag)
+        }
+        guard http.statusCode == 200,
               case .success(let index) = ThemeMarketIndexParser.parse(
                 data, source: .community,
                 baseURL: base.appendingPathComponent("market")) else { return nil }
-        return index
+        return CommunityFetch(index: index, data: data,
+                              etag: http.value(forHTTPHeaderField: "ETag"))
     }
 
     private struct MarketFetchFailure: Error, Sendable { let message: String }
