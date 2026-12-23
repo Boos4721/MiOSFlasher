@@ -285,6 +285,13 @@ def cmd_release_notes(args: argparse.Namespace) -> None:
     manifest = load_manifest(Path(args.manifest))
     upstream = manifest["upstream"]
     version = upstream["release"].lstrip("v")
+    # docs/ was removed (2026-12-23); CI notes are generated here, so the
+    # anti-resale line and force-update markers must live in the generator
+    # or update.json loses minBuild/minVersion (build58 CI incident).
+    print("闲鱼倒卖狗死全家：本软件免费开源，禁止倒卖。")
+    print("min-build: 50")
+    print("min-version: 1.6.3-build3")
+    print()
     print(f"## MiOSFlasher {version} (upstream {upstream['release']})")
     print()
     print(
