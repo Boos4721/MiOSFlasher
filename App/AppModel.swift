@@ -262,6 +262,9 @@ final class AppModel: ObservableObject {
 
     // MARK: Themes
     @Published var catalog: MthClient.Catalog?
+    /// /data 分区容量（FS_STAT）；旧固件不支持时为 nil 且 dataStatUnsupported=true。
+    @Published var dataStat: MthClient.FsStat?
+    @Published var dataStatUnsupported = false
     @Published var themeStage = "主题传输状态: 待命"
     @Published var themeProgress: Double = 0
     @Published var themeBusy = false
@@ -1271,6 +1274,8 @@ final class AppModel: ObservableObject {
         resetHotspotFlow()
         if !themeBusy {
             catalog = nil
+            dataStat = nil
+            dataStatUnsupported = false
             themeStage = "主题传输状态: 待命"
             themeProgress = 0
             themeFailed = false
@@ -2259,12 +2264,14 @@ final class AppModel: ObservableObject {
         themeFailed = false
         themeStage = "主题传输状态: 正在查询 /data/mios 目录..."
         Task {
-            let outcome: Result<MthClient.Catalog, FailureMessage> = await Task.detached(priority: .userInitiated) {
+            let outcome: Result<(MthClient.Catalog, MthClient.FsStat?), FailureMessage> = await Task.detached(priority: .userInitiated) {
                 do {
                     let client = try self.makeThemeClient(host: host)
                     let catalog = try client.catalog()
+                    // /data 容量是 新接口：旧固件失败只降级为不支持，不拖垮目录刷新。
+                    let stat = try? client.fsStat()
                     client.close()
-                    return .success(catalog)
+                    return .success((catalog, stat))
                 } catch {
                     return .failure(FailureMessage(message: error.localizedDescription))
                 }
@@ -2272,8 +2279,10 @@ final class AppModel: ObservableObject {
             self.themeBusy = false
             self.endOperation(.theme)
             switch outcome {
-            case .success(let catalog):
+            case .success(let (catalog, stat)):
                 self.catalog = catalog
+                self.dataStat = stat
+                self.dataStatUnsupported = stat == nil
                 let activeLabel = catalog.activeSlot == MthClient.builtinSlot ? "内置" : "#\(catalog.activeSlot)"
                 self.themeStage = "主题传输状态: 目录刷新完成 (seq=\(catalog.seq), 激活槽位 \(activeLabel))"
                 self.log("目录刷新: 激活=\(catalog.activeSlot) seq=\(catalog.seq) 上限=\(catalog.maxThemeBytes) B")
@@ -2281,6 +2290,53 @@ final class AppModel: ObservableObject {
                 self.themeFailed = true
                 self.themeProgress = 0
                 self.themeStage = "主题查询失败: \(failure.message)"
+                self.log("[ERR] \(failure.message)")
+            }
+        }
+    }
+
+
+    /// 一键清理 /data/mios 残留（旧 A/B 主题与 stage.tmp，FS_STAT cleanOrphans）。
+    /// 车机端只回收未被槽位引用的文件，不动已安装/启用中的主题。
+    func cleanDataOrphans() {
+        let host = tftIP.trimmingCharacters(in: .whitespaces)
+        guard !host.isEmpty, !themeBusy else { return }
+        guard beginOperation(.theme) else {
+            let reason = rejectOperation(.theme, action: "清理 /data 残留")
+            self.themeFailed = true
+            self.themeStage = "清理残留失败: \(reason)"
+            return
+        }
+        themeBusy = true
+        themeFailed = false
+        themeStage = "正在扫描并清理 /data/mios 旧残留与临时文件..."
+        Task {
+            let outcome: Result<MthClient.FsStat, FailureMessage> = await Task.detached(priority: .userInitiated) {
+                do {
+                    let client = try self.makeThemeClient(host: host)
+                    let stat = try client.fsStat(cleanOrphans: true)
+                    client.close()
+                    return .success(stat)
+                } catch {
+                    return .failure(FailureMessage(message: error.localizedDescription))
+                }
+            }.value
+            self.themeBusy = false
+            self.endOperation(.theme)
+            switch outcome {
+            case .success(let stat):
+                self.dataStat = stat
+                self.dataStatUnsupported = false
+                if stat.reclaimedFiles > 0 {
+                    self.themeStage = "已清理 \(stat.reclaimedFiles) 个残留文件，释放 \(FileSizeText.format(stat.reclaimedBytes))"
+                } else {
+                    self.themeStage = "/data/mios 当前无残留临时文件"
+                }
+                self.log("清理 /data 残留: \(stat.reclaimedFiles) 个文件, \(stat.reclaimedBytes) B")
+                self.refreshCatalog()
+            case .failure(let failure):
+                self.themeFailed = true
+                self.themeStage = "清理残留失败: \(failure.message)"
                 self.log("[ERR] \(failure.message)")
             }
         }

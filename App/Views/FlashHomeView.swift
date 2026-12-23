@@ -1207,7 +1207,7 @@ struct OtaCard: View {
                     warningRow("刷写中保持仪表供电，切勿断电或远离热点")
                     warningRow("完成后仪表自动重启并校验 A/B 分区（约 30–60 秒）")
                     warningRow("回滚请选择「原厂 2.5.15 回滚包」，流程完全一致")
-                    warningRow("本版支持 mios-tft \(AppModel.firmwareReleaseLabel)：蓝牙音量守卫与 NTM1 音量接口 (EXT 136..139)、独立倒车寄存器 (EXT 198)、原始档位寄存器 (EXT 199，E/C/F/D/S 全档位)、天气预报寄存器 (EXT 280..284)、通话状态寄存器 (EXT 285..286)，向后兼容旧主题")
+                    warningRow("本版支持 mios-tft \(AppModel.firmwareReleaseLabel)：蓝牙音量守卫与 NTM1 音量接口 (EXT 136..139)、独立倒车寄存器 (EXT 198)、原始档位寄存器 (EXT 199，E/C/F/D/S 全档位)、天气预报寄存器 (EXT 280..284)、通话状态寄存器 (EXT 285..286)、动力电池电压/电流寄存器 (EXT 190/191/287..289)，向后兼容旧主题；大主题防碎片原子提交与 /data 残留自动回收，主题页可看 /data 容量并一键清理残留")
                 }
             }
         }

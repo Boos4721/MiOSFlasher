@@ -14,13 +14,13 @@ final class PackageValidationTests: XCTestCase {
 
     func testInflateAndFirmwareValidation() throws {
         let firmware = try fixture("mios-tft", "bin")
-        XCTAssertEqual(firmware.count, 4_162_727)
+        XCTAssertEqual(firmware.count, 4_164_709)
         let info = try FirmwareValidator.validate(firmware)
         XCTAssertEqual(info.partitions.count, 4)
         XCTAssertEqual(info.versionLabel, "2.5.15")
-        XCTAssertEqual(Hex.encode(info.md5), "aa6e46c72bb525ecc2710cb3e8cec5ef")
+        XCTAssertEqual(Hex.encode(info.md5), "7b841b58c3ca4641f42882ed63f3baef")
         let apPart = info.partitions.first { $0.name == "nuttx_ap.bin" }
-        XCTAssertEqual(apPart?.size, 2_424_700)
+        XCTAssertEqual(apPart?.size, 2_425_088)
         let xipPart = info.partitions.first { $0.name == "nuttx_a7_psram_xip.bin" }
         XCTAssertEqual(xipPart?.size, 4_698_116)
     }

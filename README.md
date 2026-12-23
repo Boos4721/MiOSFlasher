@@ -6,7 +6,7 @@
 [![Latest Release](https://img.shields.io/github/v/release/Boos4721/MiOSFlasher?label=release)](https://github.com/Boos4721/MiOSFlasher/releases)
 ![Platform](https://img.shields.io/badge/platform-iOS%2015%2B-lightgrey)
 ![Swift](https://img.shields.io/badge/Swift-6-orange)
-![Upstream](https://img.shields.io/badge/upstream%20firmware-v1.6.3-blue)
+![Upstream](https://img.shields.io/badge/upstream%20firmware-v1.6.4-blue)
 [![Theme Market](https://img.shields.io/badge/theme%20market-themes%2F-orange)](themes/README.md)
 [![Web Editor](https://img.shields.io/badge/web%20editor-online-2ea44f)](https://ntm-theme-editor.boos6.workers.dev/)
 
@@ -35,6 +35,7 @@
 - **主题市场**（build44，详见下节）：浏览社区主题，预览后导入或一键刷入；打开自动刷新、多镜像竞速下载（build47）。
 - **一键启用主题**：先过只读车辆体检并显式确认，再自动切内置 → 上传 → 激活新槽位 → 验证，不用手动腾槽位。
 - **本地主题管理**：导入、重命名、分享、删除 `.ntm`，导入即校验；卡片显示模拟器渲染的真实帧预览。内置上游小米澎湃 OS · 光域（置顶）/ EVA / BMW / KTM 主题随固件同步；自制主题不再随包内置，统一从市场获取。
+- **/data 容量与残留清理**（v1.6.4 固件）：主题页显示 /data 分区总容量/已用/剩余与 MiOS 占用，可一键清理未被槽位引用的旧 A/B 主题与 `stage.tmp` 残留；旧固件自动降级提示不支持。大主题防碎片原子提交由固件完成，上传大包不再因内存碎片 `COMMIT status=4` 失败。
 - **分享与扫码导入**（详见折叠区）：二维码卡片分享（匿名直链冗余双链或粘贴直链）；扫码/深链导入，SHA-256 不匹配硬拒绝，确认后才导入，绝不自动刷写。
 
 ### 主题模拟器

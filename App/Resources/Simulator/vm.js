@@ -52,7 +52,7 @@ const EXT = { MSG_COUNT:100, MSG_SEL:101, MSG_VISIBLE_MASK:102, MSG_SEL_KIND:103
   IND_AUTO_LIGHT:194, IND_BLE_CONN:195, IND_GPS_BARS:196, IND_WEATHER_VALID:197, REVERSE_STATE:198, GEAR_RAW:199, SET_ROW_KIND_BASE:200,
   SET_ROW_VAL_BASE:220, SET_ROW_NOPT_BASE:240, SET_ROW_ANIM_BASE:260,
   WEATHER_TYPE:280, WEATHER_FLAG:281, WEATHER_T282:282, WEATHER_T283:283, WEATHER_WARN:284,
-  CALL_STATE:285, CALL_ELAPSED_S:286, INPUT_EVENT:287, INPUT_COUNT:288, INPUT_LAST:289 };
+  CALL_STATE:285, CALL_ELAPSED_S:286, BAT_CURR_A:287, BAT_CURR_MA:288, BAT_LIVE_VALID:289 };
 const DYN = { MUSIC_TITLE:0, MUSIC_ARTIST:1, NAVI_ROAD:2, MUSIC_LYRIC_CUR:3, MUSIC_LYRIC_PREV:4,
   NAVI_ACTION:5, NAVI_STEP_DIST:6, NAVI_REM_DIST:7, NAVI_REM_TIME:8, MSG_TITLE:10, MSG_BODY:11,
   SMSG_RAW:12, POPUP_TITLE:13, POPUP_BODY:14, POPUP_LINE1:15, POPUP_LINE2:16, SET_CAT_TITLE:20, SET_ROW_TITLE:21, SET_ROW_DESC:22, SET_ROW_VAL:23,
@@ -523,6 +523,9 @@ class NtmVM {
     r[NTM.NR_CHARGE_REM_MIN] = g('charge_rem_min', -1);
     r[NTM.NR_BAT1_PCT] = g('bat1_pct', bat); r[NTM.NR_BAT2_PCT] = g('bat2_pct', -1);
     this.batVoltVOv = t.bat_volt_v !== undefined ? t.bat_volt_v : null;
+    this.batCurrAOv = t.bat_curr_a !== undefined ? t.bat_curr_a : null;
+    this.batCurrMaOv = t.bat_curr_ma !== undefined ? t.bat_curr_ma : null;
+    this.batLiveValidOv = t.bat_live_valid !== undefined ? t.bat_live_valid : null;
     this.batVoltMvOv = t.bat_volt_mv !== undefined ? t.bat_volt_mv : null;
     this.auxVoltVOv = t.aux_volt_v !== undefined ? t.aux_volt_v : null;
     this.auxVoltMvOv = t.aux_volt_mv !== undefined ? t.aux_volt_mv : null;
@@ -1006,9 +1009,22 @@ class NtmVM {
     if (id === EXT.GEAR_RAW) return this.gearRaw;
     if (id === EXT.CALL_STATE) return this.callState;
     if (id === EXT.CALL_ELAPSED_S) return this.callElapsedS;
-    if (id === EXT.INPUT_EVENT) return this.inputEvent;
-    if (id === EXT.INPUT_COUNT) return this.inputCount;
-    if (id === EXT.INPUT_LAST) return this.inputLast;
+    if (id === EXT.BAT_LIVE_VALID) return this.batLiveValidOv !== null ? (this.batLiveValidOv >= 0.5 ? 1 : 0) : 1;
+    if (id === EXT.BAT_CURR_A || id === EXT.BAT_CURR_MA) {
+      // v1.6.4 DIS 动力电池电流：放电为正、回充/充电为负（0.01 A / mA 双档）。
+      let ma;
+      if (this.batCurrMaOv !== null) ma = Math.round(this.batCurrMaOv);
+      else if (this.batCurrAOv !== null) ma = Math.round(this.batCurrAOv * 1000);
+      else {
+        const batPct = this.reg[NTM.NR_BAT_PCT], pwrW = this.reg[NTM.NR_POWER_W];
+        const voltV = this.batVoltVOv !== null ? this.batVoltVOv
+          : cl(48.2 + 0.128 * batPct - 0.00055 * pwrW, 44, 74);
+        // 充电态功率寄存器为 0，按约 600 W 充电功率推导负电流；骑行按功率/电压。
+        const watts = this.reg[NTM.NR_CHARGING] >= 0.5 ? -600 : pwrW;
+        ma = Math.round(watts / Math.max(1, voltV) * 1000);
+      }
+      return id === EXT.BAT_CURR_MA ? ma : Math.round(ma / 10) * 0.01;
+    }
     if (id >= EXT.BAT_VOLT_V && id <= EXT.AUX_VOLT_MV) {
       const batPct = this.reg[NTM.NR_BAT_PCT], pwrW = this.reg[NTM.NR_POWER_W];
       let mv;

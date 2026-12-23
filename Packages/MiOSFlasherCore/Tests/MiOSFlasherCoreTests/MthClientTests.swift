@@ -116,7 +116,7 @@ final class FakeRpcChannel: RpcChannel {
         case .abort:
             abortSlots.append(slot)
             return response(op: op, slot: slot, status: 0, reqId: reqId, offset: 0, length: 0, crc: 0, body: [])
-        case .delete, .none:
+        case .delete, .fsStat, .fsList, .fsDelete, .none:
             return response(op: op, slot: slot, status: 0, reqId: reqId, offset: 0, length: 0, crc: 0, body: [])
         }
     }

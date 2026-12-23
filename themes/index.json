@@ -13,7 +13,7 @@
       "crc32": "0x1025abc5",
       "preview": "pure_minimal/preview.png",
       "download": "pure_minimal/pure_minimal.ntm",
-      "firmware": "1.6.3",
+      "firmware": "1.6.4",
       "license": "MIT"
     },
     {
@@ -27,7 +27,7 @@
       "crc32": "0xf2bd09d6",
       "preview": "ktm_990/preview.png",
       "download": "ktm_990/ktm_990.ntm",
-      "firmware": "1.6.1 / 1.6.2 / 1.6.3",
+      "firmware": "1.6.1 / 1.6.2 / 1.6.3 / 1.6.4",
       "license": "允许通过 MiOSFlasher 免费分发，仅限非商业学习、研究与交流。原素材权利归原作者。"
     }
   ]

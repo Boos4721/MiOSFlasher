@@ -113,6 +113,8 @@ public enum MthStatus: Int {
     case crc = 5
     case badNtm = 6
     case busyOta = 7
+    case noSpace = 8
+    case noMemory = 9
 
     var isFatal: Bool {
         switch self {
@@ -131,6 +133,8 @@ public enum MthStatus: Int {
         case .badNtm: return "车机拒绝了该主题包 (NTM1 格式或指令越界校验未通过)"
         case .busyOta: return "车机正在升级固件，暂不可上传主题"
         case .badRequest: return "车机返回请求错误 (status=1)"
+        case .noSpace: return "车机 /data 分区剩余空间不足 (ENOSPC)，请先清理残留或删除旧主题"
+        case .noMemory: return "车机运行内存碎片不足，请重启仪表后再试"
         }
     }
 }

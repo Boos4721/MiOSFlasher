@@ -58,6 +58,7 @@ struct ThemeManagerView: View {
     @State private var validatingFileID: String?
     @State private var comparePickerRequest: ComparePickerRequest?
     @State private var showThemeMarket = UIDemo.marketDemoOpen
+    @State private var showCleanOrphansConfirm = false
 
     private var hasHost: Bool {
         !model.tftIP.trimmingCharacters(in: .whitespaces).isEmpty
@@ -148,6 +149,21 @@ struct ThemeManagerView: View {
             Button("取消", role: .cancel) { pendingDeletion = nil }
         } message: {
             deletionMessage
+        }
+        .confirmationDialog("确认清理 MiOS 残留文件？",
+                            isPresented: $showCleanOrphansConfirm,
+                            titleVisibility: .visible) {
+            Button("一键清理残留", role: .destructive) {
+                Haptics.warning()
+                model.cleanDataOrphans()
+            }
+            Button("取消", role: .cancel) {}
+        } message: {
+            if let stat = model.dataStat {
+                Text("将回收未被主题槽位引用的旧 A/B 主题与 stage.tmp 残留（约 \(FileSizeText.format(stat.orphanBytes))，\(stat.orphanFiles) 项）。已安装和正在使用的主题不受影响。")
+            } else {
+                Text("将回收未被主题槽位引用的旧 A/B 主题与 stage.tmp 残留。已安装和正在使用的主题不受影响。")
+            }
         }
         .sheet(item: $comparePickerRequest) { request in
             ThemeComparePickerView(themeATitle: request.source.displayName,
@@ -316,6 +332,12 @@ struct ThemeManagerView: View {
                         .cardStackRow(top: 10, bottom: 2)
 
                     BuiltinSlotCard(isActive: catalog.activeSlot == MthClient.builtinSlot)
+                        .cardStackRow()
+
+                    DataCapacityCard(stat: model.dataStat,
+                                     unsupported: model.dataStatUnsupported,
+                                     busy: model.themeBusy || !hasHost || model.themeConflictReason != nil,
+                                     onClean: { showCleanOrphansConfirm = true })
                         .cardStackRow()
 
                     if filteredSlots.isEmpty {
@@ -709,5 +731,76 @@ struct ThemeTransferBanner: View {
         .padding(.top, 6)
         .padding(.bottom, 8)
         .accessibilityElement(children: .combine)
+    }
+}
+
+// MARK: - /data capacity
+
+private struct DataCapacityCard: View {
+    let stat: MthClient.FsStat?
+    let unsupported: Bool
+    let busy: Bool
+    var onClean: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 6) {
+                Image(systemName: "internaldrive")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundColor(Palette.toneA)
+                Text("/data 分区容量")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundColor(Palette.text)
+                Spacer(minLength: 0)
+                if let stat {
+                    Text("剩余 \(FileSizeText.format(stat.freeBytes))")
+                        .font(.caption.weight(.semibold))
+                        .foregroundColor(Palette.textSecondary)
+                }
+            }
+            if let stat {
+                ProgressView(value: stat.usedFraction)
+                    .tint(stat.usedFraction > 0.9 ? Color.red : Palette.toneA)
+                Text("总容量 \(FileSizeText.format(stat.totalBytes)) · 已用 \(FileSizeText.format(stat.usedBytes)) (\(Int((stat.usedFraction * 100).rounded()))%) · MiOS 占用 \(FileSizeText.format(stat.miosBytes)) (\(stat.miosFiles) 项)")
+                    .font(.caption)
+                    .foregroundColor(Palette.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                if stat.orphanFiles > 0 || stat.orphanBytes > 0 {
+                    HStack(spacing: 8) {
+                        Text("可清理残留 \(FileSizeText.format(stat.orphanBytes)) (\(stat.orphanFiles) 项)")
+                            .font(.caption.weight(.semibold))
+                            .foregroundColor(Palette.text)
+                        Spacer(minLength: 0)
+                        Button("一键清理") { onClean() }
+                            .font(.caption.weight(.semibold))
+                            .disabled(busy)
+                    }
+                } else {
+                    Text("无旧 A/B 主题或 stage.tmp 残留")
+                        .font(.caption)
+                        .foregroundColor(Palette.textSecondary)
+                }
+            } else if unsupported {
+                Text("当前车机固件不支持 /data 容量统计与残留清理，升级至 v\(FirmwareCatalog.bundledVersion) 后可用。")
+                    .font(.caption)
+                    .foregroundColor(Palette.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            } else {
+                Text("刷新主题目录后显示容量。")
+                    .font(.caption)
+                    .foregroundColor(Palette.textSecondary)
+            }
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            RoundedRectangle(cornerRadius: Layout.slotRadius, style: .continuous)
+                .fill(Palette.surface)
+                .shadow(color: Palette.cardShadow, radius: 10, x: 0, y: 4)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: Layout.slotRadius, style: .continuous)
+                .stroke(Palette.border, lineWidth: 1)
+        )
     }
 }

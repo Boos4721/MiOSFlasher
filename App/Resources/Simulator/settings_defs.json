@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "description": "MiOS 1.6.3 firmware SET_DEFS (EXT_SET_* 140-155/200-279) 单一事实来源：模拟器设置面板与体检矩阵共用。行号即固件全局行号 0-19。",
+  "description": "MiOS firmware SET_DEFS (EXT_SET_* 140-155/200-279) 单一事实来源：模拟器设置面板与体检矩阵共用。行号即固件全局行号 0-19。",
   "categories": [
     { "index": 0, "title": "车辆控制", "firstRow": 0, "rowCount": 9 },
     { "index": 1, "title": "声光与屏幕", "firstRow": 9, "rowCount": 5 },
