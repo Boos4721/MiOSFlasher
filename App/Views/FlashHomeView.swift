@@ -1102,6 +1102,33 @@ struct OtaCard: View {
 
             LocalFileList(ext: "bin", asTheme: false)
 
+            // build62 强制刷入：仅本地自定义 bin，不检查包头；刷前免责倒计时。
+            InsetPanel(tint: model.forceFlashEnabled ? Palette.red : nil) {
+                Toggle(isOn: Binding(get: { model.forceFlashEnabled },
+                                     set: { model.setForceFlashEnabled($0) })) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Label("强制刷入（不检查包头）", systemImage: "exclamationmark.octagon.fill")
+                            .font(.footnote.weight(.semibold))
+                            .foregroundColor(model.forceFlashEnabled ? Palette.red : Palette.text)
+                        Text(model.canForceFlash
+                             ? "跳过 D2X5 包头、结构、分区与内部 MD5 校验，直接传输当前本地 bin。刷前弹出免责声明并等待 10 秒，风险自担。"
+                             : "先导入/选择本地自定义 bin 后可开启；内置与回滚包不走强制模式。")
+                            .font(.caption2)
+                            .foregroundColor(Palette.textSecondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                .tint(Palette.red)
+                .disabled(model.flashing || model.operation != .idle)
+                .accessibilityLabel("强制刷入，不检查包头")
+            }
+            .sheet(isPresented: Binding(get: { model.forceFlashWarning != nil },
+                                        set: { if !$0 { model.cancelForceFlashDisclaimer() } })) {
+                ForceFlashDisclaimerView()
+                    .environmentObject(model)
+                    .interactiveDismissDisabled(true)
+            }
+
             InsetPanel {
                 VStack(alignment: .leading, spacing: 6) {
                     Button {
@@ -1206,7 +1233,7 @@ struct OtaCard: View {
             }
 
             AdaptiveActionRow {
-                AppButton(title: model.flashing ? "刷机中..." : "开始刷机",
+                AppButton(title: model.flashing ? "刷机中..." : (model.forceFlashActive ? "强制刷机（免责确认）" : "开始刷机"),
                           icon: "arrow.down.circle",
                           tone: .accent, filled: true,
                           disabled: model.flashing || model.tftIP.isEmpty || model.busy || model.flashConflictReason != nil) {
@@ -1432,5 +1459,50 @@ private struct FirmwareChoiceRow: View {
         .opacity(disabled ? 0.55 : 1)
         .accessibilityLabel("\(title)，\(hint)")
         .accessibilityAddTraits(selected ? [.isSelected] : [])
+    }
+}
+
+
+// MARK: - Force flash disclaimer (build62)
+
+/// 强制刷入免责弹窗：倒计时结束前确认按钮禁用，不可下滑关闭。
+struct ForceFlashDisclaimerView: View {
+    @EnvironmentObject private var model: AppModel
+
+    var body: some View {
+        NavigationView {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 14) {
+                    Label("强制刷入免责声明", systemImage: "exclamationmark.octagon.fill")
+                        .font(.headline.weight(.bold))
+                        .foregroundColor(Palette.red)
+                    Text(model.forceFlashWarning ?? "")
+                        .font(.subheadline)
+                        .foregroundColor(Palette.text)
+                        .fixedSize(horizontal: false, vertical: true)
+                    if model.forceFlashCountdown > 0 {
+                        Label("请阅读以上内容，\(model.forceFlashCountdown) 秒后可确认",
+                              systemImage: "hourglass")
+                            .font(.footnote.weight(.semibold))
+                            .foregroundColor(Palette.amber)
+                    }
+                    AppButton(title: model.forceFlashCountdown > 0
+                                ? "我已阅读并自担风险（\(model.forceFlashCountdown)）"
+                                : "我已阅读并自担风险，强制刷入",
+                              icon: "exclamationmark.octagon.fill",
+                              tone: .danger, filled: true,
+                              disabled: model.forceFlashCountdown > 0) {
+                        model.confirmForceFlashDisclaimer()
+                    }
+                    AppButton(title: "取消", icon: "xmark.circle", tone: .neutral) {
+                        model.cancelForceFlashDisclaimer()
+                    }
+                }
+                .padding(18)
+            }
+            .navigationTitle("强制刷入")
+            .navigationBarTitleDisplayMode(.inline)
+        }
+        .navigationViewStyle(.stack)
     }
 }

@@ -49,6 +49,24 @@ final class PackageValidationTests: XCTestCase {
         XCTAssertFalse(FirmwareValidator.filenameRiskHints("fw_QEMU_ONLY.bin").isEmpty)
     }
 
+    func testForcedPackageInfoSkipsHeaderCheck() throws {
+        // build62：任意非 D2X5 bin 强制模式只算整包 MD5，不查包头。
+        let raw: [UInt8] = Array("not-a-d2x5-firmware".utf8) + [UInt8](repeating: 0xA5, count: 2048)
+        XCTAssertThrowsError(try FirmwareValidator.validate(raw))
+        let info = try FirmwareValidator.forcedPackageInfo(raw)
+        XCTAssertTrue(info.isForced)
+        XCTAssertEqual(info.totalBytes, raw.count)
+        XCTAssertEqual(info.md5, MD5Hash.hash(raw))
+        XCTAssertTrue(info.partitions.isEmpty)
+        XCTAssertFalse(info.isStandardFirmwareVersion)
+        XCTAssertThrowsError(try FirmwareValidator.forcedPackageInfo([]))
+        XCTAssertEqual(FirmwareValidator.forceFlashWaitSeconds, 10)
+        let disclaimer = FirmwareValidator.forceFlashDisclaimer(fileName: "other.bin", size: raw.count)
+        XCTAssertTrue(disclaimer.contains("不检查包头"))
+        XCTAssertTrue(disclaimer.contains("自行承担"))
+        XCTAssertTrue(disclaimer.contains("other.bin"))
+    }
+
     func testFirmwareRejectsCorruptedPartition() throws {
         var firmware = try fixture("mios-tft", "bin")
         firmware[firmware.count / 2] ^= 0xFF

@@ -23,6 +23,15 @@ extension AppModel {
     /// 手动刷机入口（build49）：先校验固件包，非标准头先强警告二次确认，
     /// 再体检，确认后再 startFlash()。标准头/回滚包路径不变。
     func requestPreFlashHealthCheck() {
+        // build62 强制刷入：跳过包头校验，先免责倒计时，再体检。
+        if forceFlashActive {
+            if forceFlashConfirmed {
+                proceedPreFlashHealthCheck()
+            } else {
+                beginForceFlashDisclaimer(pipeline: false)
+            }
+            return
+        }
         let choice = firmwareChoice
         let customData = importedFirmwareData
         let customName = importedFirmwareName
@@ -66,6 +75,10 @@ extension AppModel {
     func cancelNonstandardFirmwareFlash() {
         nonstandardFirmwareWarning = nil
         log("用户取消非标准固件头刷机")
+    }
+
+    func proceedPreFlashHealthCheckAfterForceConfirm() {
+        proceedPreFlashHealthCheck()
     }
 
     private func proceedPreFlashHealthCheck() {

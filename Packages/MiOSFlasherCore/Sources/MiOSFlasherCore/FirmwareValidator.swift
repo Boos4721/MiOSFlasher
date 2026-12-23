@@ -19,6 +19,19 @@ public enum FirmwareValidator {
         public let md5: [UInt8]
         public let partitions: [PartitionInfo]
         public let versionLabel: String
+        /// build62 强制刷入：未检查包头/结构/分区，仅整包 MD5 供 OTA BEGIN 使用。
+        public let isForced: Bool
+
+        public init(firmwareVersion: Int32, totalBytes: Int, md5: [UInt8],
+                    partitions: [PartitionInfo], versionLabel: String,
+                    isForced: Bool = false) {
+            self.firmwareVersion = firmwareVersion
+            self.totalBytes = totalBytes
+            self.md5 = md5
+            self.partitions = partitions
+            self.versionLabel = versionLabel
+            self.isForced = isForced
+        }
 
         /// 标准 2.5.15 头（fwVer=0x0002050F）。非标准头（build49 起允许刷）
         /// 必须经强警告二次确认后才能刷写。
@@ -47,6 +60,37 @@ public enum FirmwareValidator {
             break
         }
         return hints
+    }
+
+    /// build62 强制刷入免责等待秒数：弹窗倒计时结束前确认按钮禁用。
+    public static let forceFlashWaitSeconds = 10
+
+    /// build62 强制刷入包信息：不检查 D2X5 包头、ZIP 结构、分区与内部
+    /// MD5，只保留整包大小与整包 MD5（OTA BEGIN/CRC 传输仍需要）。
+    /// 仅拒绝空文件；大小上限由导入层（16 MiB）与车机 BEGIN 应答决定。
+    public static func forcedPackageInfo(_ data: [UInt8]) throws -> PackageInfo {
+        guard !data.isEmpty else {
+            throw NinebotError.validation("固件文件为空，无法强制刷入")
+        }
+        return PackageInfo(firmwareVersion: -1,
+                           totalBytes: data.count,
+                           md5: MD5Hash.hash(data),
+                           partitions: [],
+                           versionLabel: "未知（强制刷入）",
+                           isForced: true)
+    }
+
+    /// build62 强制刷入免责声明（弹窗全文，倒计时后才可确认）。
+    public static func forceFlashDisclaimer(fileName: String, size: Int) -> String {
+        var lines = [
+            "你正在强制刷入未校验固件：\(fileName)（\(size) B）。",
+            "强制模式不检查包头（D2X5）、文件结构、分区完整性与内部 MD5，App 无法确认它适用于你的车型、仪表或当前 TFT 版本。",
+            "刷入错误、损坏或不匹配的固件可能导致仪表无法启动、黑屏、功能异常，甚至无法通过本 App 回滚，需要拆机/售后救援；由此造成的损失由你自行承担，开发者不承担责任。",
+            "请确认：文件来源可信、与目标车辆匹配、车辆供电充足、刷写中不关机不远离热点，并已准备好原厂回滚方案。",
+        ]
+        lines.append(contentsOf: filenameRiskHints(fileName))
+        lines.append("请等待倒计时结束，确认已阅读并理解以上风险后再继续。")
+        return lines.joined(separator: "\n\n")
     }
 
     /// 非标准固件头的强警告文案（build49）；标准 2.5.15 头返回 nil。
@@ -189,7 +233,8 @@ public enum FirmwareValidator {
                            totalBytes: data.count,
                            md5: MD5Hash.hash(data),
                            partitions: partitions,
-                           versionLabel: dashVersion(firmwareVersion))
+                           versionLabel: dashVersion(firmwareVersion),
+                           isForced: false)
     }
 
     /// D2X5 stores the dashboard version as three bytes: major.minor.patch.

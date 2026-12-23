@@ -271,6 +271,12 @@ final class AppModel: ObservableObject {
     @Published var flashing = false
     /// build49 非标准固件头强警告（手动刷机二次确认）；nil = 无待确认警告。
     @Published var nonstandardFirmwareWarning: String?
+    /// build62 强制刷入开关：仅本地自定义 bin，不检查包头/结构/分区。
+    @Published var forceFlashEnabled = false
+    /// build62 强制刷入免责弹窗文案；nil = 无待确认免责。
+    @Published var forceFlashWarning: String?
+    /// build62 免责倒计时剩余秒数，>0 时确认按钮禁用。
+    @Published var forceFlashCountdown = 0
     @Published var flashFailed = false
     @Published private(set) var cooldownRemaining = 0
     @Published var pendingPostFlashVerify = false
@@ -447,6 +453,10 @@ final class AppModel: ObservableObject {
     private var validatedFirmwareCache: ValidatedFirmware?
     /// build49 已二次确认的非标准固件 cacheKey；startFlash 据此放行。
     private var confirmedNonstandardCacheKey: String?
+    /// build62 已完成免责倒计时确认的强制固件 cacheKey。
+    private var confirmedForceFlashCacheKey: String?
+    private var forceFlashCountdownTask: Task<Void, Never>?
+    private var forceFlashPendingPipeline = false
     var importedFirmwareStamp: String?
     private var importedThemePath: String?
     private var firmwareValidationGeneration = 0
@@ -721,6 +731,180 @@ final class AppModel: ObservableObject {
         } else {
             pickFirmwareFile(url: file.url)
         }
+    }
+
+    /// build62 删除本机文件（Documents/Inbox 内的 .bin/.ntm）：此前 bin
+    /// 列表只有导入入口、无删除入口。路径必须落在 App Documents 内，
+    /// 防止误删沙盒外文件；删掉当前已载入固件/主题时同步清载入状态。
+    func deleteLocalFile(_ file: LocalFile) {
+        guard !flashing, !themeBusy else {
+            notice = "刷机/主题传输进行中，不能删除本机文件"
+            return
+        }
+        Task {
+            let failure: FailureMessage? = await Task.detached(priority: .userInitiated) {
+                let fm = FileManager.default
+                guard let docs = fm.urls(for: .documentDirectory, in: .userDomainMask).first else {
+                    return FailureMessage(message: "找不到 App Documents 目录")
+                }
+                let target = file.url.standardizedFileURL
+                let root = docs.standardizedFileURL.path + "/"
+                guard target.path.hasPrefix(root),
+                      ["bin", "ntm"].contains(target.pathExtension.lowercased()) else {
+                    return FailureMessage(message: "只能删除 App 本机目录内的 .bin/.ntm 文件")
+                }
+                do {
+                    try fm.removeItem(at: target)
+                    return nil
+                } catch {
+                    return FailureMessage(message: error.localizedDescription)
+                }
+            }.value
+            if let failure {
+                self.log("[ERR] 删除本机文件失败: \(file.name) - \(failure.message)")
+                self.notice = "删除失败: \(failure.message)"
+                return
+            }
+            self.localFiles.removeAll { $0.path == file.path }
+            self.localThemeFiles.removeAll { $0.path == file.path }
+            if let stamp = self.importedFirmwareStamp, stamp.hasPrefix(file.path + "|") {
+                self.importedFirmwareData = nil
+                self.importedFirmwareName = nil
+                self.importedFirmwareStamp = nil
+                self.forceFlashEnabled = false
+                self.confirmedForceFlashCacheKey = nil
+            }
+            if self.importedThemePath == file.path {
+                self.importedThemeData = nil
+                self.importedThemeName = nil
+                self.importedThemePath = nil
+            }
+            self.log("已删除本机文件: \(file.name)")
+            self.notice = "已删除 \(file.name)"
+        }
+    }
+
+    /// build62 重命名本机文件（管理本地固件/主题）：保留扩展名，
+    /// 禁止路径分隔符与重名；已载入文件同步更新名称/路径标记。
+    func renameLocalFile(_ file: LocalFile, to newBaseName: String) {
+        guard !flashing, !themeBusy else {
+            notice = "刷机/主题传输进行中，不能重命名本机文件"
+            return
+        }
+        let base = newBaseName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !base.isEmpty, !base.contains("/"), !base.contains("\\"), base != ".", base != ".." else {
+            notice = "文件名不合法"
+            return
+        }
+        let ext = file.url.pathExtension
+        let dest = file.url.deletingLastPathComponent()
+            .appendingPathComponent(base).appendingPathExtension(ext)
+        guard dest.path != file.path else { return }
+        Task {
+            let failure: FailureMessage? = await Task.detached(priority: .userInitiated) {
+                let fm = FileManager.default
+                guard let docs = fm.urls(for: .documentDirectory, in: .userDomainMask).first else {
+                    return FailureMessage(message: "找不到 App Documents 目录")
+                }
+                let root = docs.standardizedFileURL.path + "/"
+                guard file.url.standardizedFileURL.path.hasPrefix(root),
+                      dest.standardizedFileURL.path.hasPrefix(root) else {
+                    return FailureMessage(message: "只能管理 App 本机目录内的文件")
+                }
+                guard !fm.fileExists(atPath: dest.path) else {
+                    return FailureMessage(message: "已存在同名文件")
+                }
+                do { try fm.moveItem(at: file.url, to: dest); return nil }
+                catch { return FailureMessage(message: error.localizedDescription) }
+            }.value
+            if let failure {
+                self.notice = "重命名失败: \(failure.message)"
+                self.log("[ERR] 重命名本机文件失败: \(file.name) - \(failure.message)")
+                return
+            }
+            if let stamp = self.importedFirmwareStamp, stamp.hasPrefix(file.path + "|") {
+                self.importedFirmwareName = dest.lastPathComponent
+                self.importedFirmwareStamp = dest.path + String(stamp.dropFirst(file.path.count))
+                self.confirmedForceFlashCacheKey = nil
+            }
+            if self.importedThemePath == file.path {
+                self.importedThemeName = dest.lastPathComponent
+                self.importedThemePath = dest.path
+            }
+            self.log("已重命名本机文件: \(file.name) -> \(dest.lastPathComponent)")
+            self.notice = "已重命名为 \(dest.lastPathComponent)"
+            self.refreshLocalFiles()
+        }
+    }
+
+    // MARK: - Force flash (build62)
+
+    /// 强制刷入仅适用于本地自定义 bin（内置/回滚包不走强制）。
+    var canForceFlash: Bool {
+        firmwareChoice == .custom && importedFirmwareData != nil && importedFirmwareName != nil
+    }
+
+    var forceFlashActive: Bool { forceFlashEnabled && canForceFlash }
+
+    func setForceFlashEnabled(_ enabled: Bool) {
+        if enabled, !canForceFlash {
+            notice = "先导入/选择本地自定义 bin，再开启强制刷入"
+            return
+        }
+        forceFlashEnabled = enabled
+        if !enabled {
+            confirmedForceFlashCacheKey = nil
+            cancelForceFlashDisclaimer(logCancel: false)
+        } else {
+            log("[WARN] 已开启强制刷入：本地 bin 将不检查包头/结构/分区，刷前需免责倒计时确认")
+        }
+    }
+
+    /// 当前强制包是否已完成免责确认（换文件后 cacheKey 变化自动失效）。
+    var forceFlashConfirmed: Bool {
+        confirmedForceFlashCacheKey != nil && confirmedForceFlashCacheKey == currentFirmwareCacheKey()
+    }
+
+    /// 弹出免责声明并开始倒计时；pipeline=true 为一键刷机确认入口。
+    func beginForceFlashDisclaimer(pipeline: Bool) {
+        guard forceFlashActive, let name = importedFirmwareName,
+              let data = importedFirmwareData else { return }
+        forceFlashPendingPipeline = pipeline
+        forceFlashWarning = FirmwareValidator.forceFlashDisclaimer(fileName: name, size: data.count)
+        forceFlashCountdown = FirmwareValidator.forceFlashWaitSeconds
+        forceFlashCountdownTask?.cancel()
+        log("[WARN] 强制刷入免责确认：\(name)（\(data.count) B），等待 \(forceFlashCountdown) 秒")
+        forceFlashCountdownTask = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 1_000_000_000)
+                guard let self, !Task.isCancelled, self.forceFlashWarning != nil else { return }
+                if self.forceFlashCountdown > 0 { self.forceFlashCountdown -= 1 }
+                if self.forceFlashCountdown <= 0 { return }
+            }
+        }
+    }
+
+    func confirmForceFlashDisclaimer() {
+        guard forceFlashWarning != nil, forceFlashCountdown <= 0 else { return }
+        let pipeline = forceFlashPendingPipeline
+        confirmedForceFlashCacheKey = currentFirmwareCacheKey()
+        forceFlashWarning = nil
+        forceFlashCountdownTask?.cancel()
+        log("[WARN] 用户已阅读免责声明并自担风险，确认强制刷入 \(importedFirmwareName ?? "")")
+        if pipeline {
+            proceedPipelineHealthCheckAfterForceConfirm()
+        } else {
+            proceedPreFlashHealthCheckAfterForceConfirm()
+        }
+    }
+
+    func cancelForceFlashDisclaimer(logCancel: Bool = true) {
+        if forceFlashWarning != nil, logCancel {
+            log("用户取消强制刷入免责确认")
+        }
+        forceFlashWarning = nil
+        forceFlashCountdown = 0
+        forceFlashCountdownTask?.cancel()
     }
 
     // MARK: - Local theme files
@@ -1887,12 +2071,13 @@ final class AppModel: ObservableObject {
                 self.importedFirmwareName = name
                 self.importedFirmwareStamp = file.stamp
                 self.firmwareChoice = .custom
+                self.confirmedForceFlashCacheKey = nil
                 if file.data.count >= 4, Array(file.data[0..<4]) == Array("D2X5".utf8) {
                     let message = "已载入本地固件 \(name) (\(file.data.count) B)"
                     self.log(message)
                     self.notice = message
                 } else {
-                    let message = "已载入 \(name) (\(file.data.count) B)，但不是明文 D2X5 包，刷写前请先点「校验固件包」"
+                    let message = "已载入 \(name) (\(file.data.count) B)，但不是明文 D2X5 包；可点「校验固件包」查看原因，或开启「强制刷入」不检查包头（需免责确认）"
                     self.log(message)
                     self.notice = message
                 }
@@ -1958,14 +2143,21 @@ final class AppModel: ObservableObject {
                                                      customData: [UInt8]?,
                                                      customName: String?,
                                                      cacheKey: String,
-                                                     cached: ValidatedFirmware?) -> Result<ValidatedFirmware, FailureMessage> {
-        if let cached, cached.choice == choice, cached.cacheKey == cacheKey {
+                                                     cached: ValidatedFirmware?,
+                                                     force: Bool = false) -> Result<ValidatedFirmware, FailureMessage> {
+        if let cached, cached.choice == choice, cached.cacheKey == cacheKey,
+           cached.info.isForced == force {
             return .success(cached)
         }
         do {
             let loaded = try loadFirmware(choice, customData: customData, customName: customName)
-            let info = try FirmwareValidator.validate(loaded.data)
-            let partitionLines = info.partitions.map { "\($0.name): \($0.size) B, md5=\(Hex.encode($0.md5))" }
+            // build62 强制刷入：不检查包头/结构/分区，仅整包 MD5。
+            let info = force
+                ? try FirmwareValidator.forcedPackageInfo(loaded.data)
+                : try FirmwareValidator.validate(loaded.data)
+            let partitionLines = force
+                ? ["强制刷入：未检查包头/结构/分区/内部 MD5，仅整包 MD5 \(Hex.encode(info.md5))"]
+                : info.partitions.map { "\($0.name): \($0.size) B, md5=\(Hex.encode($0.md5))" }
             let inspection = FirmwareInspection(label: loaded.label,
                                                 versionLabel: info.versionLabel,
                                                 totalBytes: info.totalBytes,
@@ -2024,9 +2216,10 @@ final class AppModel: ObservableObject {
         let customName = importedFirmwareName
         let cacheKey = currentFirmwareCacheKey()
         let cached = validatedFirmwareCache
+        let force = forceFlashActive
         firmwareValidationGeneration += 1
         let generation = firmwareValidationGeneration
-        flashStage = "状态: 正在解析并校验固件包..."
+        flashStage = force ? "状态: 强制模式：不检查包头，仅计算整包 MD5..." : "状态: 正在解析并校验固件包..."
         flashFailed = false
         Task {
             let outcome: Result<ValidatedFirmware, FailureMessage> = await Task.detached(priority: .userInitiated) {
@@ -2034,7 +2227,8 @@ final class AppModel: ObservableObject {
                                           customData: customData,
                                           customName: customName,
                                           cacheKey: cacheKey,
-                                          cached: cached)
+                                          cached: cached,
+                                          force: force)
             }.value
             guard generation == self.firmwareValidationGeneration, !self.flashing else { return }
             switch outcome {
@@ -2042,8 +2236,13 @@ final class AppModel: ObservableObject {
                 self.storeValidatedFirmware(validated)
                 let info = validated.inspection
                 self.flashFailed = false
-                self.flashStage = "包信息: \(info.label) | 版本 \(info.versionLabel) | \(info.totalBytes) B"
-                self.log("固件包校验通过: \(info.label), fwVer=\(validated.info.firmwareVersionHex), 总长 \(info.totalBytes) B")
+                if validated.info.isForced {
+                    self.flashStage = "强制包信息: \(info.label) | 未检查包头 | \(info.totalBytes) B | MD5 \(Hex.encode(Array(validated.info.md5[0..<6])))…"
+                    self.log("[WARN] 强制模式包信息: \(info.label), 总长 \(info.totalBytes) B，未检查包头/结构/分区")
+                } else {
+                    self.flashStage = "包信息: \(info.label) | 版本 \(info.versionLabel) | \(info.totalBytes) B"
+                    self.log("固件包校验通过: \(info.label), fwVer=\(validated.info.firmwareVersionHex), 总长 \(info.totalBytes) B")
+                }
                 if let warning = FirmwareValidator.nonstandardWarning(info: validated.info, fileName: validated.label) {
                     self.log("[WARN] 非标准固件头：\(warning)")
                     self.flashStage = "包信息: \(info.label) | 版本 \(info.versionLabel)（非标准头 \(validated.info.firmwareVersionHex)，刷机需二次确认）| \(info.totalBytes) B"
@@ -2099,6 +2298,13 @@ final class AppModel: ObservableObject {
         let customName = importedFirmwareName
         let cacheKey = currentFirmwareCacheKey()
         let cached = validatedFirmwareCache
+        let force = forceFlashActive
+        if force, !forceFlashConfirmed {
+            flashStage = "状态: 强制刷入未经免责倒计时确认，已拒绝刷机"
+            flashFailed = true
+            log("[ERR] 强制刷入未经免责确认，已拒绝")
+            return
+        }
         guard beginOperation(.flashing) else {
             let reason = rejectOperation(.flashing, action: "刷机")
             flashStage = "状态: \(reason)"
@@ -2108,7 +2314,7 @@ final class AppModel: ObservableObject {
         flashFailed = false
         flashProgress = 0
         flashStats = "进度: 0% | 速率: - | 剩余: -"
-        flashStage = "状态: 正在校验固件包..."
+        flashStage = force ? "状态: 强制刷入：不检查包头，准备传输..." : "状态: 正在校验固件包..."
         beginFlashGuard(.firmwareFlash)
         firmwareValidationGeneration += 1
         let token = CancelToken()
@@ -2121,7 +2327,8 @@ final class AppModel: ObservableObject {
                                           customData: customData,
                                           customName: customName,
                                           cacheKey: cacheKey,
-                                          cached: cached)
+                                          cached: cached,
+                                          force: force)
             }.value
             let validated: ValidatedFirmware
             switch resolution {
@@ -2132,16 +2339,21 @@ final class AppModel: ObservableObject {
                 self.finishFlashFailure(failure.message)
                 return
             }
+            if validated.info.isForced {
+                self.log("[WARN] 强制刷入已免责确认：\(validated.label)（\(validated.inspection.totalBytes) B），不检查包头/结构/分区，风险自担")
+            }
             // build49：非标准头未经二次确认一律拒绝（回滚包为标准头不受影响）。
-            if !validated.info.isStandardFirmwareVersion,
+            if !validated.info.isForced, !validated.info.isStandardFirmwareVersion,
                self.confirmedNonstandardCacheKey != validated.cacheKey {
                 self.finishFlashFailure("非 2.5.15 固件头（fwVer=\(validated.info.firmwareVersionHex)，版本 \(validated.inspection.versionLabel)）未经强警告二次确认，已拒绝刷机")
                 return
             }
-            if !validated.info.isStandardFirmwareVersion {
+            if !validated.info.isForced, !validated.info.isStandardFirmwareVersion {
                 self.log("[WARN] 用户已二次确认非标准固件头 fwVer=\(validated.info.firmwareVersionHex)（\(validated.label)），继续刷写")
             }
-            self.log("固件校验通过: \(validated.label) | \(validated.inspection.versionLabel) | \(validated.inspection.totalBytes) B | MD5 \(Hex.encode(Array(validated.info.md5[0..<6])))")
+            self.log(validated.info.isForced
+                ? "强制刷入准备完成: \(validated.label) | \(validated.inspection.totalBytes) B | MD5 \(Hex.encode(Array(validated.info.md5[0..<6])))"
+                : "固件校验通过: \(validated.label) | \(validated.inspection.versionLabel) | \(validated.inspection.totalBytes) B | MD5 \(Hex.encode(Array(validated.info.md5[0..<6])))")
             self.flashStage = "状态: 正在连接车机 \(host):\(port) ..."
 
             let outcome = await Task.detached(priority: .userInitiated) { () -> FlashOutcome in
@@ -3172,6 +3384,19 @@ final class AppModel: ObservableObject {
               pipelineMachine.stage == .confirm,
               pipelineMachine.isAwaitingConfirmation,
               let target = pipelineConfirmationTarget else { return }
+        // build62 强制刷入：一键流程同样先免责倒计时，再体检。
+        if target.isForced, !forceFlashConfirmed {
+            beginForceFlashDisclaimer(pipeline: true)
+            return
+        }
+        proceedPipelineHealthCheckAfterForceConfirm()
+    }
+
+    func proceedPipelineHealthCheckAfterForceConfirm() {
+        guard pipelineMachine.isRunning,
+              pipelineMachine.stage == .confirm,
+              pipelineMachine.isAwaitingConfirmation,
+              let target = pipelineConfirmationTarget else { return }
         requestVehicleHealthCheck(purpose: .firmwareFlash,
                                   subject: "一键刷机 → \(target.serial) · \(target.ip):\(target.port)",
                                   action: .pipelineFlash)
@@ -3206,7 +3431,13 @@ final class AppModel: ObservableObject {
             pipelineFail(gateMessage)
             return
         }
-        if !validated.info.isStandardFirmwareVersion {
+        if validated.info.isForced {
+            guard forceFlashConfirmed else {
+                pipelineFail("强制刷入未经免责倒计时确认，已拒绝刷机")
+                return
+            }
+            log("[WARN] 一键刷机强制刷入已免责确认：\(validated.label)，不检查包头，风险自担")
+        } else if !validated.info.isStandardFirmwareVersion {
             confirmedNonstandardCacheKey = validated.cacheKey
             log("[WARN] 一键刷机确认面板已强警告非标准固件头 fwVer=\(validated.info.firmwareVersionHex)，用户确认继续")
         }
@@ -3412,11 +3643,12 @@ final class AppModel: ObservableObject {
         let customName = importedFirmwareName
         let cacheKey = currentFirmwareCacheKey()
         let cached = validatedFirmwareCache
+        let force = forceFlashActive
         firmwareValidationGeneration += 1
         let generation = firmwareValidationGeneration
         pipelineValidatedFirmware = nil
-        pipelineStatus = "一键刷机: ⑤ 校验固件包..."
-        flashStage = "状态: [一键刷机] 正在解析并校验固件包..."
+        pipelineStatus = force ? "一键刷机: ⑤ 强制模式（不检查包头）..." : "一键刷机: ⑤ 校验固件包..."
+        flashStage = force ? "状态: [一键刷机] 强制模式：不检查包头，仅计算整包 MD5..." : "状态: [一键刷机] 正在解析并校验固件包..."
         flashFailed = false
         flashProgress = 0
         flashStats = "进度: 0% | 速率: - | 剩余: -"
@@ -3426,7 +3658,8 @@ final class AppModel: ObservableObject {
                                           customData: customData,
                                           customName: customName,
                                           cacheKey: cacheKey,
-                                          cached: cached)
+                                          cached: cached,
+                                          force: force)
             }.value
             guard generation == self.firmwareValidationGeneration,
                   self.pipelineMachine.isRunning,
@@ -3436,8 +3669,12 @@ final class AppModel: ObservableObject {
                 self.storeValidatedFirmware(validated)
                 self.pipelineValidatedFirmware = validated
                 let info = validated.inspection
-                self.flashStage = "包信息: \(info.label) | 版本 \(info.versionLabel) | \(info.totalBytes) B"
-                self.log("一键刷机: 固件校验通过: \(info.label) | 版本 \(info.versionLabel) | \(info.totalBytes) B")
+                self.flashStage = validated.info.isForced
+                    ? "强制包信息: \(info.label) | 未检查包头 | \(info.totalBytes) B"
+                    : "包信息: \(info.label) | 版本 \(info.versionLabel) | \(info.totalBytes) B"
+                self.log(validated.info.isForced
+                    ? "[WARN] 一键刷机: 强制模式包信息: \(info.label) | \(info.totalBytes) B，未检查包头"
+                    : "一键刷机: 固件校验通过: \(info.label) | 版本 \(info.versionLabel) | \(info.totalBytes) B")
                 self.pipelineTftVersionRaw = self.tftVersionRaw ?? self.pipelineTftVersionRaw
                 if let gateMessage = FlashPipelinePolicy.tftGateError(versionRaw: self.pipelineTftVersionRaw) {
                     self.pipelineFail(gateMessage)
@@ -3467,7 +3704,8 @@ final class AppModel: ObservableObject {
                                    firmwareLabel: validated.label,
                                    firmwareVersion: validated.inspection.versionLabel,
                                    tftVersionRaw: pipelineTftVersionRaw ?? tftVersionRaw ?? -1,
-                                   firmwareVersionRaw: validated.info.firmwareVersion)
+                                   firmwareVersionRaw: validated.info.firmwareVersion,
+                                   isForced: validated.info.isForced)
     }
 
     private func pipelineRunReconnectVerify() {

@@ -885,6 +885,11 @@ struct LocalFileList: View {
     @EnvironmentObject private var model: AppModel
     let ext: String
     let asTheme: Bool
+    /// build62 待确认删除的本机文件（bin 此前无删除入口）。
+    @State private var pendingDelete: LocalFile?
+    @State private var pendingRename: LocalFile?
+    @State private var renameText = ""
+    @State private var shareFile: LocalFile?
 
     private var files: [LocalFile] {
         model.localFiles.filter { $0.ext == ext }
@@ -919,36 +924,92 @@ struct LocalFileList: View {
             } else {
                 VStack(spacing: 6) {
                     ForEach(files) { file in
-                        Button {
-                            Haptics.medium()
-                            model.importLocalFile(file, asTheme: asTheme)
-                        } label: {
-                            HStack(spacing: 8) {
-                                Image(systemName: "doc")
-                                    .font(.footnote)
-                                    .foregroundColor(Palette.toneB)
-                                Text(file.name)
-                                    .font(.system(.caption, design: .monospaced))
-                                    .foregroundColor(Palette.text)
-                                    .lineLimit(1)
-                                    .truncationMode(.middle)
-                                Spacer(minLength: 4)
-                                Text(FileSizeText.format(file.size))
-                                    .font(.system(.caption2, design: .monospaced))
-                                    .foregroundColor(Palette.textSecondary)
-                                Image(systemName: "chevron.right")
-                                    .font(.caption2.weight(.semibold))
-                                    .foregroundColor(Palette.muted)
+                        HStack(spacing: 6) {
+                            Button {
+                                Haptics.medium()
+                                model.importLocalFile(file, asTheme: asTheme)
+                            } label: {
+                                HStack(spacing: 8) {
+                                    Image(systemName: "doc")
+                                        .font(.footnote)
+                                        .foregroundColor(Palette.toneB)
+                                    Text(file.name)
+                                        .font(.system(.caption, design: .monospaced))
+                                        .foregroundColor(Palette.text)
+                                        .lineLimit(1)
+                                        .truncationMode(.middle)
+                                    Spacer(minLength: 4)
+                                    Text(FileSizeText.format(file.size))
+                                        .font(.system(.caption2, design: .monospaced))
+                                        .foregroundColor(Palette.textSecondary)
+                                    Image(systemName: "chevron.right")
+                                        .font(.caption2.weight(.semibold))
+                                        .foregroundColor(Palette.muted)
+                                }
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 9)
+                                .contentShape(Rectangle())
                             }
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 9)
-                            .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Palette.surfaceInset))
-                            .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(Palette.border, lineWidth: 1))
-                            .contentShape(Rectangle())
+                            .buttonStyle(PressableButtonStyle())
+                            .accessibilityLabel("导入本机文件 \(file.name)，\(FileSizeText.format(file.size))")
+
+                            Menu {
+                                Button {
+                                    Haptics.medium()
+                                    model.importLocalFile(file, asTheme: asTheme)
+                                } label: { Label("导入", systemImage: "square.and.arrow.down") }
+                                Button {
+                                    renameText = (file.name as NSString).deletingPathExtension
+                                    pendingRename = file
+                                } label: { Label("重命名", systemImage: "pencil") }
+                                Button {
+                                    shareFile = file
+                                } label: { Label("分享 / 导出", systemImage: "square.and.arrow.up") }
+                                Button(role: .destructive) {
+                                    Haptics.warning()
+                                    pendingDelete = file
+                                } label: { Label("删除", systemImage: "trash") }
+                            } label: {
+                                Image(systemName: "ellipsis.circle")
+                                    .font(.footnote.weight(.semibold))
+                                    .foregroundColor(Palette.textSecondary)
+                                    .frame(width: 36, height: 36)
+                                    .contentShape(Rectangle())
+                            }
+                            .disabled(model.flashing || model.themeBusy)
+                            .accessibilityLabel("管理本机文件 \(file.name)")
                         }
-                        .buttonStyle(PressableButtonStyle())
-                        .accessibilityLabel("导入本机文件 \(file.name)，\(FileSizeText.format(file.size))")
+                        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Palette.surfaceInset))
+                        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(Palette.border, lineWidth: 1))
                     }
+                }
+                .confirmationDialog(
+                    pendingDelete.map { "删除本机文件「\($0.name)」？删除后无法恢复。" } ?? "",
+                    isPresented: Binding(get: { pendingDelete != nil },
+                                         set: { if !$0 { pendingDelete = nil } }),
+                    titleVisibility: .visible,
+                    presenting: pendingDelete
+                ) { file in
+                    Button("删除", role: .destructive) {
+                        pendingDelete = nil
+                        model.deleteLocalFile(file)
+                    }
+                    Button("取消", role: .cancel) { pendingDelete = nil }
+                }
+                .alert("重命名", isPresented: Binding(get: { pendingRename != nil },
+                                                    set: { if !$0 { pendingRename = nil } }),
+                       presenting: pendingRename) { file in
+                    TextField("文件名（不含扩展名）", text: $renameText)
+                    Button("保存") {
+                        pendingRename = nil
+                        model.renameLocalFile(file, to: renameText)
+                    }
+                    Button("取消", role: .cancel) { pendingRename = nil }
+                } message: { file in
+                    Text("扩展名 .\(file.ext) 保持不变。")
+                }
+                .sheet(item: $shareFile) { file in
+                    ShareSheet(items: [file.url])
                 }
             }
         }

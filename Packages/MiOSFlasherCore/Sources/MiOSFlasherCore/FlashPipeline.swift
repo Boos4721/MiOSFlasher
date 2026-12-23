@@ -42,6 +42,8 @@ public struct FlashPipelineTarget: Equatable, Sendable {
     public let tftVersionRaw: Int
     /// D2X5 头 fwVer 原始值（build49）：非 0x0002050F 时确认面板强警告。
     public let firmwareVersionRaw: Int32
+    /// build62 强制刷入（未检查包头）：确认面板显示免责强警告。
+    public let isForced: Bool
 
     public init(serial: String,
                 ip: String,
@@ -49,7 +51,8 @@ public struct FlashPipelineTarget: Equatable, Sendable {
                 firmwareLabel: String,
                 firmwareVersion: String,
                 tftVersionRaw: Int,
-                firmwareVersionRaw: Int32 = FirmwareValidator.tft215FirmwareVersion) {
+                firmwareVersionRaw: Int32 = FirmwareValidator.tft215FirmwareVersion,
+                isForced: Bool = false) {
         self.serial = serial
         self.ip = ip
         self.port = port
@@ -57,14 +60,19 @@ public struct FlashPipelineTarget: Equatable, Sendable {
         self.firmwareVersion = firmwareVersion
         self.tftVersionRaw = tftVersionRaw
         self.firmwareVersionRaw = firmwareVersionRaw
+        self.isForced = isForced
     }
 
     /// 非标准固件头强警告（build49）；标准头为 nil。
     public var nonstandardFirmwareWarning: String? {
+        if isForced {
+            return "强制刷入：未检查包头/结构/分区，App 无法确认该固件适用于目标车辆。刷错可能导致仪表无法启动且无法回滚，风险自担；确认前请再次核对文件名与目标 SN。"
+        }
         guard firmwareVersionRaw != FirmwareValidator.tft215FirmwareVersion else { return nil }
         let info = FirmwareValidator.PackageInfo(firmwareVersion: firmwareVersionRaw,
                                                  totalBytes: 0, md5: [], partitions: [],
-                                                 versionLabel: firmwareVersion)
+                                                 versionLabel: firmwareVersion,
+                                                 isForced: false)
         return FirmwareValidator.nonstandardWarning(info: info, fileName: firmwareLabel)
     }
 }
