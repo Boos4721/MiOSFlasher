@@ -231,7 +231,21 @@ final class AppModel: ObservableObject {
 
     // MARK: Wi-Fi
     @Published var wifiInfo: TftWifiInfo?
-    @Published var tftIP = ""
+    @Published var tftIP = "" {
+        didSet {
+            // 手动改 IP 后旧车目录/容量//data 条目全部失效（build61），
+            // 防拿旧车统计在新 IP 上执行删除/清理。
+            guard oldValue != tftIP else { return }
+            catalog = nil
+            dataStat = nil
+            dataStatUnsupported = false
+            dataFileEntries = []
+            dataFileHost = nil
+            dataFileError = nil
+            dataFileUnsupported = false
+            connectionSelfCheckItems = []
+        }
+    }
     @Published var tftPort = "16868"
     @Published var wifiStatus = "Wi-Fi 通道状态: 待建立"
     @Published var wifiBusy = false
@@ -280,6 +294,10 @@ final class AppModel: ObservableObject {
     @Published var dataFileError: String?
     @Published var dataFileUnsupported = false
     @Published var dataFileNotice: String?
+    /// 当前 dataFileEntries 是从哪台车机 IP 读的；删除前必须与当前一致。
+    var dataFileHost: String?
+    /// 分享下载代际（build61）：新链接/取消递增，旧下载完成不覆盖。
+    var shareDownloadGeneration = 0
     @Published var themeStage = "主题传输状态: 待命" { didSet { syncLiveActivity() } }
     @Published var themeProgress: Double = 0 { didSet { syncLiveActivity() } }
     @Published var themeBusy = false
@@ -519,6 +537,9 @@ final class AppModel: ObservableObject {
         }
         session.onDevices = { [weak self] list in
             Task { @MainActor in self?.handleDiscoveredDevices(list) }
+        }
+        session.onScanStopped = { [weak self] in
+            Task { @MainActor in self?.scanning = false }
         }
         session.onIdentity = { [weak self] identity in
             Task { @MainActor in self?.handleIdentity(identity) }
@@ -1309,6 +1330,13 @@ final class AppModel: ObservableObject {
         vehicleStatusError = nil
         vehicleStatusRequestID = nil
         wifiInfo = nil
+        dataFileEntries = []
+        dataFileHost = nil
+        dataFileError = nil
+        dataFileUnsupported = false
+        dataFileNotice = nil
+        dataFilePath = "/data/mios"
+        connectionSelfCheckItems = []
         autoHotspotChainAttempted = false
         tftIP = ""
         tftPort = "16868"
@@ -2448,8 +2476,29 @@ final class AppModel: ObservableObject {
         startThemeUpload(source: .file(entry))
     }
 
+    /// 一键刷入主题的前置连接状态（build61）：必须已蓝牙连接
+    /// 并认证车辆、且已读取车机 Wi-Fi 地址；手填 IP 不算连车。
+    var vehicleConnectedForOneTap: Bool {
+        identity != nil && authenticated
+            && !tftIP.trimmingCharacters(in: .whitespaces).isEmpty
+    }
+
+    var oneTapBlockedReason: String? {
+        if identity == nil { return "未连接车辆，请先在刷机页连接车辆后再一键刷入主题" }
+        if !authenticated { return "车辆尚未认证，请先完成配对/认证后再一键刷入主题" }
+        if tftIP.trimmingCharacters(in: .whitespaces).isEmpty {
+            return "尚未读取车机 Wi-Fi 参数，请先建立 Wi-Fi 通道后再一键刷入主题"
+        }
+        return nil
+    }
+
     /// 一键启用内置主题：先做只读车辆体检，用户确认后再切回内置槽位 -> 上传 -> 激活新槽位 -> 刷新目录并确认。
     func enableThemeOneTap(builtinTheme: BuiltinTheme) {
+        if let reason = oneTapBlockedReason {
+            notice = reason
+            log("[ERR] 一键启用已拦截: \(reason)")
+            return
+        }
         requestVehicleHealthCheck(purpose: .themeEnable,
                                   subject: "一键启用 \(builtinTheme.title) → \(identity?.serial ?? (tftIP.isEmpty ? "未连接车辆" : tftIP))",
                                   action: .themeOneTapBuiltin(builtinTheme))
@@ -2457,6 +2506,11 @@ final class AppModel: ObservableObject {
 
     /// 一键启用本机 .ntm 主题文件：同样先经过只读车辆体检确认。
     func enableThemeOneTap(file entry: ThemeFileEntry) {
+        if let reason = oneTapBlockedReason {
+            notice = reason
+            log("[ERR] 一键启用已拦截: \(reason)")
+            return
+        }
         requestVehicleHealthCheck(purpose: .themeEnable,
                                   subject: "一键启用 \(entry.displayName) → \(identity?.serial ?? (tftIP.isEmpty ? "未连接车辆" : tftIP))",
                                   action: .themeOneTapFile(entry))
@@ -2596,6 +2650,15 @@ final class AppModel: ObservableObject {
     }
 
     private func startThemeOneTap(source: ThemeUploadSource) {
+        // 体检确认期间车辆可能断开，真正执行前再拦一次。
+        if let reason = oneTapBlockedReason {
+            themeFailed = true
+            themeProgress = 0
+            themeStage = "一键启用已拦截: \(reason)"
+            notice = reason
+            log("[ERR] 一键启用已拦截: \(reason)")
+            return
+        }
         let host = tftIP.trimmingCharacters(in: .whitespaces)
         guard !host.isEmpty, !themeBusy else { return }
         guard beginOperation(.theme) else {

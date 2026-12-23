@@ -326,9 +326,10 @@ private struct ThemeMarketDetailView: View {
                                          tone: Palette.toneA,
                                          disabled: installed,
                                          action: { model.downloadMarketTheme(entry, action: .import) })
-                            actionButton(title: "一键刷入车机",
+                            actionButton(title: model.vehicleConnectedForOneTap ? "一键刷入车机" : "未连接车辆，无法一键刷入",
                                          icon: "bolt.horizontal.circle.fill",
                                          tone: Palette.toneA,
+                                         disabled: !model.vehicleConnectedForOneTap,
                                          action: { model.downloadMarketTheme(entry, action: .flash) })
                         }
 

@@ -94,6 +94,7 @@ public struct ThemeMarketSubmission: Equatable, Sendable {
         if version.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             return "请填写版本号"
         }
+        if version.count > 32 { return "版本号不能超过 32 字" }
         if firmware.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             return "固件版本未知，无法投稿"
         }
@@ -126,8 +127,67 @@ public struct ThemeMarketSubmission: Equatable, Sendable {
     }
 }
 
+/// 投稿页切换主题时的名称/作者预填（build61）。
+///
+/// NTM 包内只有标题与 slug、没有作者字段：名称取包内标题，
+/// 作者按 slug/文件名在市场索引里找同名条目的作者（投稿已有
+/// 主题的新版时署名跟随原作者），找不到才回落到本机上次
+/// 投稿记住的署名。每次切换都重新解析并覆盖表单，避免上一个
+/// 主题的名称/作者残留到下一个（build60 只在名称为空时填，
+/// 切换后仍显示旧主题名）。
+public struct ThemeMarketSubmitPrefill: Equatable, Sendable {
+    public let name: String
+    public let author: String
+    public let description: String
+    public let version: String
+
+    public init(name: String, author: String,
+                description: String = "", version: String = "1.0") {
+        self.name = name
+        self.author = author
+        self.description = description
+        self.version = version
+    }
+
+    public static func resolve(selectedDisplayName: String,
+                               selectedSlug: String?,
+                               selectedFileName: String,
+                               marketEntries: [ThemeMarketEntry],
+                               rememberedAuthor: String) -> ThemeMarketSubmitPrefill {
+        let slug = selectedSlug?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        // slug 优先；包内 slug 与市场条目不一致时不许按文件名
+        // 串到别的主题（同名文件不同包会冒用他人署名）。
+        let match = slug.isEmpty
+            ? marketEntries.first { $0.fileName == selectedFileName }
+            : marketEntries.first { $0.id == slug }
+        let marketAuthor = match?.author.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        // 简介/版本同样不残留：市场有同名条目时跟随其值
+        // （更新投稿），否则清空简介、版本回 1.0 重新填。
+        let marketDescription = match?.description
+            .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let marketVersion = match?.version
+            .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return ThemeMarketSubmitPrefill(
+            name: selectedDisplayName,
+            author: marketAuthor.isEmpty ? rememberedAuthor : marketAuthor,
+            description: marketDescription,
+            version: marketVersion.isEmpty ? "1.0" : marketVersion)
+    }
+}
+
 /// multipart/form-data 构造（纯函数）：文本字段 + theme/preview 两个文件。
 public enum ThemeMarketSubmissionMultipart {
+    /// 文件名进 Content-Disposition 前去掉引号/换行（build61），
+    /// 否则含 `"` 的 .ntm 文件名会拼坏 multipart 头。
+    static func sanitizedFileName(_ fileName: String) -> String {
+        let cleaned = fileName.unicodeScalars.filter {
+            $0 != "\"" && $0.value >= 0x20 && $0.value != 0x7F
+        }
+        let result = String(String.UnicodeScalarView(cleaned))
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        return result.isEmpty ? "theme.ntm" : result
+    }
+
     public static func contentType(boundary: String) -> String {
         "multipart/form-data; boundary=\(boundary)"
     }
@@ -148,7 +208,7 @@ public enum ThemeMarketSubmissionMultipart {
         }
         func file(_ name: String, _ fileName: String, _ mime: String, _ data: Data) {
             append("--\(boundary)\r\n")
-            append("Content-Disposition: form-data; name=\"\(name)\"; filename=\"\(fileName)\"\r\n")
+            append("Content-Disposition: form-data; name=\"\(name)\"; filename=\"\(Self.sanitizedFileName(fileName))\"\r\n")
             append("Content-Type: \(mime)\r\n\r\n")
             body.append(data)
             append("\r\n")
@@ -173,12 +233,17 @@ public enum ThemeMarketSubmissionMultipart {
 
 /// 投稿响应解析（容错）：后端字段命名未定稿前，常见别名都认。
 public struct ThemeMarketSubmissionResponse: Equatable, Sendable {
+    /// Worker 明确返回的 ok；非 JSON 响应（如 200 挑战页）为 nil，
+    /// 调用方必须当失败，不能只看 HTTP 2xx 报假成功（build61）。
+    public let ok: Bool?
     public let id: String?
     public let status: String?
     public let message: String?
     public let manageToken: String?
 
-    public init(id: String?, status: String?, message: String?, manageToken: String?) {
+    public init(id: String?, status: String?, message: String?, manageToken: String?,
+                ok: Bool? = nil) {
+        self.ok = ok
         self.id = id
         self.status = status
         self.message = message
@@ -206,6 +271,8 @@ public struct ThemeMarketSubmissionResponse: Equatable, Sendable {
             id: text(["id", "slug"]),
             status: text(["status", "state"]),
             message: text(["message", "msg", "error"]),
-            manageToken: text(["ownerToken", "manageToken", "managementToken", "token"]))
+            // 不认裸 "token" 别名：无关字段会被误存为 ownerToken 覆盖真令牌。
+            manageToken: text(["ownerToken", "manageToken", "managementToken"]),
+            ok: json["ok"] as? Bool)
     }
 }

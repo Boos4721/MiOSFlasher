@@ -71,6 +71,7 @@ final class TourVideoExporter: ObservableObject {
         engine.loadTheme(data: themeData, title: themeTitle) { [weak self] ok in
             Task { @MainActor in
                 guard let self else { return }
+                if self.cancelled { self.finishCancelled(); return }
                 guard ok else {
                     self.fail(engine.errorMessage ?? "主题加载失败，无法导出视频")
                     return
@@ -102,7 +103,7 @@ final class TourVideoExporter: ObservableObject {
         let safeTitle = themeTitle.replacingOccurrences(of: "/", with: "_")
             .replacingOccurrences(of: ":", with: "_")
         let url = FileManager.default.temporaryDirectory
-            .appendingPathComponent("MiOSFlasher-Tour-\(safeTitle)-\(Int(Date().timeIntervalSince1970)).mp4")
+            .appendingPathComponent("MiOSFlasher-Tour-\(safeTitle)-\(UUID().uuidString).mp4")
         tempURL = url
         try? FileManager.default.removeItem(at: url)
         do {
@@ -149,7 +150,8 @@ final class TourVideoExporter: ObservableObject {
             }
             engine.resetCaptureSession { [weak self] _ in
                 Task { @MainActor in
-                    guard let self, !self.cancelled else { return }
+                    guard let self else { return }
+                    if self.cancelled { self.finishCancelled(); return }
                     Task { @MainActor in
                         await self.batchLoop(plan: plan, tour: tour,
                                              engine: engine, maxFrames: maxFrames)
@@ -215,6 +217,10 @@ final class TourVideoExporter: ObservableObject {
                 }
                 while !(writerInput?.isReadyForMoreMediaData ?? false) {
                     if cancelled { finishCancelled(); return }
+                    // writer 已失败（磁盘满/编码器错误）不再空转（build61）。
+                    if let writer, writer.status == .failed || writer.status == .cancelled {
+                        fail(writer.error?.localizedDescription ?? "视频写入失败"); return
+                    }
                     try? await Task.sleep(nanoseconds: 2_000_000)
                 }
                 guard adaptor?.append(buffer, withPresentationTime: plan.presentationTime(forFrame: job.frame)) == true else {
@@ -373,6 +379,7 @@ final class TourVideoExporter: ObservableObject {
         if let tempURL = tempURL {
             try? FileManager.default.removeItem(at: tempURL)
         }
+        tempURL = nil
     }
 }
 

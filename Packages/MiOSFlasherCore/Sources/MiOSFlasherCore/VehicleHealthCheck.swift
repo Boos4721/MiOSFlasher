@@ -307,10 +307,18 @@ public enum VehicleHealthEvaluator {
     private static func serialMatchItem(connectedSN: String?, targetSN: String?) -> VehicleHealthItem {
         let connected = normalize(connectedSN)
         let target = normalize(targetSN)
-        guard let connected, !connected.isEmpty, let target, !target.isEmpty else {
+        // 没连车直接硬阻止（build61）：此前只算未验证，用户确认
+        // 警告后仍可一键刷入/刷机。已连接但无目标 SN 仍未验证。
+        guard let connected, !connected.isEmpty else {
+            return VehicleHealthItem(kind: .serialMatch,
+                                     status: .abnormal,
+                                     detail: "未连接车辆，请先在刷机页连接并认证车辆",
+                                     hardBlock: true)
+        }
+        guard let target, !target.isEmpty else {
             return VehicleHealthItem(kind: .serialMatch,
                                      status: .unverified,
-                                     detail: "未验证：缺少已连接 SN 或目标 SN")
+                                     detail: "未验证：缺少目标 SN")
         }
         if connected == target {
             return VehicleHealthItem(kind: .serialMatch, status: .ok, detail: "一致 (\(connected))")

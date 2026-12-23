@@ -279,17 +279,17 @@ public enum ThemeMarketIndexParser {
         guard ThemeMarketSlug.isValid(id) else {
             return fail("id 必须是小写字母/数字/下划线（≤64）")
         }
-        func text(_ key: String) -> String? {
+        func text(_ key: String, limit: Int = maxTextLength) -> String? {
             guard let value = raw[key] as? String else { return nil }
             let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !trimmed.isEmpty, trimmed.count <= maxTextLength else { return nil }
+            guard !trimmed.isEmpty, trimmed.count <= limit else { return nil }
             return trimmed
         }
         guard let name = text("name") ?? text("title") else { return fail("name 缺失或过长") }
         guard let author = text("author") ?? (community ? "社区作者" : nil) else {
             return fail("author 缺失或过长")
         }
-        guard let description = text("description") ?? text("desc")
+        guard let description = text("description", limit: 500) ?? text("desc", limit: 500)
                 ?? (community ? name : nil) else { return fail("description 缺失或过长") }
         guard let version = text("version") ?? (community ? "1.0" : nil) else {
             return fail("version 缺失或过长")
@@ -343,7 +343,8 @@ public enum ThemeMarketIndexParser {
                     urls += list.compactMap { httpsURL($0["url"] as? String) }
                 }
             }
-            return urls
+            // 备用链设上限（build61）：防索引塞数千条链拖垮竞速下载。
+            return Array(urls.prefix(8))
         }
         let previewPath: String
         let downloadPath: String
@@ -370,8 +371,9 @@ public enum ThemeMarketIndexParser {
                let directoryBase {
                 absolutePreview = URL(string: relative, relativeTo: directoryBase)?.absoluteURL
             }
-            guard let download = absoluteDownload, download.scheme == "https" else {
-                return fail("download 必须是 https 绝对链或相对 /market/ 的路径")
+            guard let download = absoluteDownload, download.scheme == "https",
+                  download.pathExtension.lowercased() == "ntm" else {
+                return fail("download 必须是 https 的 .ntm 绝对链或相对 /market/ 的路径")
             }
             guard let preview = absolutePreview, preview.scheme == "https" else {
                 return fail("preview 必须是 https 绝对链或相对 /market/ 的路径")

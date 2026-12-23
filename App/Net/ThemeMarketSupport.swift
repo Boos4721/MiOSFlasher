@@ -64,8 +64,15 @@ extension AppModel {
             self.marketLoading = false
             switch outcome {
             case .success(let (repoIndex, data, source)):
-                let index = ThemeMarketIndexMerger.merge(repository: repoIndex,
-                                                         community: community) ?? repoIndex
+                // 社区源本次失败时保留上次社区条目（build61），
+                // 不让已显示的社区投稿整批消失。
+                let previousCommunity = self.marketIndex.map {
+                    ThemeMarketIndex(version: $0.version, updatedAt: $0.updatedAt,
+                                     themes: $0.themes.filter { $0.source == .community })
+                }
+                let index = ThemeMarketIndexMerger.merge(
+                    repository: repoIndex,
+                    community: community ?? previousCommunity) ?? repoIndex
                 let diff = ThemeMarketIndexDiff.diff(old: self.marketIndex, new: index)
                 self.marketNewEntryIDs = diff.newIDs
                 self.marketUpdatedEntryIDs = diff.updatedIDs
@@ -166,8 +173,14 @@ extension AppModel {
     /// 市场主题是否已在本机主题库（按 slug/文件名 + 体积匹配）。
     func marketEntryInstalled(_ entry: ThemeMarketEntry) -> ThemeFileEntry? {
         localThemeFiles.first { file in
-            file.isValid && file.size == entry.size
-                && (file.slugSubtitle == entry.id || file.fileName == entry.fileName)
+            guard file.isValid, file.size == entry.size,
+                  file.slugSubtitle == entry.id || file.fileName == entry.fileName
+            else { return false }
+            // 同体积新版不能当已导入（build61）：索引有 CRC 时必须一致。
+            if !entry.crc32.isEmpty, let info = file.packageInfo {
+                return info.crcLabel.lowercased() == entry.crc32.lowercased()
+            }
+            return true
         }
     }
 
@@ -177,6 +190,12 @@ extension AppModel {
     /// 的链记入失败清单，其余链继续。旧串行逻辑在首链慢/被墙时要
     /// 等满单请求超时（20s×UA 重试）才换链，是「下载很慢」主因。
     func downloadMarketTheme(_ entry: ThemeMarketEntry, action: MarketAction) {
+        // 没连车不许一键刷入（build61）：预览/导入不受影响。
+        if action == .flash, let reason = oneTapBlockedReason {
+            marketError = reason
+            log("[ERR] 市场一键刷入已拦截: \(reason)")
+            return
+        }
         guard marketDownloadingID == nil else { return }
         marketDownloadingID = entry.id
         marketError = nil
@@ -243,14 +262,12 @@ extension AppModel {
                                                                 existing: existing,
                                                                 date: Date())
                 var destURL = docs.appendingPathComponent(name)
-                var guardCount = 0
-                while fm.fileExists(atPath: destURL.path) && guardCount < 8 {
+                while fm.fileExists(atPath: destURL.path) {
                     existing.insert(name)
                     name = ThemeFileNaming.uniqueImportFileName(original: entry.fileName,
                                                                 existing: existing,
                                                                 date: Date())
                     destURL = docs.appendingPathComponent(name)
-                    guardCount += 1
                 }
                 do {
                     try data.write(to: destURL, options: .atomic)
@@ -284,7 +301,7 @@ final class MarketPreviewImageLoader: ObservableObject {
     private var loadTask: Task<Void, Never>?
 
     func load(entry: ThemeMarketEntry) {
-        let key = "\(entry.id)-\(entry.version)" as NSString
+        let key = Self.cacheKey(for: entry) as NSString
         if let cached = Self.memoryCache.object(forKey: key) {
             image = cached
             return
@@ -313,11 +330,23 @@ final class MarketPreviewImageLoader: ObservableObject {
         loadTask = nil
     }
 
+    /// 缓存键（build61）：version 是投稿者可控字符串，必须清洗
+    /// 防路径穿越；带 CRC/SHA 后缀，作者同版本更新预览图不吃旧缓存。
+    private static func cacheKey(for entry: ThemeMarketEntry) -> String {
+        let digest = entry.crc32.isEmpty
+            ? String(entry.sha256.prefix(8)) : entry.crc32
+        let raw = "\(entry.id)-\(entry.version)-\(digest)"
+        return String(raw.unicodeScalars.map {
+            CharacterSet.alphanumerics.contains($0) || $0 == "." || $0 == "-" || $0 == "_"
+                ? Character($0) : "_"
+        })
+    }
+
     private static func diskURL(for entry: ThemeMarketEntry) -> URL? {
         FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first?
             .appendingPathComponent("ThemeMarket", isDirectory: true)
             .appendingPathComponent("previews", isDirectory: true)
-            .appendingPathComponent("\(entry.id)-\(entry.version).png")
+            .appendingPathComponent("\(cacheKey(for: entry)).png")
     }
 
     private static func diskImage(for entry: ThemeMarketEntry) -> UIImage? {

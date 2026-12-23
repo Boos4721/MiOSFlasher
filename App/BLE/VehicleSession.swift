@@ -46,6 +46,8 @@ final class VehicleSession: NSObject, CBCentralManagerDelegate, CBPeripheralDele
     var onAuthenticated: (() -> Void)?
     var onDisconnected: ((String) -> Void)?
     var onBluetoothState: ((CBManagerState) -> Void)?
+    /// 扫描停止（含 12 秒自动停止，build61）：AppModel 据此清 scanning。
+    var onScanStopped: (() -> Void)?
 
     private let queue = DispatchQueue(label: "mios.vehicle.session")
     private var central: CBCentralManager?
@@ -158,6 +160,7 @@ final class VehicleSession: NSObject, CBCentralManagerDelegate, CBPeripheralDele
             self.deviceFlushWork = nil
             let sorted = self.devices.values.sorted { $0.rssi > $1.rssi }
             self.onDevices?(sorted)
+            self.onScanStopped?()
             self.onLog?("BLE 扫描已停止，共发现 \(self.devices.count) 台设备")
         }
     }
@@ -193,6 +196,7 @@ final class VehicleSession: NSObject, CBCentralManagerDelegate, CBPeripheralDele
     private func resetLink() {
         disarmDiscoveryWatchdog()
         ignoreDisconnectFor = nil
+        peripheral?.delegate = nil
         peripheral = nil
         tx = nil
         rx = nil
@@ -1031,6 +1035,7 @@ extension VehicleSession {
     }
 
     func peripheral(_ peripheral: CBPeripheral, didDiscoverServices error: Error?) {
+        guard peripheral === self.peripheral else { return }
         if let error = error {
             fail("服务发现失败: \(error.localizedDescription)")
             return
@@ -1067,6 +1072,7 @@ extension VehicleSession {
     }
 
     func peripheral(_ peripheral: CBPeripheral, didDiscoverCharacteristicsFor service: CBService, error: Error?) {
+        guard peripheral === self.peripheral else { return }
         if let error = error {
             fail("特征发现失败: \(error.localizedDescription)")
             return
@@ -1126,6 +1132,7 @@ extension VehicleSession {
     }
 
     func peripheral(_ peripheral: CBPeripheral, didUpdateNotificationStateFor characteristic: CBCharacteristic, error: Error?) {
+        guard peripheral === self.peripheral else { return }
         if let error = error {
             fail("启用通知失败: \(error.localizedDescription)")
             return
@@ -1136,6 +1143,7 @@ extension VehicleSession {
     }
 
     func peripheral(_ peripheral: CBPeripheral, didUpdateValueFor characteristic: CBCharacteristic, error: Error?) {
+        guard peripheral === self.peripheral else { return }
         if let error = error {
             onLog?("[WARN] 通知读取失败: \(error.localizedDescription)")
             return
@@ -1145,7 +1153,7 @@ extension VehicleSession {
     }
 
     func peripheral(_ peripheral: CBPeripheral, didReadRSSI RSSI: NSNumber, error: Error?) {
-        guard let pending = rssiContinuation else { return }
+        guard peripheral === self.peripheral, let pending = rssiContinuation else { return }
         rssiContinuation = nil
         rssiTimeoutWork?.cancel()
         rssiTimeoutWork = nil
@@ -1154,13 +1162,14 @@ extension VehicleSession {
     }
 
     func peripheral(_ peripheral: CBPeripheral, didWriteValueFor characteristic: CBCharacteristic, error: Error?) {
+        guard peripheral === self.peripheral else { return }
         let completion = writeCompletion
         writeCompletion = nil
         completion?(error)
     }
 
     func peripheralIsReady(toSendWriteWithoutResponse peripheral: CBPeripheral) {
-        guard writeAwaitingReady else { return }
+        guard peripheral === self.peripheral, writeAwaitingReady else { return }
         writeAwaitingReady = false
         pumpWrites()
     }

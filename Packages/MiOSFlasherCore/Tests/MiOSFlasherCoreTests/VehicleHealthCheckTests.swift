@@ -101,7 +101,7 @@ final class VehicleHealthCheckTests: XCTestCase {
 
     // MARK: SN match
 
-    func testSNMismatchIsHardBlockAndMissingSNIsUnverified() {
+    func testSNMismatchAndNotConnectedAreHardBlocks() {
         var input = greenInput()
         input.connectedSN = "2PDE1234567890"
         input.targetSN = "2PDE0000000000"
@@ -114,14 +114,21 @@ final class VehicleHealthCheckTests: XCTestCase {
         input.targetSN = "  2pde1234567890 "
         XCTAssertEqual(item(VehicleHealthEvaluator.evaluate(input), .serialMatch).status, .ok)
 
-        // Missing either side is unverified, not blocked.
+        // Connected but no target SN: unverified, not blocked.
         input.targetSN = nil
         let missing = VehicleHealthEvaluator.evaluate(input)
         XCTAssertEqual(item(missing, .serialMatch).status, .unverified)
         XCTAssertFalse(missing.isBlocked)
+        // Not connected at all: hard block (build61, Pure: 没连车
+        // 还能一键刷入主题)。Blank SN counts as not connected.
         input.connectedSN = "   "
         input.targetSN = "2PDE1234567890"
-        XCTAssertEqual(item(VehicleHealthEvaluator.evaluate(input), .serialMatch).status, .unverified)
+        let disconnected = VehicleHealthEvaluator.evaluate(input)
+        XCTAssertEqual(item(disconnected, .serialMatch).status, .abnormal)
+        XCTAssertTrue(disconnected.isBlocked)
+        input.connectedSN = nil
+        input.targetSN = nil
+        XCTAssertTrue(VehicleHealthEvaluator.evaluate(input).isBlocked)
     }
 
     // MARK: Active slot + charging
@@ -162,19 +169,19 @@ final class VehicleHealthCheckTests: XCTestCase {
 
     // MARK: Unverified handling + combined verdicts + logs
 
-    func testAllUnverifiedRequiresExplicitConfirmationButNeverBlocks() {
+    func testAllUnverifiedBlocksBecauseNotConnected() {
+        // build61: 全未验证意味着没连车，SN 项硬阻止，
+        // 其余项仍未验证；不再是可确认放行的警告。
         let report = VehicleHealthEvaluator.evaluate(VehicleHealthInput(purpose: .firmwareFlash))
-        XCTAssertFalse(report.isBlocked)
-        XCTAssertTrue(report.requiresExplicitConfirmation)
+        XCTAssertTrue(report.isBlocked)
         XCTAssertEqual(report.items.count, 5)
-        XCTAssertTrue(report.items.allSatisfy { $0.status == .unverified })
+        XCTAssertEqual(item(report, .serialMatch).status, .abnormal)
+        XCTAssertTrue(report.items.filter { $0.kind != .serialMatch }
+            .allSatisfy { $0.status == .unverified })
         XCTAssertTrue(report.hasUnverifiedItems)
-        XCTAssertEqual(report.verifiedCount, 0)
-        if case .warning(let reasons) = report.verdict {
-            XCTAssertEqual(reasons.count, 5)
-        } else {
-            XCTFail("expected warning verdict")
-        }
+        XCTAssertEqual(report.verifiedCount, 1)
+        XCTAssertEqual(report.blockingReasons.count, 1)
+        XCTAssertTrue(report.blockingReasons[0].contains("未连接车辆"))
     }
 
     func testBlockDominatesWarningsAndUnverified() {
@@ -204,7 +211,9 @@ final class VehicleHealthCheckTests: XCTestCase {
 
         let themeReport = VehicleHealthEvaluator.evaluate(greenInput(purpose: .themeEnable))
         XCTAssertTrue(themeReport.logLines()[0].contains("[启用前体检]"))
-        let warningReport = VehicleHealthEvaluator.evaluate(VehicleHealthInput(purpose: .themeEnable))
+        var warningInput = greenInput(purpose: .themeEnable)
+        warningInput.rssi = nil
+        let warningReport = VehicleHealthEvaluator.evaluate(warningInput)
         XCTAssertTrue(warningReport.logLines().contains { $0.contains("需确认") })
     }
 }

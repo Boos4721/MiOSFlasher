@@ -126,6 +126,7 @@ public enum ThemeShareLink {
                   alt.absoluteString != target.absoluteString,
                   !altURLs.contains(where: { $0.absoluteString == alt.absoluteString }) else { continue }
             altURLs.append(alt)
+            if altURLs.count >= 8 { break }
         }
         return .success(Payload(url: target, altURLs: altURLs, sha256: sha256, name: name))
     }

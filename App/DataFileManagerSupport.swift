@@ -44,6 +44,9 @@ extension AppModel {
         }
         guard !dataFileLoading else { return }
         guard beginOperation(.theme) else {
+            // 忙碌时旧条目不可继续操作（build61）。
+            dataFileEntries = []
+            dataFileHost = nil
             dataFileError = rejectOperation(.theme, action: "浏览 /data 文件")
             return
         }
@@ -71,9 +74,16 @@ extension AppModel {
             self.dataFileLoading = false
             self.themeBusy = false
             self.endOperation(.theme)
+            // 期间换车/改 IP：旧车目录不写回（build61）。
+            guard self.tftIP.trimmingCharacters(in: .whitespaces) == host else {
+                self.dataFileEntries = []
+                self.dataFileHost = nil
+                return
+            }
             if let entries = outcome.entries {
                 self.dataFilePath = path
                 self.dataFileEntries = entries
+                self.dataFileHost = host
                 self.dataFileUnsupported = false
                 if let stat = outcome.stat {
                     self.dataStat = stat
@@ -88,6 +98,8 @@ extension AppModel {
                 self.dataFileError = DataFilePolicy.unsupportedMessage
                 self.log("[文件] 旧固件不支持 FS_LIST：\(outcome.error ?? "")")
             } else {
+                self.dataFileEntries = []
+                self.dataFileHost = nil
                 self.dataFileError = "读取 \(path) 失败：\(outcome.error ?? "未知错误")。请确认已加入车机热点后刷新。"
                 self.log("[ERR] 读取 \(path) 失败：\(outcome.error ?? "")")
             }
@@ -129,6 +141,14 @@ extension AppModel {
         let host = tftIP.trimmingCharacters(in: .whitespaces)
         guard !host.isEmpty else {
             dataFileError = "还没有车机 IP，无法删除。请先加入车机热点。"
+            return
+        }
+        // 条目必须来自当前车机当前目录（build61），旧车条目不删新车文件。
+        guard dataFileHost == host,
+              dataFileEntries.contains(where: { $0.path == entry.path }) else {
+            dataFileError = "目录已过期，请刷新后再删除。"
+            dataFileEntries = []
+            dataFileHost = nil
             return
         }
         guard !dataFileLoading else { return }

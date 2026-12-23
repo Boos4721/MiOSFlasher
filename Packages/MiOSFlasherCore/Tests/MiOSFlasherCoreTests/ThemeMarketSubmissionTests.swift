@@ -159,5 +159,65 @@ final class ThemeMarketSubmissionTests: XCTestCase {
         XCTAssertNil(parsed.id)
         XCTAssertEqual(parsed.manageToken, "tok123")
         XCTAssertNil(ThemeMarketSubmissionResponse.parse(Data()).manageToken)
+        // build61: ok 必须明确为 true；裸 token 别名不认。
+        XCTAssertEqual(ThemeMarketSubmissionResponse.parse(
+            Data(#"{"ok":true,"ownerToken":"t1"}"#.utf8)).ok, true)
+        XCTAssertEqual(ThemeMarketSubmissionResponse.parse(
+            Data(#"{"ok":false,"error":"x"}"#.utf8)).ok, false)
+        XCTAssertNil(ThemeMarketSubmissionResponse.parse(
+            Data("<html>challenge</html>".utf8)).ok)
+        XCTAssertNil(ThemeMarketSubmissionResponse.parse(
+            Data(#"{"ok":true,"token":"unrelated"}"#.utf8)).manageToken)
+    }
+
+    /// build61 回归：切换主题时名称/作者必须跟随新主题，
+    /// 不能残留上一个主题的（截图：选 ktm_990 仍显示明日香名）。
+    func testSubmitPrefillRefreshesOnThemeSwitch() {
+        let ktm = ThemeMarketEntry(
+            id: "ktm_990", name: "ktm_990_v1.0.2", author: "douyin哈哈哈哈哈",
+            description: "KTM", version: "1.0.2", size: 100,
+            sha256: String(repeating: "a", count: 64), crc32: "0x1234abcd",
+            previewPath: "ktm_990/preview.png",
+            downloadPath: "ktm_990/ktm_990_v1.0.2-perf-anim.ntm",
+            firmware: "1.6.5", license: "MIT")
+        // 按 slug 命中市场条目：名称/作者都取市场值。
+        let bySlug = ThemeMarketSubmitPrefill.resolve(
+            selectedDisplayName: "ktm_990_v1.0.2", selectedSlug: "ktm_990",
+            selectedFileName: "ktm_990_v1.0.2-perf-anim.ntm",
+            marketEntries: [ktm], rememberedAuthor: "热心群众")
+        XCTAssertEqual(bySlug.name, "ktm_990_v1.0.2")
+        XCTAssertEqual(bySlug.author, "douyin哈哈哈哈哈")
+        XCTAssertEqual(bySlug.description, "KTM")
+        XCTAssertEqual(bySlug.version, "1.0.2")
+        // slug 对不上时不许按文件名串到别的主题（build61）。
+        let byFile = ThemeMarketSubmitPrefill.resolve(
+            selectedDisplayName: "包内标题", selectedSlug: "other_slug",
+            selectedFileName: "ktm_990_v1.0.2-perf-anim.ntm",
+            marketEntries: [ktm], rememberedAuthor: "热心群众")
+        XCTAssertEqual(byFile.name, "包内标题")
+        XCTAssertEqual(byFile.author, "热心群众")
+        // 无包内 slug 时才按文件名匹配。
+        let noSlug = ThemeMarketSubmitPrefill.resolve(
+            selectedDisplayName: "包内标题", selectedSlug: nil,
+            selectedFileName: "ktm_990_v1.0.2-perf-anim.ntm",
+            marketEntries: [ktm], rememberedAuthor: "热心群众")
+        XCTAssertEqual(noSlug.author, "douyin哈哈哈哈哈")
+        // 无市场匹配：名称取包内标题，作者回落上次署名，
+        // 绝不沿用上一个主题的作者。
+        let own = ThemeMarketSubmitPrefill.resolve(
+            selectedDisplayName: "明日香 · 二号机", selectedSlug: "asuka_eva02",
+            selectedFileName: "asuka.ntm",
+            marketEntries: [ktm], rememberedAuthor: "Boos4721")
+        XCTAssertEqual(own.name, "明日香 · 二号机")
+        XCTAssertEqual(own.author, "Boos4721")
+        XCTAssertEqual(own.description, "")
+        XCTAssertEqual(own.version, "1.0")
+        // 无匹配且没记住署名：作者清空，不残留。
+        let blank = ThemeMarketSubmitPrefill.resolve(
+            selectedDisplayName: "新主题", selectedSlug: nil,
+            selectedFileName: "new.ntm",
+            marketEntries: [], rememberedAuthor: "")
+        XCTAssertEqual(blank.name, "新主题")
+        XCTAssertEqual(blank.author, "")
     }
 }

@@ -110,6 +110,14 @@ final class ThemeShareUploader: NSObject, URLSessionTaskDelegate, URLSessionData
                 fileName: String,
                 data: Data,
                 onProgress: @escaping (Double) -> Void) async -> Result<URL, ShareUploadError> {
+        // 重试复用同一 uploader（build61）：必须重置完成标志与
+        // 响应缓冲，否则二试回调被 guard !finished 吞掉挂死。
+        finished = false
+        responseData = Data()
+        continuation = nil
+        session?.invalidateAndCancel()
+        session = nil
+        task = nil
         self.route = route
         self.fileName = fileName
         self.expectedBytes = data.count

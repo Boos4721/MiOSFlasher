@@ -34,19 +34,28 @@ enum CommunityMarketConfig {
     static var isConfigured: Bool { baseURL != nil }
 }
 
-/// ownerToken钥匙串存储（单条 generic password）。
+/// ownerToken钥匙串存储：按 slug 分条保存（build61）。
+/// build60 全局只存一条，投第二个主题会覆盖第一个的令牌，
+/// 之后更新第一个主题必然 409。旧单条令牌（manage-token）
+/// 不知道属于哪个 slug，读取时作兜底，投稿成功后迁移到
+/// 对应 slug 名下。
 enum CommunityMarketTokenStore {
     private static let service = "com.mios.flasher.market"
-    private static let account = "manage-token"
+    private static let legacyAccount = "manage-token"
 
-    private static func baseQuery() -> [String: Any] {
+    private static func account(slug: String) -> String {
+        let trimmed = slug.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? legacyAccount : "manage-token.\(trimmed)"
+    }
+
+    private static func baseQuery(account: String) -> [String: Any] {
         [kSecClass as String: kSecClassGenericPassword,
          kSecAttrService as String: service,
          kSecAttrAccount as String: account]
     }
 
-    static func load() -> String {
-        var query = baseQuery()
+    private static func load(account: String) -> String {
+        var query = baseQuery(account: account)
         query[kSecReturnData as String] = true
         query[kSecMatchLimit as String] = kSecMatchLimitOne
         var item: CFTypeRef?
@@ -56,25 +65,34 @@ enum CommunityMarketTokenStore {
         return token
     }
 
-    static func save(_ token: String) {
+    /// 该 slug 的令牌；没有时回落旧单条令牌（build60 投稿的）。
+    static func load(slug: String = "") -> String {
+        let own = load(account: account(slug: slug))
+        if !own.isEmpty { return own }
+        return slug.isEmpty ? "" : load(account: legacyAccount)
+    }
+
+    @discardableResult
+    static func save(_ token: String, slug: String = "") -> Bool {
+        let query = baseQuery(account: account(slug: slug))
         let trimmed = token.trimmingCharacters(in: .whitespacesAndNewlines)
         if trimmed.isEmpty {
-            SecItemDelete(baseQuery() as CFDictionary)
-            return
+            let status = SecItemDelete(query as CFDictionary)
+            return status == errSecSuccess || status == errSecItemNotFound
         }
         let data = Data(trimmed.utf8)
         let attributes: [String: Any] = [
             kSecValueData as String: data,
             kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
         ]
-        if SecItemUpdate(baseQuery() as CFDictionary, attributes as CFDictionary)
-            == errSecItemNotFound {
-            var insert = baseQuery()
-            insert[kSecValueData as String] = data
-            insert[kSecAttrAccessible as String] =
-                kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
-            SecItemAdd(insert as CFDictionary, nil)
-        }
+        let updateStatus = SecItemUpdate(query as CFDictionary, attributes as CFDictionary)
+        if updateStatus == errSecSuccess { return true }
+        guard updateStatus == errSecItemNotFound else { return false }
+        var insert = query
+        insert[kSecValueData as String] = data
+        insert[kSecAttrAccessible as String] =
+            kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+        return SecItemAdd(insert as CFDictionary, nil) == errSecSuccess
     }
 }
 
@@ -105,9 +123,12 @@ extension AppModel {
                          forHTTPHeaderField: "Content-Type")
         request.setValue(ThemeShareDownloadPolicy.userAgent,
                          forHTTPHeaderField: "User-Agent")
-        let token = CommunityMarketTokenStore.load()
+        let token = CommunityMarketTokenStore.load(slug: submission.slug)
         if !token.isEmpty {
             request.setValue(token, forHTTPHeaderField: "X-Owner-Token")
+            // 同一令牌也作管理员令牌发送（build61）：填管理员令牌
+            // 时可绕过保留 slug/限频，普通 ownerToken 不受影响。
+            request.setValue(token, forHTTPHeaderField: "X-Admin-Token")
         }
         request.httpBody = ThemeMarketSubmissionMultipart.body(
             submission: submission, themeFileName: themeFileName,
@@ -118,20 +139,30 @@ extension AppModel {
             let (data, response) = try await URLSession.shared.data(for: request)
             let status = (response as? HTTPURLResponse)?.statusCode ?? 0
             let parsed = ThemeMarketSubmissionResponse.parse(data)
-            guard (200..<300).contains(status) else {
-                let reason = parsed.message ?? "HTTP \(status)"
+            // 只认 Worker 明确的 ok:true（build61）：200 挑战页/
+            // 代理页不是投稿成功，不能报假成功。
+            guard (200..<300).contains(status), parsed.ok == true else {
+                let reason = parsed.message ?? "HTTP \(status)（响应不是投稿服务的确认）"
                 log("[ERR] 主题市场投稿失败: \(reason)")
                 return .failure(FailureMessage(message: "投稿失败：\(reason)"))
             }
+            var tokenSaved = true
             if let newToken = parsed.manageToken {
-                CommunityMarketTokenStore.save(newToken)
-                log("主题市场投稿：ownerToken 已保存到本机钥匙串")
+                tokenSaved = CommunityMarketTokenStore.save(newToken, slug: submission.slug)
+                log(tokenSaved
+                    ? "主题市场投稿：ownerToken 已保存到本机钥匙串"
+                    : "[ERR] 主题市场投稿：ownerToken 写钥匙串失败")
+            }
+            if parsed.manageToken == nil, !token.isEmpty {
+                CommunityMarketTokenStore.save(token, slug: submission.slug)
             }
             let statusText = parsed.status.map { "（状态：\($0)）" } ?? ""
             // KV 最终一致：索引全网可见最长约 60 秒，不立刻断言已上架。
             let message = "已提交，稍后出现在市场\(statusText)"
-                + (parsed.manageToken != nil
-                   ? "。ownerToken 已存入本机钥匙串（只返回一次，请勿丢失）" : "")
+                + (parsed.manageToken == nil ? ""
+                   : tokenSaved
+                     ? "。ownerToken 已存入本机钥匙串（只返回一次，请勿丢失）"
+                     : "。警告：ownerToken 写钥匙串失败，请在高级设置里手动保存：\(parsed.manageToken ?? "")")
             log("主题市场投稿成功: \(submission.name)\(statusText)")
             marketNotice = message
             refreshThemeMarketIndex(force: true)

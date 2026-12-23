@@ -22,9 +22,12 @@ extension AppModel {
     func handleIncomingThemeLink(_ raw: String) {
         switch ThemeShareLink.parsePayload(raw) {
         case .failure(let error):
+            shareDownloadGeneration += 1
+            shareDownloading = false
+            sharePreview = nil
+            sharePreviewData = Data()
             shareIncomingName = nil
             log("[ERR] 主题分享链接无效: \(error.message)")
-            shareNotice = error.message
             shareError = error.message
         case .success(let payload):
             shareIncomingName = payload.name
@@ -47,8 +50,11 @@ extension AppModel {
             shareError = "分享链接无可用下载链"
             return
         }
+        shareDownloadGeneration += 1
+        let generation = shareDownloadGeneration
         shareDownloading = true
         sharePreview = nil
+        sharePreviewData = Data()
         shareError = nil
         if candidates.count > 1 {
             log("分享主题共 \(candidates.count) 条下载链（主链 + 备用/镜像），将依次尝试")
@@ -59,6 +65,7 @@ extension AppModel {
                 self.log("正在通过 HTTPS 下载分享主题（链 \(index + 1)/\(candidates.count)）: \(url.host ?? "")\(url.path)" + (payload.sha256 != nil ? " · 将校验 SHA-256" : ""))
                 switch await self.attemptSharedDownload(url: url, expectedSHA256: payload.sha256) {
                 case .success(let outcome):
+                    guard generation == self.shareDownloadGeneration else { return }
                     self.shareDownloading = false
                     self.sharePreview = outcome.preview
                     self.sharePreviewData = outcome.data
@@ -69,6 +76,7 @@ extension AppModel {
                     self.log("[WARN] 下载链 \(index + 1)（\(url.host ?? "")）失败: \(failure.message)")
                 }
             }
+            guard generation == self.shareDownloadGeneration else { return }
             self.shareDownloading = false
             let summary = ShareDownloadChain.failureSummary(attempts: attempts)
             self.shareError = summary
@@ -161,7 +169,9 @@ extension AppModel {
             return
         }
         let data = sharePreviewData
-        guard !data.isEmpty else {
+        // 数据必须与用户看到的预览一致（build61），竞态串包不导入。
+        guard !data.isEmpty,
+              ThemeShareDigest.sha256Hex(of: [UInt8](data)) == approved.sha256.lowercased() else {
             shareError = "分享主题数据已失效，请重新打开链接"
             return
         }
@@ -177,13 +187,11 @@ extension AppModel {
                                                                 existing: existing,
                                                                 date: Date())
                 var destURL = docs.appendingPathComponent(name)
-                var guardCount = 0
-                while fm.fileExists(atPath: destURL.path) && guardCount < 8 {
+                while fm.fileExists(atPath: destURL.path) {
                     name = ThemeFileNaming.uniqueImportFileName(original: approved.fileName,
                                                                 existing: existing.union([name]),
                                                                 date: Date())
                     destURL = docs.appendingPathComponent(name)
-                    guardCount += 1
                 }
                 do {
                     try data.write(to: destURL, options: .atomic)
@@ -209,6 +217,8 @@ extension AppModel {
     }
 
     func dismissSharePreview() {
+        shareDownloadGeneration += 1
+        shareDownloading = false
         sharePreview = nil
         sharePreviewData = Data()
         shareError = nil

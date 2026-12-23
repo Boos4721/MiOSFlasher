@@ -145,6 +145,7 @@ struct LocalThemeFilesToolbarCard: View {
 // MARK: - File row card
 
 struct LocalThemeFileCard: View {
+    @EnvironmentObject private var model: AppModel
     let entry: ThemeFileEntry
     @ObservedObject var thumbnailStore: ThemeThumbnailStore
     let busy: Bool
@@ -169,6 +170,11 @@ struct LocalThemeFileCard: View {
 
     private var uploadBlocked: Bool {
         busy || uploadDisabled || !entry.isValid || validating
+    }
+
+    /// 没连车禁用一键启用（build61），手动上传保持原门槛。
+    private var oneTapBlocked: Bool {
+        uploadBlocked || !model.vehicleConnectedForOneTap
     }
 
     private var thumbnailTaskID: String {
@@ -267,7 +273,7 @@ struct LocalThemeFileCard: View {
                           filled: entry.isValid,
                           compact: true,
                           expand: true,
-                          disabled: uploadBlocked,
+                          disabled: oneTapBlocked,
                           accessibilityLabel: "一键启用 \(entry.displayName)") {
                     onOneTap()
                 }
@@ -384,7 +390,7 @@ struct LocalThemeFileCard: View {
             } label: {
                 Label("一键启用", systemImage: "bolt.fill")
             }
-            .disabled(uploadBlocked)
+            .disabled(oneTapBlocked)
 
             Button {
                 onUpload()

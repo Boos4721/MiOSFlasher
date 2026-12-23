@@ -327,7 +327,7 @@ struct BuiltinThemeCard: View {
                           icon: "bolt.fill",
                           tone: .accent,
                           filled: true,
-                          disabled: model.themeBusy || !hostReady || model.themeConflictReason != nil,
+                          disabled: model.themeBusy || !hostReady || !model.vehicleConnectedForOneTap || model.themeConflictReason != nil,
                           accessibilityLabel: "一键启用 \(theme.title) 内置主题") {
                     model.enableThemeOneTap(builtinTheme: theme)
                 }

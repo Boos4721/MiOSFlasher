@@ -49,6 +49,8 @@ struct ThemeMarketSubmitView: View {
 
     private var canSubmit: Bool {
         !submitting && themeData != nil && previewData != nil
+            && (previewData?.count ?? 0) <= 1_048_576
+            && selectedEntry?.slugSubtitle == slug
             && submission.validationMessage == nil
             && CommunityMarketConfig.isConfigured
     }
@@ -61,6 +63,7 @@ struct ThemeMarketSubmitView: View {
                     VStack(alignment: .leading, spacing: 12) {
                         intro
                         themePicker
+                            .disabled(submitting)
                         if selectedEntry != nil { previewSection }
                         formSection
                         advancedSection
@@ -258,10 +261,19 @@ struct ThemeMarketSubmitView: View {
                 }
                 AppButton(title: "保存高级设置", icon: "checkmark",
                           tone: .secondary, compact: true) {
+                    let trimmed = workerURLText
+                        .trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !trimmed.isEmpty,
+                       CommunityMarketEndpoint.normalizedBaseURL(trimmed) == nil {
+                        // 无效地址不能静默回落官方地址还报已生效。
+                        resultMessage = nil
+                        errorMessage = "Worker 地址无效（须为 https 地址），未保存"
+                        return
+                    }
                     CommunityMarketConfig.storedBaseURLString = workerURLText
-                    CommunityMarketTokenStore.save(manageTokenText)
-                    errorMessage = nil
-                    resultMessage = "已保存，投稿服务地址生效"
+                    let saved = CommunityMarketTokenStore.save(manageTokenText, slug: slug)
+                    errorMessage = saved ? nil : "ownerToken 写钥匙串失败，未保存"
+                    resultMessage = saved ? "已保存，投稿服务地址生效" : nil
                 }
             } else if !CommunityMarketConfig.isConfigured {
                 Text("投稿服务地址被清空且内置地址不可用时，可在高级设置里手动填写 Worker 地址。")
@@ -290,6 +302,12 @@ struct ThemeMarketSubmitView: View {
     private var submitHint: String? {
         if submitting { return nil }
         if selectedEntry == nil { return "先选择一个本地主题" }
+        if let packageSlug = selectedEntry?.slugSubtitle, packageSlug != slug {
+            return "包内 slug「\(packageSlug)」含大写/连字符等非法字符，投稿服务要求 slug 与包内一致，需改包内 slug 后再投"
+        }
+        if let previewData, previewData.count > 1_048_576 {
+            return "预览图超过 1 MiB 上限，无法投稿"
+        }
         if renderingPreview { return "正在渲染预览图…" }
         if previewData == nil { return "预览图未就绪，重新选择主题重试" }
         if let message = submission.validationMessage { return message }
@@ -319,6 +337,11 @@ struct ThemeMarketSubmitView: View {
     private func pickFile(_ url: URL) {
         let entry = AppModel.probeThemeFile(url: url)
         guard entry.isValid else {
+            // 清掉旧选择（build61）：否则报错后仍可误投上一个主题。
+            selectedEntry = nil
+            themeData = nil
+            previewImage = nil
+            previewData = nil
             errorMessage = "所选文件不是有效的 .ntm 主题包：\(entry.failureReason ?? "校验未通过")"
             return
         }
@@ -329,7 +352,26 @@ struct ThemeMarketSubmitView: View {
         selectedEntry = entry
         errorMessage = nil
         resultMessage = nil
-        if name.isEmpty { name = entry.displayName }
+        // 每次切换都刷新名称/作者（build61）：包内标题为名称，
+        // 作者按 slug/文件名匹配市场条目，无匹配回落上次署名；
+        // 不再只在名称为空时填，避免旧主题信息残留。
+        let prefill = ThemeMarketSubmitPrefill.resolve(
+            selectedDisplayName: entry.displayName,
+            selectedSlug: entry.slugSubtitle,
+            selectedFileName: entry.fileName,
+            marketEntries: model.marketIndex?.themes ?? [],
+            rememberedAuthor: UserDefaults.standard.string(
+                forKey: "themeMarket.submitAuthor") ?? "")
+        name = prefill.name
+        author = prefill.author
+        description = prefill.description
+        version = prefill.version
+        // 原创声明针对单个主题，切换后必须重新勾选；
+        // ownerToken 字段跟随新主题 slug 的令牌，不残留旧的。
+        originalDeclared = false
+        manageTokenText = CommunityMarketTokenStore.load(
+            slug: ThemeMarketSubmission.derivedSlug(
+                packageSlug: entry.slugSubtitle, fileName: entry.fileName))
         slug = ThemeMarketSubmission.derivedSlug(
             packageSlug: entry.slugSubtitle, fileName: entry.fileName)
         themeData = nil
@@ -362,6 +404,16 @@ struct ThemeMarketSubmitView: View {
 
     private func submit() {
         guard let entry = selectedEntry, let themeData, let previewData else { return }
+        // 高级设置未点保存也先生效（build61）：粘贴令牌/改地址后
+        // 直接投稿是最自然的操作，不能用旧值投稿吃 409。
+        let trimmedWorker = workerURLText.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmedWorker.isEmpty,
+           CommunityMarketEndpoint.normalizedBaseURL(trimmedWorker) == nil {
+            errorMessage = "Worker 地址无效（须为 https 地址），已取消投稿"
+            return
+        }
+        CommunityMarketConfig.storedBaseURLString = workerURLText
+        CommunityMarketTokenStore.save(manageTokenText, slug: slug)
         submitting = true
         errorMessage = nil
         resultMessage = nil
@@ -374,7 +426,7 @@ struct ThemeMarketSubmitView: View {
             switch outcome {
             case .success(let message):
                 resultMessage = message
-                manageTokenText = CommunityMarketTokenStore.load()
+                manageTokenText = CommunityMarketTokenStore.load(slug: slug)
             case .failure(let failure):
                 errorMessage = failure.message
             }
