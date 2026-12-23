@@ -870,12 +870,12 @@ enum UIDemo {
         let ktm = ThemeFileEntry(
             path: "/demo/Documents/ktm_track_big.ntm",
             fileName: "ktm_track_big.ntm",
-            size: 482_000,
+            size: 495_280,
             modifiedAt: now.addingTimeInterval(-18_000),
             validation: .valid(ThemePackageInfo(title: "KTM 赛道 · 大数字",
                                                 slug: "ktm_track_big",
-                                                size: 482_000,
-                                                fullCrc32: 0x1227_00B0,
+                                                size: 495_280,
+                                                fullCrc32: 0xDADD_07BA,
                                                 flags: NtmFlags(0x1FF))))
         let broken = ThemeFileEntry(
             path: "/demo/Documents/cloud_break_01.ntm",
@@ -886,12 +886,12 @@ enum UIDemo {
         let bmw = ThemeFileEntry(
             path: "/demo/Documents/bmw_id8.ntm",
             fileName: "bmw_id8.ntm",
-            size: 950_664,
+            size: 961_528,
             modifiedAt: now.addingTimeInterval(-172_800),
             validation: .valid(ThemePackageInfo(title: "BMW iDrive 8",
                                                 slug: "bmw_id8",
-                                                size: 950_664,
-                                                fullCrc32: 0xD1DD_E60E,
+                                                size: 961_528,
+                                                fullCrc32: 0x098A_8788,
                                                 flags: NtmFlags(0xCC88_87FF))))
         return [eva, ktm, broken, bmw]
     }
@@ -917,9 +917,9 @@ private final class DemoRpcChannel: RpcChannel {
     private let catalogSeq: UInt32 = 42
     private let maxThemeBytes = 1_048_576
     private let seeds: [Seed] = [
-        Seed(slot: 0, size: 439_936, crc: 0x1A2B_3C4D, slug: "eva_system01", title: "EVA 战术蜂窝"),
-        Seed(slot: 1, size: 482_000, crc: 0x2B3C_4D5E, slug: "ktm_track_big", title: "KTM 赛道·大数字"),
-        Seed(slot: 2, size: 950_664, crc: 0x3C4D_5E6F, slug: "bmw_id8", title: "BMW iDrive 8"),
+        Seed(slot: 0, size: 473_620, crc: 0x1A2B_3C4D, slug: "eva_system01", title: "EVA 战术蜂窝"),
+        Seed(slot: 1, size: 495_280, crc: 0x2B3C_4D5E, slug: "ktm_track_big", title: "KTM 赛道·大数字"),
+        Seed(slot: 2, size: 961_528, crc: 0x3C4D_5E6F, slug: "bmw_id8", title: "BMW iDrive 8"),
         Seed(slot: 3, size: 424_346, crc: 0x4D5E_6F70, slug: "cloud_break_01", title: "苍穹·凌霄 2.0"),
         Seed(slot: 4, size: 861_696, crc: 0x5E6F_7081, slug: "track_race_light_cn", title: "TRACK RACE LIGHT CN"),
         Seed(slot: 5, size: 964_096, crc: 0x6F70_8192, slug: "crimson_glitch", title: "Crimson Glitch 红环故障")

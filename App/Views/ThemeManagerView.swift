@@ -379,7 +379,7 @@ struct ThemeManagerView: View {
                 }
 
                 ListSectionTitle(title: "一键内置主题",
-                                 subtitle: "上传后自动写入空槽位并启用；不会覆盖已有旧槽位",
+                                 subtitle: "上传后自动写入空槽位并启用；不会覆盖已有旧槽位，更新主题前先切回内置或删旧槽位",
                                  icon: "paintbrush.fill")
                     .cardStackRow(top: 12, bottom: 2)
                     .id("theme-builtin")
@@ -645,9 +645,10 @@ struct ThemeTransferCard: View {
                 let unverified = model.themeStage.contains("核验不一致")
                     || model.themeStage.contains("已上传到槽位")
                     || model.themeStage.contains("已上传但未确认")
+                    || model.themeStage.contains("试跑未转正")
                 MessageBanner(tone: unverified ? .warning : .error,
                               message: model.themeStage,
-                              title: unverified ? "主题已上传但未确认启用" : "主题操作未完成",
+                              title: unverified ? "[试跑未转正] 主题已上传但未确认启用" : "主题操作未完成",
                               guidance: guidance)
             } else if model.themeBusy {
                 VStack(alignment: .leading, spacing: 8) {
@@ -684,8 +685,8 @@ struct ThemeTransferCard: View {
         if stage.contains("超过") || stage.contains("上限") {
             return "下一步：请选择不超过车机单包上限的 .ntm 主题包后重试。"
         }
-        if stage.contains("核验不一致") || stage.contains("已上传到槽位") || stage.contains("已上传但未确认") {
-            return "下一步：主题可能已写入槽位但尚未确认启用。点「刷新目录」核对当前槽位并手动启用，或重新点「一键启用」。"
+        if stage.contains("核验不一致") || stage.contains("已上传到槽位") || stage.contains("已上传但未确认") || stage.contains("试跑未转正") {
+            return "下一步：[试跑未转正] 主题可能已写入槽位但尚未确认启用。点「刷新目录」核对当前槽位并手动启用，或重新点「一键启用」。"
         }
         if stage.contains("连接") || stage.contains("16869") || stage.contains("UDP") || stage.contains("TCP") {
             return "下一步：确认已加入车机热点，并在「刷机」页点「测试连通」确认 IP/端口可达；若刚刷完固件，请重新读取 Wi-Fi 参数后再试。"

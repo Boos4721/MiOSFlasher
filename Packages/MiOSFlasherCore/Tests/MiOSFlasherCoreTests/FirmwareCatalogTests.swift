@@ -20,7 +20,7 @@ final class FirmwareCatalogTests: XCTestCase {
     }
 
     func testDownloadURLsAndProxyRewrite() {
-        let entry = FirmwareCatalog.entries[2] // v1.6.2
+        let entry = FirmwareCatalog.entries[3] // v1.6.2
         XCTAssertEqual(entry.downloadURL.absoluteString,
                        "https://github.com/ampm801031-ux/ninebot-tft-miui-firmware/releases/download/v1.6.2/mios-tft_v1.6.2.bin")
         XCTAssertEqual(entry.url(route: .github), entry.downloadURL)

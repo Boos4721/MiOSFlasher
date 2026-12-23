@@ -489,7 +489,7 @@ public final class MthClient {
                                package: NtmPackage,
                                autoActivate: Bool,
                                progress: ProgressHandler?) -> CommitRecoveryResult {
-        progress?(package.totalBytes, package.totalBytes, "提交时链路中断，正在重连并核对槽位 #\(slot)...")
+        progress?(package.totalBytes, package.totalBytes, "提交时链路中断/Poll timed out，正在自动回查目录对账槽位 #\(slot)...")
         let deadline = Date().addingTimeInterval(commitConfirmBudget)
         var reconnects = 0
         var lastCatalogAt: Date?

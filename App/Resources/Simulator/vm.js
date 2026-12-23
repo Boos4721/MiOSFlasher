@@ -969,7 +969,8 @@ class NtmVM {
     if (id === EXT.SYS_FPS) return this.sysFps;
     if (id === EXT.SYS_RENDER_MS) return this.sysRenderMs;
     if (id === EXT.SYS_ROTATE_MS) return this.sysRotateMs;
-    if (id === EXT.SYS_TCS_ON) return this.setVals[4];
+    // v1.6.5：TCS 关闭切 X1/X2（GEAR_ID 5/6）时 EXT164 上报 2（赛道关闭态），显示为关闭而非开启。
+    if (id === EXT.SYS_TCS_ON) { if (this.setVals[4]) return 1; const gid = this.reg[NTM.NR_GEAR_ID]; return (gid === 5 || gid === 6) ? 2 : 0; }
     if (id === EXT.SYS_ABS_ON) return this.setVals[7];
     if (id === EXT.CAST_PHASE) return this.castPhase;
     if (id === EXT.CAST_ERR) return this.castErr;
@@ -1126,7 +1127,7 @@ class NtmVM {
       return (opts && v >= 0 && v < opts.length) ? opts[v] : '' + v;
     }
     if (src === DYN.SYS_SN) return 'DEMO-NTM-150';
-    if (src === DYN.SYS_FW_VER) return 'MiOS 1.6.0';
+    if (src === DYN.SYS_FW_VER) return 'MiOS 1.6.5';
     if (src === DYN.CAST_STATUS) return '待机 / 未投屏';
     if (src === DYN.CAST_DETAIL) return '请在手机九号出行 App 启动导航投屏';
     if (src === DYN.SYS_SUMMARY) {

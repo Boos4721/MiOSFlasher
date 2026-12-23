@@ -6,7 +6,7 @@
 [![Latest Release](https://img.shields.io/github/v/release/Boos4721/MiOSFlasher?label=release)](https://github.com/Boos4721/MiOSFlasher/releases)
 ![Platform](https://img.shields.io/badge/platform-iOS%2015%2B-lightgrey)
 ![Swift](https://img.shields.io/badge/Swift-6-orange)
-![Upstream](https://img.shields.io/badge/upstream%20firmware-v1.6.4-blue)
+![Upstream](https://img.shields.io/badge/upstream%20firmware-v1.6.5-blue)
 [![Theme Market](https://img.shields.io/badge/theme%20market-themes%2F-orange)](themes/README.md)
 [![Web Editor](https://img.shields.io/badge/web%20editor-online-2ea44f)](https://ntm-theme-editor.boos6.workers.dev/)
 
@@ -29,12 +29,13 @@
 - **刷前只读车辆体检**：刷机 / 一键启用主题确认前，只读核对 TFT 版本（2.5.15 硬门槛）、BLE RSSI、已连接 SN 与目标 SN 一致性、当前激活槽位主题、充电状态。只读已验证寄存器，未验证项标记「未验证」且绝不硬阻止；红色仅限硬事实（TFT 版本不符、SN 不一致），黄色警告/未验证需勾选显式确认；逐项结论写入可导出日志。build46 起不再用电量读数拦截刷写，充电中仍警告（详见折叠区「刷前车辆体检」）。
 - **刷机中断守卫**：刷写/主题上传期间关闭自动锁屏，离开页面需二次确认；切后台/锁屏/低电量显示警告横幅并记日志；完成/失败发本地通知（iOS 无法阻止锁屏/来电中断，文案如实说明）。
 - **固件包深度校验**：D2X5 四分区 + MD5 + 结构校验，坏包刷不进去；TFT 版本不对直接拦下。
-- **断点续传 + 提交恢复**：OTA 中断可续、进度单调不回退；主题上传提交阶段断开时自动重连，按 slug/体积/CRC 核对槽位目录，结果分级提示（已写入待启用 / 未写入可重试 / 无法确认），不盲目重传覆盖。
+- **断点续传 + 提交恢复**：OTA 中断可续、进度单调不回退；主题上传提交/切换 Poll timed out 或断开时自动重连回查目录对账，按 slug/体积/CRC 核对槽位目录，结果分级提示（[试跑未转正] 已写入待启用 / 未写入可重试 / 无法确认），不盲目重传覆盖。
 
 ### 主题与主题市场
 - **主题市场**（build44，详见下节）：浏览社区主题，预览后导入或一键刷入；打开自动刷新、多镜像竞速下载（build47）。
 - **一键启用主题**：先过只读车辆体检并显式确认，再自动切内置 → 上传 → 激活新槽位 → 验证，不用手动腾槽位。
 - **本地主题管理**：导入、重命名、分享、删除 `.ntm`，导入即校验；卡片显示模拟器渲染的真实帧预览。内置上游小米澎湃 OS · 光域（置顶）/ EVA / BMW / KTM 主题随固件同步；自制主题不再随包内置，统一从市场获取。
+- **固件级「主题管理」一级菜单**（v1.6.5 固件）：设置左侧第 5 项独立一级菜单，全屏主题列表滚轮浏览、确认才切换；旧主题经「仪表设置 -> 主题管理」同样弹出全屏列表。TCS 关闭切 X1/X2 不再误显开启（EXT164 值 2 = 赛道关闭）；大主题切换内存竞争误报 `status=4` 已由固件修复，坏槽位自动跳过。⚠️ 更新主题前先切回内置或删旧槽位，重新上传不会覆盖正在启用的旧槽位。
 - **/data 容量与残留清理**（v1.6.4 固件）：主题页显示 /data 分区总容量/已用/剩余与 MiOS 占用，可一键清理未被槽位引用的旧 A/B 主题与 `stage.tmp` 残留；旧固件自动降级提示不支持。大主题防碎片原子提交由固件完成，上传大包不再因内存碎片 `COMMIT status=4` 失败。
 - **分享与扫码导入**（详见折叠区）：二维码卡片分享（匿名直链冗余双链或粘贴直链）；扫码/深链导入，SHA-256 不匹配硬拒绝，确认后才导入，绝不自动刷写。
 

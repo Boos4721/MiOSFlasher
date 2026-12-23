@@ -33,7 +33,7 @@ final class ThemeMarketTests: XCTestCase {
         XCTAssertEqual(entry.size, 759_008)
         XCTAssertEqual(entry.sha256, "7c0b752ea60c4418ece1fd033f88887f4925af4495a48aaecfd826fadc10ff54")
         XCTAssertEqual(entry.crc32, "0x1025abc5")
-        XCTAssertEqual(entry.firmware, "1.6.4")
+        XCTAssertEqual(entry.firmware, "1.6.5")
         XCTAssertEqual(entry.fileName, "pure_minimal.ntm")
         let ktm = try XCTUnwrap(index.themes.first(where: { $0.id == "ktm_990" }))
         XCTAssertEqual(ktm.version, "1.0.2")
