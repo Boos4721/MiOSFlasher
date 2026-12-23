@@ -92,4 +92,10 @@ final class FlashLiveActivityPolicyTests: XCTestCase {
         XCTAssertEqual(FlashLiveActivityPolicy.displayDetail(""), "")
         XCTAssertEqual(FlashLiveActivityPolicy.displayDetail("mios-tft_v1.6.5"), "mios-tft_v1.6.5")
     }
+
+    func testTourExportStages() {
+        XCTAssertEqual(FlashLiveActivityPolicy.displayStage("渲染演示视频 · 全屏加速"), "渲染中")
+        XCTAssertEqual(FlashLiveActivityPolicy.displayStage("加载主题"), "加载主题中")
+        XCTAssertEqual(FlashLiveActivityPolicy.displayStage("编码视频"), "编码中")
+    }
 }

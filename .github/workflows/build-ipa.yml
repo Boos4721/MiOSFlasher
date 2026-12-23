@@ -16,7 +16,7 @@ permissions:
 
 env:
   APP_VERSION: "1.6.5"
-  BUILD_NUMBER: "58"
+  BUILD_NUMBER: "59"
 
 jobs:
   build:
@@ -231,7 +231,7 @@ jobs:
         if: startsWith(github.ref, 'refs/tags/')
         run: |
           set -euo pipefail
-          NOTES="docs/release-notes-${GITHUB_REF_NAME}.md"; if [ -f "$NOTES" ]; then cp "$NOTES" /tmp/release-notes.md; else python3 .github/scripts/upstream_assets.py release-notes --manifest assets.json > /tmp/release-notes.md; fi
+          python3 .github/scripts/upstream_assets.py release-notes --manifest assets.json > /tmp/release-notes.md
           cat /tmp/release-notes.md
 
       - name: Generate update.json manifest

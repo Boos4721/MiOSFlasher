@@ -11,6 +11,17 @@ final class TourVideoExporter: ObservableObject {
     @Published private(set) var isExporting = false
     @Published private(set) var outputURL: URL?
     @Published private(set) var errorMessage: String?
+    /// 导出速度/剩余（build59）：帧/秒与预计剩余秒，进度卡与灵动岛共用。
+    @Published private(set) var framesPerSecond: Double = 0
+    @Published private(set) var estimatedRemainingSeconds: Double?
+    private var exportStartedAt: Date?
+    private var dashboardStorage: Data?
+    private var dashboardContext: CGContext?
+    private var lastDashboard: CGImage?
+    private var captionCache: [String: CGImage] = [:]
+    /// 批量渲染帧数（build59）：一次 JS 往返 30 帧，差分区域回传，
+    /// 未变帧复用；下一批预取与当前批编码并行。
+    static let batchSize = 30
 
     private var engine: ThemeSimulatorEngine?
     private var writer: AVAssetWriter?
@@ -45,6 +56,14 @@ final class TourVideoExporter: ObservableObject {
         guard !isExporting else { return }
         isExporting = true
         cancelled = false
+        framesPerSecond = 0
+        estimatedRemainingSeconds = nil
+        exportStartedAt = Date()
+        dashboardStorage = nil; dashboardContext = nil; lastDashboard = nil
+        captionCache = [:]
+        FlashLiveActivityController.shared.start(
+            title: "导出演示视频", stage: "加载主题", progress: 0,
+            detail: themeTitle)
         outputURL = nil
         errorMessage = nil
         let engine = ThemeSimulatorEngine()
@@ -93,8 +112,10 @@ final class TourVideoExporter: ObservableObject {
                 AVVideoWidthKey: TourVideoPlan.width,
                 AVVideoHeightKey: TourVideoPlan.height,
                 AVVideoCompressionPropertiesKey: [
-                    AVVideoAverageBitRateKey: 2_400_000,
-                    AVVideoMaxKeyFrameIntervalKey: 60,
+                    AVVideoAverageBitRateKey: plan.fps >= 60 ? 5_000_000 : 3_500_000,
+                    AVVideoMaxKeyFrameIntervalKey: plan.fps * 2,
+                    AVVideoExpectedSourceFrameRateKey: plan.fps,
+                    AVVideoAllowFrameReorderingKey: true,
                     AVVideoProfileLevelKey: AVVideoProfileLevelH264HighAutoLevel
                 ]
             ]
@@ -129,11 +150,10 @@ final class TourVideoExporter: ObservableObject {
             engine.resetCaptureSession { [weak self] _ in
                 Task { @MainActor in
                     guard let self, !self.cancelled else { return }
-                    self.frameIndexLoop(plan: plan,
-                                        tour: tour,
-                                        engine: engine,
-                                        frame: 0,
-                                        maxFrames: maxFrames)
+                    Task { @MainActor in
+                        await self.batchLoop(plan: plan, tour: tour,
+                                             engine: engine, maxFrames: maxFrames)
+                    }
                 }
             }
         } catch {
@@ -141,127 +161,170 @@ final class TourVideoExporter: ObservableObject {
         }
     }
 
-    private func frameIndexLoop(plan: TourVideoPlan,
-                                tour: PreviewTour,
-                                engine: ThemeSimulatorEngine,
-                                frame: Int,
-                                maxFrames: Int? = nil) {
-        guard !cancelled else {
-            finishCancelled()
-            return
-        }
-        let lastFrame = maxFrames.map { min(plan.frameCount, max(1, $0)) } ?? plan.frameCount
-        guard frame < lastFrame else {
-            finishWriting(plan: plan)
-            return
-        }
-        guard let writerInput = writerInput, let adaptor = adaptor else {
-            fail("视频写入器未就绪")
-            return
-        }
-        // Back-pressure: wait until the writer can accept more samples.
-        if !writerInput.isReadyForMoreMediaData {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.005) { [weak self] in
-                self?.frameIndexLoop(plan: plan, tour: tour, engine: engine, frame: frame, maxFrames: maxFrames)
-            }
-            return
-        }
-        var mutableTour = tour
-        let snapshot = mutableTour.tick(dt: plan.frameInterval) ?? mutableTour.currentState
-            ?? ThemeSimulatorState.cockpitDefault
-        let (telemetryJSON, optionsJSON) = ThemeSimulatorBridge.encodeState(snapshot)
-        engine.captureSessionStep(telemetryJSON: telemetryJSON,
-                                  optionsJSON: optionsJSON,
-                                  frames: 1,
-                                  dt: plan.frameInterval) { [weak self] dataURL in
-            Task { @MainActor in
-                guard let self else { return }
-                guard !self.cancelled else {
-                    self.finishCancelled()
-                    return
-                }
-                guard let dataURL = dataURL,
-                      let pngData = ThemeHealthChecker.decodeDataURL(dataURL),
-                      let image = UIImage(data: pngData),
-                      let buffer = self.makePixelBuffer(from: image, plan: plan, caption: plan.caption(forFrame: frame)) else {
-                    self.fail("第 \(frame) 帧渲染失败")
-                    return
-                }
-                let time = plan.presentationTime(forFrame: frame)
-                if !adaptor.append(buffer, withPresentationTime: time) {
-                    self.fail(self.writer?.error?.localizedDescription ?? "写入帧失败")
-                    return
-                }
-                self.progress?.advanceFrame()
-                self.frameIndexLoop(plan: plan, tour: mutableTour, engine: engine, frame: frame + 1, maxFrames: maxFrames)
-            }
-        }
+    private struct FrameJob {
+        let frame: Int
+        let telemetryJSON: String
+        let optionsJSON: String
+        let caption: String?
     }
 
-    private func makePixelBuffer(from image: UIImage,
-                                 plan: TourVideoPlan,
-                                 caption: String?) -> CVPixelBuffer? {
+    /// build59 流水线：30 帧/批 JS 差分渲染，下一批预取与当前批
+    /// 解码/编码并行；未变帧复用上一帧像素，像素缓冲走 adaptor 池。
+    private func batchLoop(plan: TourVideoPlan, tour: PreviewTour,
+                           engine: ThemeSimulatorEngine, maxFrames: Int?) async {
+        let lastFrame = maxFrames.map { min(plan.frameCount, max(1, $0)) } ?? plan.frameCount
+        var mutableTour = tour
+        func makeJobs(from start: Int) -> [FrameJob] {
+            let end = min(start + Self.batchSize, lastFrame)
+            return (start..<end).map { frame in
+                let snapshot = mutableTour.tick(dt: plan.frameInterval)
+                    ?? mutableTour.currentState ?? ThemeSimulatorState.cockpitDefault
+                let (t, o) = ThemeSimulatorBridge.encodeState(snapshot)
+                return FrameJob(frame: frame, telemetryJSON: t, optionsJSON: o,
+                                caption: plan.caption(forFrame: frame))
+            }
+        }
+        func fetch(_ jobs: [FrameJob]) async -> [String?]? {
+            await withCheckedContinuation { cont in
+                engine.captureSessionBatch(telemetryJSONs: jobs.map(\.telemetryJSON),
+                                           optionsJSONs: jobs.map(\.optionsJSON),
+                                           dt: plan.frameInterval) { cont.resume(returning: $0) }
+            }
+        }
+        var start = 0
+        var pending: Task<(jobs: [FrameJob], payloads: [String?]?), Never>?
+        while start < lastFrame {
+            if cancelled { finishCancelled(); return }
+            let task = pending ?? Task { let j = makeJobs(from: start); return (j, await fetch(j)) }
+            pending = nil
+            let batch = await task.value
+            guard let payloads = batch.payloads, payloads.count == batch.jobs.count else {
+                fail("第 \(start) 帧起批量渲染失败"); return
+            }
+            let next = start + batch.jobs.count
+            if next < lastFrame, !cancelled {
+                pending = Task { let j = makeJobs(from: next); return (j, await fetch(j)) }
+            }
+            for (job, payload) in zip(batch.jobs, payloads) {
+                if cancelled { finishCancelled(); return }
+                let dashboard: CGImage?
+                if let payload { dashboard = applyDashboardDiff(payload) }
+                else { dashboard = lastDashboard }
+                guard let dashboard, let buffer = makeBuffer(plan: plan, dashboard: dashboard, caption: job.caption) else {
+                    fail("第 \(job.frame) 帧渲染失败"); return
+                }
+                while !(writerInput?.isReadyForMoreMediaData ?? false) {
+                    if cancelled { finishCancelled(); return }
+                    try? await Task.sleep(nanoseconds: 2_000_000)
+                }
+                guard adaptor?.append(buffer, withPresentationTime: plan.presentationTime(forFrame: job.frame)) == true else {
+                    fail(writer?.error?.localizedDescription ?? "写入帧失败"); return
+                }
+                progress?.advanceFrame()
+            }
+            updateSpeedAndIsland(plan: plan)
+            start = next
+        }
+        finishWriting(plan: plan)
+    }
+
+    private func updateSpeedAndIsland(plan: TourVideoPlan) {
+        guard let progress, let started = exportStartedAt else { return }
+        let elapsed = max(0.001, Date().timeIntervalSince(started))
+        framesPerSecond = Double(progress.completedFrames) / elapsed
+        let remaining = max(0, plan.frameCount - progress.completedFrames)
+        estimatedRemainingSeconds = framesPerSecond > 0 ? Double(remaining) / framesPerSecond : nil
+        let eta = estimatedRemainingSeconds.map { "剩余约 \(Int($0.rounded(.up)))秒" } ?? ""
+        FlashLiveActivityController.shared.update(
+            stage: "渲染演示视频 · \(progress.currentSceneTitle)",
+            progress: progress.fraction,
+            detail: "\(progress.completedFrames)/\(plan.frameCount)帧 \(eta)")
+    }
+
+    /// JS 差分区域 "x,y,w,h,base64png" 应用到持久仪表缓冲（同路测合成）。
+    private func applyDashboardDiff(_ payload: String) -> CGImage? {
+        let parts = payload.split(separator: ",", maxSplits: 4, omittingEmptySubsequences: false)
+        guard parts.count == 5, let x = Int(parts[0]), let y = Int(parts[1]),
+              let w = Int(parts[2]), let h = Int(parts[3]), w > 0, h > 0,
+              let png = Data(base64Encoded: String(parts[4])),
+              let src = CGImageSourceCreateWithData(png as CFData, nil),
+              let region = CGImageSourceCreateImageAtIndex(src, 0, nil) else { return nil }
+        if dashboardContext == nil {
+            var storage = Data(count: TourVideoPlan.width * TourVideoPlan.height * 4)
+            let ctx = storage.withUnsafeMutableBytes { raw in
+                CGContext(data: raw.baseAddress, width: TourVideoPlan.width,
+                          height: TourVideoPlan.height, bitsPerComponent: 8,
+                          bytesPerRow: TourVideoPlan.width * 4,
+                          space: CGColorSpaceCreateDeviceRGB(),
+                          bitmapInfo: CGImageAlphaInfo.noneSkipFirst.rawValue
+                            | CGBitmapInfo.byteOrder32Little.rawValue)
+            }
+            guard let ctx else { return nil }
+            ctx.interpolationQuality = .none
+            dashboardStorage = storage; dashboardContext = ctx
+        }
+        guard let ctx = dashboardContext else { return nil }
+        ctx.draw(region, in: CGRect(x: x, y: TourVideoPlan.height - y - h, width: w, height: h))
+        lastDashboard = ctx.makeImage()
+        return lastDashboard
+    }
+
+    private func makeBuffer(plan: TourVideoPlan, dashboard: CGImage, caption: String?) -> CVPixelBuffer? {
         var buffer: CVPixelBuffer?
-        let attributes: [String: Any] = [
-            kCVPixelBufferCGImageCompatibilityKey as String: true,
-            kCVPixelBufferCGBitmapContextCompatibilityKey as String: true
-        ]
-        let status = CVPixelBufferCreate(kCFAllocatorDefault,
-                                         TourVideoPlan.width,
-                                         TourVideoPlan.height,
-                                         kCVPixelFormatType_32BGRA,
-                                         attributes as CFDictionary,
-                                         &buffer)
-        guard status == kCVReturnSuccess, let pixelBuffer = buffer else { return nil }
+        if let pool = adaptor?.pixelBufferPool,
+           CVPixelBufferPoolCreatePixelBuffer(kCFAllocatorDefault, pool, &buffer) != kCVReturnSuccess {
+            buffer = nil
+        }
+        if buffer == nil {
+            let attrs: [String: Any] = [
+                kCVPixelBufferCGImageCompatibilityKey as String: true,
+                kCVPixelBufferCGBitmapContextCompatibilityKey as String: true]
+            guard CVPixelBufferCreate(kCFAllocatorDefault, TourVideoPlan.width,
+                                      TourVideoPlan.height, kCVPixelFormatType_32BGRA,
+                                      attrs as CFDictionary, &buffer) == kCVReturnSuccess else { return nil }
+        }
+        guard let pixelBuffer = buffer else { return nil }
         CVPixelBufferLockBaseAddress(pixelBuffer, [])
         defer { CVPixelBufferUnlockBaseAddress(pixelBuffer, []) }
-        guard let context = CGContext(data: CVPixelBufferGetBaseAddress(pixelBuffer),
-                                      width: TourVideoPlan.width,
-                                      height: TourVideoPlan.height,
-                                      bitsPerComponent: 8,
-                                      bytesPerRow: CVPixelBufferGetBytesPerRow(pixelBuffer),
-                                      space: CGColorSpaceCreateDeviceRGB(),
-                                      bitmapInfo: CGImageAlphaInfo.noneSkipFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue
-        ) else { return nil }
-        let rect = CGRect(x: 0, y: 0, width: CGFloat(TourVideoPlan.width), height: CGFloat(TourVideoPlan.height))
-        context.setFillColor(UIColor.black.cgColor)
-        context.fill(rect)
-        if let cgImage = image.cgImage {
-            context.draw(cgImage, in: rect)
-        }
-        if let caption = caption, plan.includeCaptions {
-            drawCaption(caption, in: context)
+        guard let context = CGContext(
+            data: CVPixelBufferGetBaseAddress(pixelBuffer),
+            width: TourVideoPlan.width, height: TourVideoPlan.height,
+            bitsPerComponent: 8, bytesPerRow: CVPixelBufferGetBytesPerRow(pixelBuffer),
+            space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.noneSkipFirst.rawValue
+                | CGBitmapInfo.byteOrder32Little.rawValue) else { return nil }
+        context.interpolationQuality = .none
+        let rect = CGRect(x: 0, y: 0, width: TourVideoPlan.width, height: TourVideoPlan.height)
+        context.draw(dashboard, in: rect)
+        if let caption, plan.includeCaptions, let overlay = captionOverlay(caption) {
+            context.draw(overlay, in: rect)
         }
         return pixelBuffer
     }
 
-    private func drawCaption(_ caption: String, in context: CGContext) {
-        let videoWidth = CGFloat(TourVideoPlan.width)
-        let videoHeight = CGFloat(TourVideoPlan.height)
-        let uiImage = UIGraphicsImageRenderer(size: CGSize(width: videoWidth,
-                                                           height: videoHeight)).image { ctx in
-            let paragraph = NSMutableParagraphStyle()
-            paragraph.alignment = .left
+    private func captionOverlay(_ caption: String) -> CGImage? {
+        if let cached = captionCache[caption] { return cached }
+        let size = CGSize(width: TourVideoPlan.width, height: TourVideoPlan.height)
+        let image = UIGraphicsImageRenderer(size: size).image { ctx in
             let attrs: [NSAttributedString.Key: Any] = [
                 .font: UIFont.systemFont(ofSize: 20, weight: .bold),
-                .foregroundColor: UIColor.white,
-                .paragraphStyle: paragraph
-            ]
+                .foregroundColor: UIColor.white]
             let text = caption as NSString
-            let size = text.size(withAttributes: attrs)
-            let box = CGRect(x: 16, y: videoHeight - size.height - 28,
-                             width: size.width + 24, height: size.height + 12)
+            let textSize = text.size(withAttributes: attrs)
+            let box = CGRect(x: 16, y: size.height - textSize.height - 28,
+                             width: textSize.width + 24, height: textSize.height + 12)
             UIColor.black.withAlphaComponent(0.62).setFill()
             UIBezierPath(roundedRect: box, cornerRadius: 8).fill()
             text.draw(at: CGPoint(x: box.minX + 12, y: box.minY + 6), withAttributes: attrs)
         }
-        if let overlay = uiImage.cgImage {
-            context.draw(overlay, in: CGRect(x: 0, y: 0, width: videoWidth, height: videoHeight))
-        }
+        captionCache[caption] = image.cgImage
+        return image.cgImage
     }
 
     private func finishWriting(plan: TourVideoPlan) {
         guard let writer = writer, let input = writerInput else { return }
+        FlashLiveActivityController.shared.update(
+            stage: "编码视频", progress: 0.99, detail: "正在封装 MP4")
         input.markAsFinished()
         let url = writer.outputURL
         writer.finishWriting { [weak self] in
@@ -270,6 +333,8 @@ final class TourVideoExporter: ObservableObject {
                 if writer.status == .completed {
                     self.outputURL = url
                     self.isExporting = false
+                    FlashLiveActivityController.shared.finish(
+                        success: true, detail: url.lastPathComponent)
                     self.writer = nil
                     self.writerInput = nil
                     self.adaptor = nil
@@ -288,6 +353,8 @@ final class TourVideoExporter: ObservableObject {
         adaptor = nil
         isExporting = false
         errorMessage = nil
+        FlashLiveActivityController.shared.finish(
+            success: false, detail: "导出已取消", cancelled: true)
     }
 
     private func fail(_ message: String) {
@@ -298,6 +365,7 @@ final class TourVideoExporter: ObservableObject {
         adaptor = nil
         isExporting = false
         errorMessage = message
+        FlashLiveActivityController.shared.finish(success: false, detail: message)
     }
 
     /// Remove a previous temp export once the share sheet has taken it.

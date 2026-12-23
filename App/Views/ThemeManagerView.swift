@@ -337,7 +337,8 @@ struct ThemeManagerView: View {
                     DataCapacityCard(stat: model.dataStat,
                                      unsupported: model.dataStatUnsupported,
                                      busy: model.themeBusy || !hasHost || model.themeConflictReason != nil,
-                                     onClean: { showCleanOrphansConfirm = true })
+                                     onClean: { showCleanOrphansConfirm = true },
+                                     onBrowse: { model.openDataFileManager() })
                         .cardStackRow()
 
                     if filteredSlots.isEmpty {
@@ -742,6 +743,7 @@ private struct DataCapacityCard: View {
     let unsupported: Bool
     let busy: Bool
     var onClean: () -> Void
+    var onBrowse: () -> Void = {}
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -790,6 +792,11 @@ private struct DataCapacityCard: View {
                 Text("刷新主题目录后显示容量。")
                     .font(.caption)
                     .foregroundColor(Palette.textSecondary)
+            }
+            AppButton(title: "文件管理（浏览 /data）", icon: "folder.fill",
+                      tone: .secondary, compact: true, expand: false,
+                      disabled: busy) {
+                onBrowse()
             }
         }
         .padding(14)

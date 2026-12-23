@@ -457,6 +457,17 @@ enum UIDemo {
         // 演示降级条目从目录派生（首个降级版本），不写死版本号字面量。
         let demoDowngrade = FirmwareCatalog.entries.first(where: { $0.isDowngrade })
         switch ProcessInfo.processInfo.environment["MIOS_UI_DEMO_STATE"] {
+        case "selfcheck":
+            model.showConnectionSelfCheck = true
+        case "datafiles":
+            model.dataFileEntries = [
+                .init(name: "slot_0", path: "/data/mios/slot_0", size: 0, isDirectory: true),
+                .init(name: "slot_1", path: "/data/mios/slot_1", size: 0, isDirectory: true),
+                .init(name: "stage.tmp", path: "/data/mios/stage.tmp", size: 912_272, isDirectory: false),
+                .init(name: "pure_island-165b.ntm", path: "/data/mios/pure_island-165b.ntm", size: 912_272, isDirectory: false),
+                .init(name: "config.json", path: "/data/mios/config.json", size: 1_024, isDirectory: false),
+            ]
+            model.showDataFileManager = true
         case "firmware_downloading":
             model.firmwareDownloadState = .downloading(tag: demoDowngrade?.tag ?? "",
                                                        route: .ghProxyCom,

@@ -215,6 +215,8 @@ final class AppModel: ObservableObject {
     @Published var scanning = false
     @Published var showAllDevices = false
     @Published var bluetoothReady = false
+    /// 最近一次系统蓝牙状态（连接自查用，区分未开启/未授权/重置中）。
+    @Published var bluetoothManagerState: CBManagerState = .unknown
     @Published var statusText = "未连接车辆"
     @Published var statusColor = Palette.muted
     @Published var identity: VehicleIdentity?
@@ -265,6 +267,19 @@ final class AppModel: ObservableObject {
     /// /data 分区容量（FS_STAT）；旧固件不支持时为 nil 且 dataStatUnsupported=true。
     @Published var dataStat: MthClient.FsStat?
     @Published var dataStatUnsupported = false
+    /// build59 连接自查向导状态。
+    @Published var showConnectionSelfCheck = false
+    @Published var connectionSelfCheckItems: [ConnectionSelfCheck.Item] = []
+    @Published var connectionSelfCheckRunning = false
+    @Published var connectionSelfCheckCheckedAt: Date?
+    /// build59 /data 文件管理器状态（FS_LIST/FS_DELETE）。
+    @Published var showDataFileManager = false
+    @Published var dataFilePath = "/data/mios"
+    @Published var dataFileEntries: [MthClient.FsEntry] = []
+    @Published var dataFileLoading = false
+    @Published var dataFileError: String?
+    @Published var dataFileUnsupported = false
+    @Published var dataFileNotice: String?
     @Published var themeStage = "主题传输状态: 待命" { didSet { syncLiveActivity() } }
     @Published var themeProgress: Double = 0 { didSet { syncLiveActivity() } }
     @Published var themeBusy = false
@@ -517,6 +532,7 @@ final class AppModel: ObservableObject {
         session.onBluetoothState = { [weak self] state in
             Task { @MainActor in
                 self?.bluetoothReady = (state == .poweredOn)
+                self?.bluetoothManagerState = state
                 self?.log("蓝牙状态: \(AppModel.describe(state))")
             }
         }
@@ -996,19 +1012,19 @@ final class AppModel: ObservableObject {
     }
 
     @discardableResult
-    private func beginOperation(_ target: OperationState) -> Bool {
+    func beginOperation(_ target: OperationState) -> Bool {
         guard gate.begin(target) else { return false }
         operation = target
         return true
     }
 
-    private func endOperation(_ target: OperationState) {
+    func endOperation(_ target: OperationState) {
         gate.end(target)
         operation = gate.current
     }
 
     @discardableResult
-    private func rejectOperation(_ target: OperationState, action: String) -> String {
+    func rejectOperation(_ target: OperationState, action: String) -> String {
         let reason = conflictReason(for: target)
             ?? (gate.current == target ? "\(operationTitle(target))正在进行中，请稍候" : "当前无法执行\(action)")
         log("[ERR] \(reason)")

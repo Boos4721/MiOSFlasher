@@ -112,6 +112,7 @@ private struct LockScreenView: View {
 private func iconName(_ state: FlashActivityAttributes.ContentState) -> String {
     if state.failed { return "exclamationmark.triangle.fill" }
     if state.finished { return "checkmark.circle.fill" }
+    if state.title.contains("视频") { return "video.fill" }
     return state.title.contains("主题") ? "paintpalette.fill" : "bolt.horizontal.circle.fill"
 }
 

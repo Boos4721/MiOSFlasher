@@ -25,7 +25,7 @@ final class FlashLiveActivityController {
     private var backgroundTask: UIBackgroundTaskIdentifier = .invalid
     private var lastSnapshot: FlashLiveActivityPolicy.Snapshot?
     private var lastSentAt: Date?
-    private var currentOperation: FlashGuard.Operation?
+    private var currentTitle: String?
 
     #if canImport(ActivityKit)
     private var activity: Any? // Activity<FlashActivityAttributes>, iOS 16.1+
@@ -33,17 +33,22 @@ final class FlashLiveActivityController {
 
     private init() {}
 
-    var isRunning: Bool { currentOperation != nil }
+    var isRunning: Bool { currentTitle != nil }
 
     // MARK: - Lifecycle
 
     func start(operation: FlashGuard.Operation, stage: String, progress: Double, detail: String) {
-        currentOperation = operation
+        start(title: operation.title, stage: stage, progress: progress, detail: detail)
+    }
+
+    /// 通用入口（build59 演示视频导出等）：标题即灵动岛标题。
+    func start(title: String, stage: String, progress: Double, detail: String) {
+        currentTitle = title
         lastSnapshot = nil
         lastSentAt = nil
         beginBackgroundTask()
         let snapshot = FlashLiveActivityPolicy.Snapshot(
-            title: operation.title,
+            title: title,
             stage: FlashLiveActivityPolicy.displayStage(stage),
             progress: progress,
             detail: FlashLiveActivityPolicy.displayDetail(detail))
@@ -52,30 +57,30 @@ final class FlashLiveActivityController {
     }
 
     func update(stage: String, progress: Double, detail: String) {
-        guard let operation = currentOperation else { return }
+        guard let title = currentTitle else { return }
         let snapshot = FlashLiveActivityPolicy.Snapshot(
-            title: operation.title,
+            title: title,
             stage: FlashLiveActivityPolicy.displayStage(stage),
             progress: progress,
             detail: FlashLiveActivityPolicy.displayDetail(detail))
         publish(snapshot, force: false)
     }
 
-    func finish(success: Bool, detail: String) {
-        guard let operation = currentOperation else {
+    func finish(success: Bool, detail: String, cancelled: Bool = false) {
+        guard let title = currentTitle else {
             endBackgroundTask()
             return
         }
         let snapshot = FlashLiveActivityPolicy.Snapshot(
-            title: operation.title,
-            stage: success ? "已完成" : "失败",
+            title: title,
+            stage: cancelled ? "已取消" : (success ? "已完成" : "失败"),
             progress: success ? 1 : (lastSnapshot?.progress ?? 0),
             detail: FlashLiveActivityPolicy.displayDetail(detail),
             finished: success,
             failed: !success)
         publish(snapshot, force: true)
         endActivity(final: snapshot)
-        currentOperation = nil
+        currentTitle = nil
         endBackgroundTask()
     }
 
@@ -103,7 +108,7 @@ final class FlashLiveActivityController {
         do {
             let content = ActivityContent(state: state, staleDate: nil)
             activity = try Activity.request(attributes: attributes, content: content)
-            onLog?("[灵动岛] Live Activity 已启动: \(snapshot.title)（后台刷写进度显示在灵动岛/锁屏）")
+            onLog?("[灵动岛] Live Activity 已启动: \(snapshot.title)（进度显示在灵动岛/锁屏）")
         } catch {
             onLog?("[灵动岛] Live Activity 启动失败: \(error.localizedDescription)（不影响刷写）")
         }
@@ -152,14 +157,14 @@ final class FlashLiveActivityController {
     private func beginBackgroundTask() {
         guard backgroundTask == .invalid else { return }
         backgroundTask = UIApplication.shared.beginBackgroundTask(
-            withName: "MiOSFlasher.flash") { [weak self] in
+            withName: "MiOSFlasher.liveActivity") { [weak self] in
             Task { @MainActor in
-                self?.onLog?("[后台] 系统后台时间到期，App 可能被挂起；请回到前台继续刷写")
+                self?.onLog?("[后台] 系统后台时间到期，App 可能被挂起；请回到前台继续")
                 self?.endBackgroundTask()
             }
         }
         if backgroundTask != .invalid {
-            onLog?("[后台] 已申请后台运行时间，切后台/锁屏后刷写继续（灵动岛显示进度）")
+            onLog?("[后台] 已申请后台运行时间，切后台/锁屏后继续（灵动岛显示进度）")
         }
     }
 

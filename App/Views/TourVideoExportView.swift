@@ -59,9 +59,8 @@ struct TourVideoExportView: View {
                 .padding(.bottom, 12)
             }
         }
-        .onDisappear {
-            if exporter.isExporting { exporter.cancel() }
-        }
+        // build59：切后台/锁屏不取消，灵动岛显示进度（后台时间有限）；
+        // 只有点「取消导出」或「关闭」才取消。
         .sheet(item: $shareItem) { item in
             ShareSheet(items: [item.url])
         }
@@ -136,7 +135,7 @@ struct TourVideoExportView: View {
                 }
             }
             .accessibilityIdentifier("tour-export-plan-summary")
-            Text("导出在本地离线完成，不会连接车辆或网络；完成前可随时取消并清理临时文件。")
+            Text("导出在本地离线完成，不会连接车辆或网络；批量渲染提速，切后台/锁屏灵动岛看进度，完成前可随时取消。")
                 .font(.caption2)
                 .foregroundColor(Palette.muted)
                 .fixedSize(horizontal: false, vertical: true)
@@ -221,7 +220,11 @@ struct TourVideoExportView: View {
             }
             ProgressView(value: progress.fraction)
                 .tint(Palette.toneA)
-            Text("当前场景：\(progress.currentSceneTitle)")
+            Text("当前场景：\(progress.currentSceneTitle)"
+                 + (exporter.framesPerSecond > 0
+                    ? " · \(Int(exporter.framesPerSecond.rounded())) 帧/秒" : "")
+                 + (exporter.estimatedRemainingSeconds.map {
+                        " · 剩余约 \(Int($0.rounded(.up))) 秒" } ?? ""))
                 .font(.caption)
                 .foregroundColor(Palette.textSecondary)
             AppButton(title: "取消导出", icon: "stop.circle", tone: .danger, compact: true, expand: false) {

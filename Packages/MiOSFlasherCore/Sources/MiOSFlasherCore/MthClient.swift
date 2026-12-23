@@ -86,6 +86,10 @@ public final class MthClient {
         public let isDirectory: Bool
         public let tag: Int
         public var id: String { path }
+        public init(name: String, path: String, size: Int, isDirectory: Bool, tag: Int = 0) {
+            self.name = name; self.path = path; self.size = size
+            self.isDirectory = isDirectory; self.tag = tag
+        }
     }
 
     public struct SelectResult: Sendable {

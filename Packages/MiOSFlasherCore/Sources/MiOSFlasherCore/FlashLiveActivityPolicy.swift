@@ -88,6 +88,9 @@ public enum FlashLiveActivityPolicy {
             ("COMMIT", "提交中"),
             ("提交", "提交中"),
             ("待命", "准备中"),
+            ("渲染演示视频", "渲染中"),
+            ("加载主题", "加载主题中"),
+            ("编码视频", "编码中"),
         ]
         for (needle, label) in mapped where text.contains(needle) {
             return label

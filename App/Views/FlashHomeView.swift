@@ -564,6 +564,14 @@ struct ConnectionCard: View {
                 .font(.caption)
                 .foregroundColor(Palette.textSecondary)
                 .fixedSize(horizontal: false, vertical: true)
+
+            AppButton(title: "连接自查", icon: "checklist", tone: .secondary) {
+                model.openConnectionSelfCheck()
+            }
+            Text("连不上时先自查：蓝牙/定位/本地网络权限、热点加入状态、16869 可达性、已记住车辆与配对密钥，逐项给出原因和一键修复。")
+                .font(.caption)
+                .foregroundColor(Palette.textSecondary)
+                .fixedSize(horizontal: false, vertical: true)
         }
         .confirmationDialog("清除本机保存的全部配对密钥？清除后需要重新临时配对（按车把键）。",
                             isPresented: $confirmClearKeys, titleVisibility: .visible) {

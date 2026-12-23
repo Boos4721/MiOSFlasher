@@ -122,6 +122,14 @@ struct ContentView: View {
             VehicleStatusView(onGoConnect: { selectedTab = .flash })
                 .appSheetPresentation()
         }
+        .sheet(isPresented: $model.showConnectionSelfCheck) {
+            ConnectionSelfCheckView()
+                .appSheetPresentation()
+        }
+        .sheet(isPresented: $model.showDataFileManager) {
+            DataFileManagerView()
+                .appSheetPresentation()
+        }
         .sheet(item: $model.tourExportRequest) { request in
             TourVideoExportView(themeName: request.themeName,
                                 themeData: request.data,

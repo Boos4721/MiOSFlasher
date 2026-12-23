@@ -10,7 +10,7 @@
 [![Theme Market](https://img.shields.io/badge/theme%20market-themes%2F-orange)](themes/README.md)
 [![Web Editor](https://img.shields.io/badge/web%20editor-online-2ea44f)](https://ntm-theme-editor.boos6.workers.dev/)
 
-把 Android 版 MiOS Flasher（`com.mios.flasher`）**完整逆向后重写为 Swift / SwiftUI**：BLE Encryption2 认证、固件 OTA、NTM 主题管理与原实现逐字节一致，云端自动编译产出可自签 IPA。在此之上增加了**主题市场、只读车况页、路测数据看板、带通知场景的主题模拟器**，以及配套的[网页主题编辑器](https://ntm-theme-editor.boos6.workers.dev/)。
+把 Android 版 MiOS Flasher（`com.mios.flasher`）**完整逆向后重写为 Swift / SwiftUI**：BLE Encryption2 认证、固件 OTA、NTM 主题管理与原实现逐字节一致，云端 CI 自动编译/测试并发布可自签 IPA（Mac 直传脚本为补充发布方式）。在此之上增加了**主题市场、只读车况页、路测数据看板、带通知场景的主题模拟器**，以及配套的[网页主题编辑器](https://ntm-theme-editor.boos6.workers.dev/)。
 
 | 简约 · Pure Minimal（市场） | ktm_990（市场） |
 | --- | --- |
@@ -58,7 +58,7 @@
 - 配对密钥存 **Keychain**；瞬时失败不误删，只有确认失效才清除。
 - **日夜主题**：跟随系统 / 浅色 / 深色三档，EVA 橙 + NERV 青双色体系。
 - **应用内更新检查**：每次启动自动检查 Releases（可关），优先读 `update.json` 清单，多线路回退，摘要不一致硬拒绝；IPA 仍需自签。
-- **自动同步上游**：CI 每天检查上游固件新版，自动同步固件与主题、跑全量测试、发布新 Release。
+- **自动同步上游**：CI 每天检查上游固件新版，自动同步固件与主题、跑全量测试、发布新 Release；Mac 直传脚本为补充（见「自己编译与发布」）。
 - **日志可导出**：脱敏日志一键导出 `.txt` 分享（含刷前体检逐项结论）。
 
 ---
@@ -93,7 +93,7 @@ App「主题」页内置市场，数据托管在本仓库 [`themes/`](themes/REA
 | `…-unsigned.ipa` | 未签名，适合 TrollStore 或自签工具 |
 | `…-adhoc-hotspot.ipa` | 带 HotspotConfiguration entitlement，**一键加入车机热点需要这个**（且需付费开发者账号签名，见下） |
 
-安装任选其一：**Sideloadly / AltStore / SideStore** 导入自签；**TrollStore** 直接装 unsigned 包；有开发者证书则用 Xcode 打开工程选自己的 Team 编译，或 `codesign` 后 `ios-deploy`。未签名包不能直接双击安装（iOS 签名机制决定）；免费 Apple ID 自签 7 天过期，需定期重签。Release 说明会标注对应上游固件版本与资产 SHA-256。
+安装任选其一：**Sideloadly / AltStore / SideStore** 导入自签；**TrollStore** 直接装 unsigned 包；有开发者证书则用 Xcode 打开工程选自己的 Team 编译，或 `codesign` 后 `ios-deploy`。未签名包不能直接双击安装（iOS 签名机制决定）；免费 Apple ID 自签 7 天过期，需定期重签。两个 IPA 的大小与 SHA-256 见该 Release 的 `update.json`。
 
 ### 一键热点与签名（重要）
 
@@ -127,7 +127,7 @@ App「主题」页内置市场，数据托管在本仓库 [`themes/`](themes/REA
 
 ## 📜 免责声明
 
-本项目是对公开 APK 的协议级互操作实现，不含任何厂商私有密钥或后端服务。刷机、改主题可能造成仪表无法启动或车辆功能异常，风险自负；请勿在行车状态下操作（主题服务本身也有行车锁）。原 Android 项目与固件版权归其作者所有；Release 中的固件与主题资产来自上游对应版本的 Release，版本号与哈希见各 Release 说明。
+本项目是对公开 APK 的协议级互操作实现，不含任何厂商私有密钥或后端服务。刷机、改主题可能造成仪表无法启动或车辆功能异常，风险自负；请勿在行车状态下操作（主题服务本身也有行车锁）。原 Android 项目与固件版权归其作者所有；Release 中的固件与主题资产来自上游对应版本的 Release，版本号与哈希见仓库根目录 `assets.json`。
 
 ## ❤️ 赞赏支持
 
@@ -315,7 +315,7 @@ App「主题」页内置市场，数据托管在本仓库 [`themes/`](themes/REA
 - 清单提供摘要 → 下载后 SHA-256 **强制校验**，不一致拒绝保存并自动尝试下一线路；全部失败提示切换线路重试。清单与 API 均无摘要 → 进入「无法校验完整性」确认态，须用户二次选择「仍然保留（自行承担风险）」或「删除未校验文件」，绝不静默通过，未确认前不提供分享入口。
 - `minBuild > 0` 时低于该 build 的客户端强制更新；`forceUpdate=true` 等价于强制到该 Release 的 versionCode；`minVersionName`/`minVersionBuild` 是远程最低版本（版本感知：1.6.2 build48 低于最低 1.6.3 build4 也强制，只比 build 会漏判）；与 Release 说明中的 `min-build:` / `min-version:` / `[force]` 取较大值。
 - 当前强制策略（build56 起）：只有低于防倒卖公告引入版 **1.6.3 build3** 的客户端强制更新，更新的版本只提示普通更新。Release 说明写 `min-version: 1.6.3-build3`（版本感知客户端，1.6.3 build4 起）+ `min-build: 50`（只比 build 号的旧客户端：1.6.2 build49 及更早、1.6.3 build1-3，50 为过渡编号门槛），不写 `[force]`；update.json 对应 `forceUpdate=false`、`minVersionName/minVersionBuild=1.6.3/3`、`minBuild=50`。
-- CI：tag 构建生成 Release 说明后由 `.github/scripts/update_manifest.py generate` 计算两个 IPA 的 SHA-256/大小并生成 `update.json`，随 IPA 一起上传（说明文件优先 `docs/release-notes-<tag>.md`，否则上游脚本生成的说明与资产哈希表）。
+- 发布：CI tag 构建生成 Release 并上传两个 IPA 与 `update.json`；维护者也可用 Mac 上 `scripts/release-mac.py` 直传补充发布（CI runner 排队时），脚本调用 `.github/scripts/update_manifest.py generate` 计算两个 IPA 的 SHA-256/大小生成 `update.json`，与 IPA 一起上传并在发布后核实（用法见「自己编译与发布」）。
 - 历史 Release 回填：Actions 手动运行 `Build IPA`，`backfill_tag` 填已有 tag（如 `v1.6.2-build31`）；`backfill_update_manifest` 只下载该 Release 现有 IPA、计算 SHA-256、生成 `update.json` 并仅替换同名资产（已存在先删再传），不触碰已有 IPA，可安全重复执行。
 
 ### 强制更新标记（Release 说明约定）
@@ -330,18 +330,18 @@ App「主题」页内置市场，数据托管在本仓库 [`themes/`](themes/REA
 
 1. `sync-upstream` 工作流每天检查上游最新 Release；
 2. 发现新版本 → 下载 APK → 提取 `assets/` 中的固件与三套主题 → 计算 SHA-256 更新清单；
-3. 跑全量协议测试（含新固件校验用例，**任何失败或跳过都会中止发布**并开 Issue）；
-4. 测试全绿 → 提交、打 tag `v<上游版本>-build<N>` → 构建两个 IPA 与 `update.json` → 发布 Release，说明中附上游版本与资产哈希表。
+3. 跑全量协议测试（含新固件校验用例，**任何失败或跳过都会中止同步**并开 Issue）；
+4. 测试全绿 → 提交 `assets.json`、打 tag `v<上游版本>-build<N>` → 构建两个 IPA 与 `update.json` → 发布 Release，说明中附上游版本与资产哈希表（Mac 直传为补充，见「自己编译与发布」）。
 
-仓库 Git 历史**不包含**第三方固件/主题二进制；CI 构建时临时从上游下载并打入 IPA。也可以按「自己编译」用本地资产构建。
+仓库 Git 历史**不包含**第三方固件/主题二进制；CI 构建时临时从上游下载并打入 IPA。也可以按「自己编译与发布」用本地资产构建。
 
 </details>
 
 <details>
-<summary><b>🛠 自己编译</b></summary>
+<summary><b>🛠 自己编译与发布</b></summary>
 
 ### 云端（推荐）
-Fork 本仓库后，在 Actions 里手动运行 `Build IPA`，或推送到 `main` / 打 `v*` tag 自动构建。产物即上面两个 IPA。
+Fork 本仓库后，在 Actions 里手动运行 `Build IPA`，或推送到 `main` / 打 `v*` tag 自动构建。CI 做构建、协议测试，tag 构建发布 Release，产物即上面两个 IPA。
 
 ### 本地
 ```bash
@@ -360,6 +360,23 @@ cd Packages/MiOSFlasherCore
 swift test
 ```
 
+### 发布补充（维护者，Mac 直传）
+本地构建出两个 IPA 后（adhoc 放 `adhoc<build>/`、unsigned 放 `out<build>/`，或用 `--adhoc` / `--unsigned` 显式指定），一键直传：
+
+```bash
+# 先 dry-run 看计划（不调用 gh、不发布）
+python3 scripts/release-mac.py --version <版本> --build <build> \
+    --changelog "MiOSFlasher v<版本> build<build>：<本次变更>" --dry-run
+# 确认无误后去掉 --dry-run 正式发布
+python3 scripts/release-mac.py --version <版本> --build <build> \
+    --changelog "MiOSFlasher v<版本> build<build>：<本次变更>"
+```
+
+- 脚本自动生成 Release 说明（首行防倒卖文案 + `min-build: 50` + `min-version: 1.6.3-build3`，不写 `[force]`）与 `update.json`（复用 `.github/scripts/update_manifest.py`，落盘 `out<build>/update.json`），用已登录的 `gh` 创建/补传 Release（tag `v<版本>-build<build>`，资产为 adhoc-hotspot、unsigned、`update.json` 三件）。
+- **幂等**：Release 已存在时不重复创建，只补传缺失/大小不一致的资产并同步标题/说明；重复运行结果一致。
+- 发布前后会取消同 tag 排队/运行中的 Build IPA CI（找不到不报错），防止 CI 覆盖直传资产；发布后核实远端资产大小，并下载 `update.json` 与本地生成内容逐字段比对，不一致自动补传后复核。
+- 变更说明也可用 `--notes-file <文件>` 传入；`--help` 看全部参数。
+
 </details>
 
 <details>
@@ -377,14 +394,15 @@ Packages/MiOSFlasherCore/     纯协议核心（可独立测试）
   Sources/MiOSFlasherCore/    加密、帧格式、固件/主题校验、OTA、MTH1、车型识别
   Tests/                      协议与校验回归测试
 themes/                       主题市场数据（index.json + 各主题包/预览/元数据 + 投稿校验）
-docs/                         协议文档与各 build 发布说明
+scripts/
+  release-mac.py              Mac 一键直传发布 Release（补充方式，见「自己编译与发布」）
 .github/workflows/
   build-ipa.yml               构建两种 IPA + 发布 Release
-  sync-upstream.yml           每日同步上游固件/主题
+  sync-upstream.yml           每日同步上游固件/主题 + 发布 Release
   validate-themes.yml         主题市场投稿校验
 ```
 
-协议细节（BLE 帧格式、Encryption2、OTA、MTH1）见 [docs/PROTOCOL.md](docs/PROTOCOL.md)。
+协议实现（BLE 帧格式、Encryption2、OTA、MTH1）见 `Packages/MiOSFlasherCore/Sources/MiOSFlasherCore/` 下的 `NinebotFrame.swift`、`NinebotEncryption2.swift`、`TftOtaSession.swift`、`MthClient.swift`，回归测试在 `Packages/MiOSFlasherCore/Tests/`。
 
 </details>
 
