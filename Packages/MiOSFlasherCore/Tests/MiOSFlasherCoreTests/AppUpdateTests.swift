@@ -195,6 +195,38 @@ final class AppUpdateTests: XCTestCase {
         XCTAssertFalse(info.isForceUpdate(currentBuild: 50, currentVersion: "1.6.3"))
     }
 
+
+    func testBuild56ForceThresholdIsAnnouncementBuild() {
+        // 防倒卖公告 1.6.3 build3 引入：低于它强制，新的不强制。
+        // min-version 给版本感知客户端（build4+）；min-build: 50 给只比 build 的
+        // 旧客户端（1.6.2 build49 及更早、1.6.3 build1-3），50 是过渡编号门槛。
+        let notes = "闲鱼倒卖狗死全家：本软件免费开源，禁止倒卖。\nmin-build: 50\nmin-version: 1.6.3-build3"
+        let info = AppUpdateInfo(versionName: "1.6.4", versionCode: 56, tag: "v1.6.4-build56",
+                                 releaseNotes: notes,
+                                 assetName: "MiOSFlasher-1.6.4-build56-adhoc-hotspot.ipa",
+                                 downloadURL: AppUpdateEndpoint.assetURL(tag: "v1.6.4-build56",
+                                                                        assetName: "MiOSFlasher-1.6.4-build56-adhoc-hotspot.ipa"),
+                                 manifestMinBuild: 50, manifestForceUpdate: false,
+                                 manifestMinVersionName: "1.6.3", manifestMinVersionBuild: 3)
+        XCTAssertFalse(info.forceUpdateFlag)
+        XCTAssertEqual(info.minimumVersionName, "1.6.3")
+        XCTAssertEqual(info.minimumVersionBuild, 3)
+        XCTAssertEqual(info.minimumBuild, 50)
+        // 版本感知客户端：公告版之前强制，公告版及之后不强制
+        XCTAssertTrue(info.isForceUpdate(currentBuild: 49, currentVersion: "1.6.2"))
+        XCTAssertTrue(info.isForceUpdate(currentBuild: 2, currentVersion: "1.6.3"))
+        XCTAssertFalse(info.isForceUpdate(currentBuild: 3, currentVersion: "1.6.3"))
+        XCTAssertFalse(info.isForceUpdate(currentBuild: 4, currentVersion: "1.6.3"))
+        XCTAssertFalse(info.isForceUpdate(currentBuild: 50, currentVersion: "1.6.3"))
+        XCTAssertFalse(info.isForceUpdate(currentBuild: 55, currentVersion: "1.6.4"))
+        // 只比 build 的旧客户端：build<50 强制（含 1.6.2 build48/49 与 1.6.3 build1-3；
+        // build3 旧解析器无法与 build1/2 区分，其强制弹窗可稍后）
+        XCTAssertTrue(info.isForceUpdate(currentBuild: 49))
+        XCTAssertTrue(info.isForceUpdate(currentBuild: 48))
+        XCTAssertFalse(info.isForceUpdate(currentBuild: 50))
+        XCTAssertTrue(info.updateAvailable(currentBuild: 49))
+    }
+
     func testManifestMinVersionRemoteConfig() throws {
         let manifest = try XCTUnwrap(AppUpdateReleaseParser.parseManifestJSON(
             manifestJSON(version: "1.6.3", build: 4, notes: "闲鱼倒卖狗死全家",

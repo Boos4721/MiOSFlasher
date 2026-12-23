@@ -313,6 +313,7 @@ App「主题」页内置市场，数据托管在本仓库 [`themes/`](themes/REA
 - 检查流程：先解析最新 tag，再按线路回退请求该 tag 的 `update.json`；清单校验通过时**优先于 API 结果**，缺失/解析失败/tag 不一致则回退 API 的 asset `digest` 路径。
 - 清单提供摘要 → 下载后 SHA-256 **强制校验**，不一致拒绝保存并自动尝试下一线路；全部失败提示切换线路重试。清单与 API 均无摘要 → 进入「无法校验完整性」确认态，须用户二次选择「仍然保留（自行承担风险）」或「删除未校验文件」，绝不静默通过，未确认前不提供分享入口。
 - `minBuild > 0` 时低于该 build 的客户端强制更新；`forceUpdate=true` 等价于强制到该 Release 的 versionCode；`minVersionName`/`minVersionBuild` 是远程最低版本（版本感知：1.6.2 build48 低于最低 1.6.3 build4 也强制，只比 build 会漏判）；与 Release 说明中的 `min-build:` / `min-version:` / `[force]` 取较大值。
+- 当前强制策略（build56 起）：只有低于防倒卖公告引入版 **1.6.3 build3** 的客户端强制更新，更新的版本只提示普通更新。Release 说明写 `min-version: 1.6.3-build3`（版本感知客户端，1.6.3 build4 起）+ `min-build: 50`（只比 build 号的旧客户端：1.6.2 build49 及更早、1.6.3 build1-3，50 为过渡编号门槛），不写 `[force]`；update.json 对应 `forceUpdate=false`、`minVersionName/minVersionBuild=1.6.3/3`、`minBuild=50`。
 - CI：tag 构建生成 Release 说明后由 `.github/scripts/update_manifest.py generate` 计算两个 IPA 的 SHA-256/大小并生成 `update.json`，随 IPA 一起上传（说明文件优先 `docs/release-notes-<tag>.md`，否则上游脚本生成的说明与资产哈希表）。
 - 历史 Release 回填：Actions 手动运行 `Build IPA`，`backfill_tag` 填已有 tag（如 `v1.6.2-build31`）；`backfill_update_manifest` 只下载该 Release 现有 IPA、计算 SHA-256、生成 `update.json` 并仅替换同名资产（已存在先删再传），不触碰已有 IPA，可安全重复执行。
 
