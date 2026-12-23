@@ -8,8 +8,35 @@ extension AppModel {
 
     func openVehicleStatus() {
         loadVehicleInfoHistoryIfNeeded()
+        restoreCachedVehicleStatusIfNeeded()
         showVehicleStatus = true
         refreshVehicleStatus()
+    }
+
+    // MARK: - 上次连接车辆信息缓存（build55）
+
+    private static var vehicleStatusCacheURL: URL? {
+        FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first?
+            .appendingPathComponent("vehicle-status-last.json")
+    }
+
+    /// 未连接且当前无实时快照时，恢复上次连接车辆的落盘快照（标注缓存与捕获时间）。
+    /// 已有实时快照不覆盖；无缓存保持原空状态。
+    func restoreCachedVehicleStatusIfNeeded() {
+        guard vehicleStatusSnapshot == nil, !authenticated,
+              let url = AppModel.vehicleStatusCacheURL,
+              let data = try? Data(contentsOf: url),
+              let decoded = try? JSONDecoder().decode(VehicleStatusSnapshot.self, from: data) else {
+            return
+        }
+        vehicleStatusSnapshot = decoded.asCachedLastConnected()
+    }
+
+    /// 认证只读刷新成功后落盘快照，供下次未连接时展示。快照内 SN 已脱敏。
+    private func cacheVehicleStatusSnapshot(_ snapshot: VehicleStatusSnapshot) {
+        guard let url = AppModel.vehicleStatusCacheURL,
+              let data = try? JSONEncoder().encode(snapshot) else { return }
+        try? data.write(to: url, options: .atomic)
     }
 
     func refreshVehicleStatus() {
@@ -20,11 +47,20 @@ extension AppModel {
         vehicleStatusRequestID = requestID
         log("[车况] 开始只读刷新")
         Task {
-            let snapshot = await collectVehicleStatusSnapshot()
+            let result = await collectVehicleStatusSnapshot()
             guard self.vehicleStatusRequestID == requestID else { return }
-            self.vehicleStatusSnapshot = snapshot
+            if result.cacheable {
+                // 认证探测成功：显示实时快照并落盘为「上次连接」缓存。
+                self.vehicleStatusSnapshot = result.snapshot
+                self.cacheVehicleStatusSnapshot(result.snapshot)
+            } else if !self.authenticated, let cached = self.vehicleStatusSnapshot, cached.isCachedLastConnected {
+                // 未连接：保留上次连接缓存，不被空的未连接快照覆盖。
+            } else {
+                self.vehicleStatusSnapshot = result.snapshot
+            }
             self.vehicleStatusRefreshing = false
-            self.log("[车况] 只读刷新完成：\(snapshot.headline) · 已验证字段 \(snapshot.verifiedFieldCount) · 未应答 \(snapshot.missingFieldCount)")
+            let shown = self.vehicleStatusSnapshot ?? result.snapshot
+            self.log("[车况] 只读刷新完成：\(shown.headline) · 已验证字段 \(shown.verifiedFieldCount) · 未应答 \(shown.missingFieldCount)")
         }
     }
 
@@ -36,7 +72,7 @@ extension AppModel {
         }
     }
 
-    private func collectVehicleStatusSnapshot() async -> VehicleStatusSnapshot {
+    private func collectVehicleStatusSnapshot() async -> (snapshot: VehicleStatusSnapshot, cacheable: Bool) {
         let capturedAt = Date()
         var tftVersion = tftVersionRaw
         var disVersion = disVersionRaw
@@ -123,7 +159,9 @@ extension AppModel {
                                        history: vehicleInfoHistory)
         let snapshot = VehicleStatusBuilder.build(input)
         recordVehicleInfoHistory(snapshot: snapshot, sample: sample, readings: readings, at: capturedAt)
-        return snapshot
+        // 只有认证后真实探测的快照才可落盘为「上次连接」缓存；
+        // 操作进行中的已知状态、未连接空快照都不覆盖缓存。
+        return (snapshot, canProbe)
     }
 
     /// 一次性只读探测：与遥测流水线同一候选表/分组读/解码规则，

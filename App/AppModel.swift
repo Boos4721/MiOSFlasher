@@ -1288,6 +1288,7 @@ final class AppModel: ObservableObject {
         tftVersionRaw = nil
         disVersionRaw = nil
         vehicleStatusSnapshot = nil
+        restoreCachedVehicleStatusIfNeeded()
         vehicleStatusRefreshing = false
         vehicleStatusError = nil
         vehicleStatusRequestID = nil

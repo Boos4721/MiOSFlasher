@@ -3,7 +3,7 @@ import Foundation
 /// 只读车况页（build47）的纯展示模型：把连接状态、版本、BLE 链路与
 /// 只读遥测采样整理成可测试的行/分区。未应答或无效的采样一律显示
 /// 「未读取」，不推算、不补假值（与路测看板的数据诚实性规则一致）。
-public enum VehicleStatusTone: String, Equatable, Sendable {
+public enum VehicleStatusTone: String, Codable, Equatable, Sendable {
     case neutral
     case good
     case warning
@@ -11,7 +11,7 @@ public enum VehicleStatusTone: String, Equatable, Sendable {
     case info
 }
 
-public struct VehicleStatusRow: Identifiable, Equatable, Sendable {
+public struct VehicleStatusRow: Identifiable, Codable, Equatable, Sendable {
     public let id: String
     public let title: String
     public let value: String
@@ -34,7 +34,7 @@ public struct VehicleStatusRow: Identifiable, Equatable, Sendable {
     }
 }
 
-public struct VehicleStatusSection: Identifiable, Equatable, Sendable {
+public struct VehicleStatusSection: Identifiable, Codable, Equatable, Sendable {
     public let id: String
     public let title: String
     public let subtitle: String?
@@ -54,7 +54,7 @@ public struct VehicleStatusSection: Identifiable, Equatable, Sendable {
     }
 }
 
-public struct VehicleStatusSnapshot: Equatable, Sendable {
+public struct VehicleStatusSnapshot: Codable, Equatable, Sendable {
     public let capturedAt: Date
     public let headline: String
     public let subheadline: String
@@ -84,6 +84,27 @@ public struct VehicleStatusSnapshot: Equatable, Sendable {
         self.isStale = isStale
         self.sourceLabel = sourceLabel
         self.history = history
+    }
+
+    /// 上次连接车辆信息缓存的来源标签（build55）：未连接时展示落盘快照用。
+    public static let cachedLastConnectedSourceLabel = "上次连接车辆信息（缓存）"
+
+    public var isCachedLastConnected: Bool {
+        sourceLabel == Self.cachedLastConnectedSourceLabel
+    }
+
+    /// 转成「上次连接」缓存展示态：保留捕获时间与全部读数，标记过期与缓存来源，
+    /// 避免把旧读数误认为实时数据。
+    public func asCachedLastConnected() -> VehicleStatusSnapshot {
+        VehicleStatusSnapshot(capturedAt: capturedAt,
+                              headline: headline,
+                              subheadline: subheadline,
+                              sections: sections,
+                              verifiedFieldCount: verifiedFieldCount,
+                              missingFieldCount: missingFieldCount,
+                              isStale: true,
+                              sourceLabel: Self.cachedLastConnectedSourceLabel,
+                              history: history)
     }
 
     public func row(id: String) -> VehicleStatusRow? {

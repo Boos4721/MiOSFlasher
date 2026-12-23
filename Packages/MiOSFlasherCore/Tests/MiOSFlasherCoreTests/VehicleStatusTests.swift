@@ -245,4 +245,33 @@ final class VehicleStatusTests: XCTestCase {
         XCTAssertEqual(try row(snapshot, "activeTheme").value, "内置主题")
         XCTAssertEqual(try row(snapshot, "wifi").value, "192.168.1.1:16868")
     }
+
+    func testSnapshotCodableRoundTripAndCachedLastConnected() throws {
+        let captured = Date(timeIntervalSince1970: 1_700_000_000)
+        let input = VehicleStatusInput(capturedAt: captured,
+                                       authenticated: true,
+                                       hasIdentity: true,
+                                       bluetoothReady: true,
+                                       serial: "2PDE0000000001",
+                                       tftVersionRaw: NinebotVersion.tft215Raw,
+                                       disVersionRaw: 0x0105,
+                                       sourceLabel: "本次只读探测")
+        let snapshot = VehicleStatusBuilder.build(input)
+        XCTAssertFalse(snapshot.isCachedLastConnected)
+
+        // 落盘缓存往返：解码后与原快照完全一致（SN 只存脱敏值）。
+        let data = try JSONEncoder().encode(snapshot)
+        let decoded = try JSONDecoder().decode(VehicleStatusSnapshot.self, from: data)
+        XCTAssertEqual(decoded, snapshot)
+        XCTAssertFalse(String(decoding: data, as: UTF8.self).contains("2PDE0000000001"))
+
+        // 缓存展示态：来源标注缓存、标记过期，捕获时间与读数不变。
+        let cached = decoded.asCachedLastConnected()
+        XCTAssertTrue(cached.isCachedLastConnected)
+        XCTAssertTrue(cached.isStale)
+        XCTAssertEqual(cached.capturedAt, captured)
+        XCTAssertEqual(cached.headline, snapshot.headline)
+        XCTAssertEqual(cached.sections, snapshot.sections)
+        XCTAssertEqual(cached.verifiedFieldCount, snapshot.verifiedFieldCount)
+    }
 }

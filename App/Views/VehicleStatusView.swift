@@ -163,7 +163,10 @@ struct VehicleStatusView: View {
                     Spacer()
                 }
             }
-            if !model.authenticated {
+            if snapshot.isCachedLastConnected {
+                MessageBanner(tone: .warning,
+                              message: "上次连接车辆信息（缓存）：捕获于 \(fullTimeText(snapshot.capturedAt))，非实时数据。连接并认证后点刷新读取实时车况。")
+            } else if !model.authenticated {
                 MessageBanner(tone: .warning,
                               message: "尚未完成车辆认证：当前只显示已知连接信息。连接并认证后点刷新读取完整车况。")
             }
@@ -327,7 +330,14 @@ struct VehicleStatusView: View {
 
     private func timeText(_ date: Date) -> String {
         let formatter = DateFormatter()
-        formatter.dateFormat = "HH:mm:ss"
+        // 缓存快照可能是昨天捕获的，跨天时带上日期，避免误读为今天。
+        formatter.dateFormat = Calendar.current.isDateInToday(date) ? "HH:mm:ss" : "MM-dd HH:mm"
+        return formatter.string(from: date)
+    }
+
+    private func fullTimeText(_ date: Date) -> String {
+        let formatter = DateFormatter()
+        formatter.dateFormat = "yyyy-MM-dd HH:mm:ss"
         return formatter.string(from: date)
     }
 }
