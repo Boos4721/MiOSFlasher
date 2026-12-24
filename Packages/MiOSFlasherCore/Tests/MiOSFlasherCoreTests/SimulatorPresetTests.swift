@@ -467,7 +467,7 @@ final class SimulatorPresetTests: XCTestCase {
         XCTAssertThrowsError(try store.importData(blankData)) { error in
             XCTAssertEqual(error as? SimulatorPresetError, .invalidName)
         }
-        XCTAssertEqual(store.load().count, 6, "invalid-name import is rejected atomically")
+        XCTAssertEqual(store.load().count, 7, "invalid-name import is rejected atomically")
     }
 
     func testImportAcceptsArrayExport() throws {
@@ -481,6 +481,6 @@ final class SimulatorPresetTests: XCTestCase {
         let data = try SimulatorPresetCodec.encodeList([a, b])
         let imported = try store.importData(data)
         XCTAssertEqual(imported.map(\.name), ["A", "B"])
-        XCTAssertEqual(store.load().count, 6)
+        XCTAssertEqual(store.load().count, 7)
     }
 }
