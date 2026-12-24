@@ -16,7 +16,7 @@ permissions:
 
 env:
   APP_VERSION: "1.6.5"
-  BUILD_NUMBER: "66"
+  BUILD_NUMBER: "67"
 
 jobs:
   build:
@@ -121,9 +121,11 @@ jobs:
           find "$APP_PATH" -maxdepth 1 -mindepth 1 | sort
           rm -rf out && mkdir -p out/Payload
           cp -R "$APP_PATH" out/Payload/
+          # build 动作不 strip，符号表白占 IPA 约 1.6MB，packaging 前去掉（build67）
+          xcrun strip "out/Payload/MiOSFlasher.app/MiOSFlasher" "out/Payload/MiOSFlasher.app/PlugIns/MiOSFlasherWidgets.appex/MiOSFlasherWidgets"
           cd out
           # -X：不要写入 macOS 扩展属性/AppleDouble，避免签名工具把 __MACOSX 当资源
-          zip -X -qry "$IPA_NAME" Payload
+          zip -X -9 -qry "$IPA_NAME" Payload
           ls -lh "$IPA_NAME"
 
 
@@ -143,6 +145,8 @@ jobs:
           }
           rm -rf adhoc-hotspot && mkdir -p adhoc-hotspot/Payload
           cp -R "$APP_PATH" adhoc-hotspot/Payload/
+          # strip 必须在 codesign 之前，否则签名失效（build67）
+          xcrun strip "adhoc-hotspot/Payload/MiOSFlasher.app/MiOSFlasher" "adhoc-hotspot/Payload/MiOSFlasher.app/PlugIns/MiOSFlasherWidgets.appex/MiOSFlasherWidgets"
           APP="adhoc-hotspot/Payload/MiOSFlasher.app"
           # Widget 扩展先单独 ad-hoc 签名，再签主 App（build54 灵动岛）。
           for APPEX in "$APP"/PlugIns/*.appex; do
@@ -159,7 +163,7 @@ jobs:
             exit 1
           }
           cd adhoc-hotspot
-          zip -X -qry "$IPA_NAME" Payload
+          zip -X -9 -qry "$IPA_NAME" Payload
           ls -lh "$IPA_NAME"
 
       - name: Verify IPAs (version, icons, signatures, entitlements)
