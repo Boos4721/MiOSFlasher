@@ -18,8 +18,10 @@ struct TourVideoExportView: View {
     /// 空 = 默认场景。选择持久化，预设被删后自动回退默认。
     @AppStorage("tourExportPresetID") private var presetIDRaw = ""
     @State private var presets: [SimulatorPreset] = []
-    /// build65：「新建自定义预设」编辑表单。
+    /// build65：「新建自定义预设」编辑表单；build66：编辑也是同一完整表单。
     @State private var showCustomEditor = false
+    /// build66：正在编辑的自定义预设（nil = 新建）。
+    @State private var editingPreset: SimulatorPreset?
     @State private var customPresetError: String?
     private var selectedPreset: SimulatorPreset? {
         presets.first { $0.id.uuidString == presetIDRaw }
@@ -80,8 +82,9 @@ struct TourVideoExportView: View {
             ShareSheet(items: [item.url])
         }
         .sheet(isPresented: $showCustomEditor) {
-            CustomPresetEditorView(existingNames: Set(presets.map(\.name)),
-                                   onCancel: { showCustomEditor = false },
+            CustomPresetEditorView(existingNames: editorExistingNames,
+                                   editing: editingPreset,
+                                   onCancel: { closeCustomEditor() },
                                    onSave: { draft in saveCustomPreset(draft) })
                 .appSheetPresentation()
         }
@@ -187,6 +190,7 @@ struct TourVideoExportView: View {
                     .foregroundColor(Palette.text)
                 Spacer(minLength: 0)
                 Button {
+                    editingPreset = nil
                     showCustomEditor = true
                 } label: {
                     HStack(spacing: 4) {
@@ -229,7 +233,7 @@ struct TourVideoExportView: View {
             }
             presetGroupLabel("我的自定义预设", identifier: "tour-export-preset-group-custom")
             if customPresets.isEmpty {
-                Text("还没有自定义预设：点上面「新建自定义预设」，填名称/电量/天气日夜/动能回收/音乐，保存后会自动选中作为演示基底。")
+                Text("还没有自定义预设：点上面「新建自定义预设」，在完整表单里填名称/车速/档位/电量/电源/灯光/天气日夜/来电/页面/音乐音量/胎压，保存后会自动选中作为演示基底；选中后还能点「编辑自定义预设」再次修改。")
                     .font(.caption2)
                     .foregroundColor(Palette.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -255,13 +259,25 @@ struct TourVideoExportView: View {
                         }
                     }
                 }
+                if let selected = selectedPreset, !selected.isBuiltIn {
+                    AppButton(title: "编辑自定义预设「\(selected.name)」",
+                              icon: "slider.horizontal.3",
+                              tone: .secondary,
+                              compact: true,
+                              expand: true,
+                              accessibilityLabel: "编辑自定义预设 \(selected.name)") {
+                        editingPreset = selected
+                        showCustomEditor = true
+                    }
+                    .accessibilityIdentifier("tour-export-edit-custom-preset")
+                }
             }
             if let error = customPresetError {
                 MessageBanner(tone: .error, message: error)
                     .accessibilityIdentifier("tour-export-custom-preset-error")
             }
-            Text(selectedPreset.map { "以\($0.isBuiltIn ? "内置" : "自定义")预设「\($0.name)」为基底（\($0.summary)）：电量/天气日夜/里程/胎压/音乐跟随预设，档位车速仍按演示脚本。" }
-                 ?? "默认驾驶舱基底；也可选内置预设或「我的自定义预设」（自定义预设可在这里直接新建）。")
+            Text(selectedPreset.map { "以\($0.isBuiltIn ? "内置" : "自定义")预设「\($0.name)」为基底（\($0.summary)）：电量/天气日夜/里程/胎压/音乐跟随预设，档位车速仍按演示脚本。" + ($0.isBuiltIn ? "" : "可在上面「编辑自定义预设」改完保存。") }
+                 ?? "默认驾驶舱基底；也可选内置预设或「我的自定义预设」（自定义预设可在这里完整新建与编辑）。")
                 .font(.caption2)
                 .foregroundColor(Palette.textSecondary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -477,19 +493,35 @@ struct TourVideoExportView: View {
         }
     }
 
-    /// 新建自定义预设：写入 SimulatorPresetStore（isBuiltIn = false），刷新列表并自动选中。
+    /// 新建/编辑自定义预设（build66）：新建写入、编辑原地更新（保留 id/createdAt），
+    /// 一律 isBuiltIn = false；保存后刷新列表并保持选中作演示基底。
     private func saveCustomPreset(_ draft: SimulatorCustomPresetDraft) {
         let store = SimulatorPresetStore()
         do {
-            let saved = try store.addCustom(draft)
+            let saved: SimulatorPreset
+            if let editing = editingPreset {
+                saved = try store.update(id: editing.id, draft: draft)
+            } else {
+                saved = try store.addCustom(draft)
+            }
             presets = store.load()
             presetIDRaw = saved.id.uuidString
             customPresetError = nil
-            showCustomEditor = false
+            closeCustomEditor()
         } catch {
             customPresetError = "保存自定义预设失败：\(error.localizedDescription)"
-            showCustomEditor = false
+            closeCustomEditor()
         }
+    }
+
+    private func closeCustomEditor() {
+        showCustomEditor = false
+        editingPreset = nil
+    }
+
+    /// 同名校验集合：编辑时排除自身。
+    private var editorExistingNames: Set<String> {
+        Set(presets.filter { $0.id != editingPreset?.id }.map(\.name))
     }
 
     private func close() {

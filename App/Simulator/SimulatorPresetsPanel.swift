@@ -60,11 +60,16 @@ struct SimulatorPresetsPanel: View {
     let onExport: (SimulatorPreset) -> Void
     let onImport: () -> Void
     var onPlayDemo: ((SimulatorPreset) -> Void)? = nil
+    /// build66：打开完整编辑表单（新建/编辑自定义预设）。
+    var onRequestFullEditor: (() -> Void)? = nil
+    var onRequestEdit: ((SimulatorPreset) -> Void)? = nil
+    /// build66：复制为自定义预设（内置/自定义都可复制）。
+    var onDuplicate: ((SimulatorPreset) -> Void)? = nil
 
     var body: some View {
         SimulatorControlCard(title: "场景预设", icon: "bookmark.fill", tint: Palette.toneA) {
             VStack(alignment: .leading, spacing: 8) {
-                Text("点击预设立即应用当前场景（档位/车速/电量/天气/日夜/设置/音量等）；长按可用此预设播放演示、导出 JSON，自定义预设还可重命名/删除。内置预设不可删除或重命名。")
+                Text("点击预设立即应用当前场景（档位/车速/电量/天气/日夜/设置/音量等）；长按可用此预设播放演示、导出 JSON 或复制为自定义预设，自定义预设还可编辑全部字段、重命名/删除。内置预设不可编辑、重命名或删除。")
                     .font(.caption2)
                     .foregroundColor(Palette.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -77,7 +82,18 @@ struct SimulatorPresetsPanel: View {
                     onRequestSave()
                 }
                 .accessibilityIdentifier("simulator-preset-new-custom")
-                Text("把当前场景存成你自己的预设：档位、车速、电量、天气/日夜、动能回收、音乐等一起记住。")
+                if let onRequestFullEditor {
+                    AppButton(title: "完整编辑新建（自定义所有字段）",
+                              icon: "slider.horizontal.3",
+                              tone: .secondary,
+                              compact: true,
+                              expand: true,
+                              accessibilityLabel: "打开完整编辑表单新建自定义预设") {
+                        onRequestFullEditor()
+                    }
+                    .accessibilityIdentifier("simulator-preset-new-custom-full")
+                }
+                Text("两个入口：上面「＋ 新建自定义预设」把当前模拟器场景一键存成预设；「完整编辑新建」打开完整表单（车速/档位/电量/电压/时钟/READY/电源/灯光/天气/来电/页面/音乐音量/胎压/动画）逐项填写。自定义预设行点铅笔可随时编辑。")
                     .font(.caption2)
                     .foregroundColor(Palette.muted)
                     .fixedSize(horizontal: false, vertical: true)
@@ -148,7 +164,7 @@ struct SimulatorPresetsPanel: View {
             Text("还没有自定义预设")
                 .font(.caption.weight(.semibold))
                 .foregroundColor(Palette.text)
-            Text("点上面「＋ 新建自定义预设」，把当前模拟器场景保存成你自己的预设。")
+            Text("点上面「＋ 新建自定义预设」把当前模拟器场景保存成自己的预设，或用「完整编辑新建」逐项填写全部字段。")
                 .font(.caption2)
                 .foregroundColor(Palette.textSecondary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -167,7 +183,30 @@ struct SimulatorPresetsPanel: View {
         .accessibilityIdentifier("simulator-preset-custom-empty")
     }
 
+    @ViewBuilder
     private func presetRow(_ preset: SimulatorPreset) -> some View {
+        if preset.isBuiltIn || onRequestEdit == nil {
+            presetRowBody(preset)
+        } else {
+            HStack(spacing: 6) {
+                presetRowBody(preset)
+                Button {
+                    onRequestEdit?(preset)
+                } label: {
+                    Image(systemName: "pencil.circle.fill")
+                        .font(.title3)
+                        .foregroundColor(Palette.toneA)
+                        .frame(width: 40, height: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(PressableButtonStyle())
+                .accessibilityLabel("编辑自定义预设 \(preset.name)")
+                .accessibilityIdentifier("simulator-preset-edit-\(preset.id.uuidString)")
+            }
+        }
+    }
+
+    private func presetRowBody(_ preset: SimulatorPreset) -> some View {
         let selected = appliedPresetID == preset.id
         return Button {
             onApply(preset)
@@ -244,6 +283,13 @@ struct SimulatorPresetsPanel: View {
                 Label("导出 JSON", systemImage: "square.and.arrow.up")
             }
             if !preset.isBuiltIn {
+                if let onRequestEdit {
+                    Button {
+                        onRequestEdit(preset)
+                    } label: {
+                        Label("编辑自定义预设", systemImage: "slider.horizontal.3")
+                    }
+                }
                 Button {
                     onRequestRename(preset)
                 } label: {
@@ -255,9 +301,16 @@ struct SimulatorPresetsPanel: View {
                     Label("删除", systemImage: "trash")
                 }
             }
+            if let onDuplicate {
+                Button {
+                    onDuplicate(preset)
+                } label: {
+                    Label("复制为自定义预设", systemImage: "plus.square.on.square")
+                }
+            }
         }
         .accessibilityLabel("\(preset.name)：\(preset.summary)")
-        .accessibilityHint(preset.isBuiltIn ? "内置预设，点击应用，长按可用此预设播放演示或导出" : "自定义预设，点击应用，长按可用此预设播放演示、重命名、删除或导出")
+        .accessibilityHint(preset.isBuiltIn ? "内置预设，点击应用，长按可用此预设播放演示、复制为自定义预设或导出" : "自定义预设，点击应用，点铅笔编辑，长按可播放演示、编辑、重命名、复制、删除或导出")
         .accessibilityAddTraits(selected ? .isSelected : [])
         .accessibilityIdentifier("simulator-preset-\(preset.isBuiltIn ? preset.name : preset.id.uuidString)")
     }

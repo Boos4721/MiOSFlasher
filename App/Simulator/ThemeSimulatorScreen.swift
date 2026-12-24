@@ -7,11 +7,14 @@ import MiOSFlasherCore
 private enum SimulatorPresetSheet: Identifiable {
     case importer
     case share(SimulatorPresetShareItem)
+    /// build66：完整编辑表单（新建 = preset nil；编辑 = 传原预设）。
+    case editor(SimulatorPreset?)
 
     var id: String {
         switch self {
         case .importer: return "importer"
         case .share(let item): return item.id.uuidString
+        case .editor(let preset): return "editor-\(preset?.id.uuidString ?? "new")"
         }
     }
 }
@@ -2251,7 +2254,10 @@ struct ThemeSimulatorScreen: View {
                               onDelete: { presetPendingDelete = $0 },
                               onExport: { exportPreset($0) },
                               onImport: { presetSheet = .importer },
-                              onPlayDemo: { playDemo(with: $0) })
+                              onPlayDemo: { playDemo(with: $0) },
+                              onRequestFullEditor: { presetSheet = .editor(nil) },
+                              onRequestEdit: { presetSheet = .editor($0) },
+                              onDuplicate: { duplicatePreset($0) })
             .id("presets")
             .sheet(item: $presetSheet) { sheet in
                 presetSheetContent(sheet)
@@ -2270,6 +2276,49 @@ struct ThemeSimulatorScreen: View {
             })
         case .share(let item):
             ShareSheet(items: [item.url])
+        case .editor(let preset):
+            CustomPresetEditorView(existingNames: existingEditorNames(editing: preset),
+                                   editing: preset,
+                                   initialState: preset == nil ? state : nil,
+                                   onCancel: { presetSheet = nil },
+                                   onSave: { draft in saveEditorPreset(draft, editing: preset) })
+                .appSheetPresentation()
+        }
+    }
+
+    private func existingEditorNames(editing: SimulatorPreset?) -> Set<String> {
+        Set(presets.filter { $0.id != editing?.id }.map(\.name))
+    }
+
+    /// build66：完整编辑表单保存——新建走 addCustom，编辑走原地 update（保留 id/createdAt）。
+    private func saveEditorPreset(_ draft: SimulatorCustomPresetDraft, editing: SimulatorPreset?) {
+        presetSheet = nil
+        do {
+            let saved: SimulatorPreset
+            if let editing {
+                saved = try presetStore.update(id: editing.id, draft: draft)
+            } else {
+                saved = try presetStore.addCustom(draft)
+            }
+            presets = presetStore.load()
+            appliedPresetID = saved.id
+            showPresetFeedback(editing == nil
+                               ? "已保存自定义预设「\(saved.name)」"
+                               : "已更新自定义预设「\(saved.name)」", error: false)
+        } catch {
+            showPresetFeedback("保存自定义预设失败：\(error.localizedDescription)", error: true)
+        }
+    }
+
+    /// build66：复制为自定义预设（内置/自定义都可复制）。
+    private func duplicatePreset(_ preset: SimulatorPreset) {
+        do {
+            let copy = try presetStore.duplicate(id: preset.id)
+            presets = presetStore.load()
+            appliedPresetID = copy.id
+            showPresetFeedback("已复制为自定义预设「\(copy.name)」", error: false)
+        } catch {
+            showPresetFeedback("复制失败：\(error.localizedDescription)", error: true)
         }
     }
 

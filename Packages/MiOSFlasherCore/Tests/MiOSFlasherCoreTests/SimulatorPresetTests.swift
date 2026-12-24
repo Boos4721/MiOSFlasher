@@ -190,10 +190,10 @@ final class SimulatorPresetTests: XCTestCase {
 
         let draft = SimulatorCustomPresetDraft(name: "  我的夜班通勤  ",
                                                batteryPercent: 38,
-                                               weatherType: 11, // 小雨
-                                               isDay: false,
                                                regenActive: true,
                                                regenLevel: 0.75,
+                                               weatherType: 11, // 小雨
+                                               isDay: false,
                                                musicPlaying: false)
         let saved = try store.addCustom(draft)
         XCTAssertEqual(saved.name, "我的夜班通勤")
@@ -569,5 +569,439 @@ final class SimulatorPresetTests: XCTestCase {
         let imported = try store.importData(data)
         XCTAssertEqual(imported.map(\.name), ["A", "B"])
         XCTAssertEqual(store.load().count, 7)
+    }
+
+    // MARK: Full custom preset draft (build66)
+
+    /// build66：草稿覆盖快照全部可编辑字段，makeState 后逐字段 round-trip 一致，
+    /// 且表单未暴露的高级字段（settingsValues / dockCursor / activeDockEntryID /
+    /// menuPopT / volumeTrigger / volumeDirection）从 base 保留而非清零。
+    func testCustomDraftFullFieldRoundTripAndPreservesAdvancedFields() throws {
+        let base = dirtyState()
+        let draft = SimulatorCustomPresetDraft(name: "全字段场景",
+                                               speedKmh: 77,
+                                               gear: .f,
+                                               batteryPercent: 41,
+                                               odoKm: 1234.5,
+                                               tripKm: 67.5,
+                                               batVoltV: 51.2,
+                                               clockHour: 22,
+                                               clockMinute: 5,
+                                               readyOverride: true,
+                                               powerState: .standbyCharge,
+                                               charging: true,
+                                               regenActive: true,
+                                               regenLevel: 0.35,
+                                               turnLeft: true,
+                                               turnRight: true,
+                                               hazard: true,
+                                               lightMode: .auto,
+                                               weatherType: 14,
+                                               weatherValid: false,
+                                               isDay: false,
+                                               callState: 2,
+                                               callContact: "夜班联系人",
+                                               callElapsedSeconds: 125,
+                                               dockPage: .music,
+                                               naviMode: true,
+                                               settingsCategory: 3,
+                                               settingsRowInCategory: 1,
+                                               settingsEditing: true,
+                                               musicPlaying: false,
+                                               musicProgressSeconds: 150,
+                                               volumePercent: 84,
+                                               animationPlaying: false,
+                                               tpmsHasData: false,
+                                               frontTirePressureBar: 1.7,
+                                               rearTirePressureBar: 2.2,
+                                               frontTireTempC: 44,
+                                               rearTireTempC: 52)
+
+        let state = draft.makeState(base: base)
+
+        // 行驶
+        XCTAssertEqual(state.speedKmh, 77, accuracy: 0.001)
+        XCTAssertEqual(state.gear, .f)
+        XCTAssertEqual(state.batteryPercent, 41, accuracy: 0.001)
+        XCTAssertEqual(state.odoKm, 1234.5, accuracy: 0.001)
+        XCTAssertEqual(state.tripKm, 67.5, accuracy: 0.001)
+        XCTAssertEqual(try XCTUnwrap(state.batVoltV), 51.2, accuracy: 0.001)
+        XCTAssertEqual(state.clockHour, 22)
+        XCTAssertEqual(state.clockMinute, 5)
+        XCTAssertEqual(state.readyOverride, true)
+        // 电源 / 回收
+        XCTAssertEqual(state.powerState, .standbyCharge)
+        XCTAssertTrue(state.charging)
+        XCTAssertTrue(state.regenActive)
+        XCTAssertEqual(state.regenLevel, 0.35, accuracy: 0.001)
+        // 灯光信号
+        XCTAssertTrue(state.turnLeft)
+        XCTAssertTrue(state.turnRight)
+        XCTAssertTrue(state.hazard)
+        XCTAssertEqual(state.lightMode, .auto)
+        XCTAssertTrue(state.beamOn)
+        // 天气日夜
+        XCTAssertEqual(state.weatherType, 14)
+        XCTAssertEqual(state.weatherValid, false)
+        XCTAssertEqual(state.weatherFlag, 0)
+        // 来电
+        XCTAssertEqual(state.callState, 2)
+        XCTAssertTrue(state.incomingCall)
+        XCTAssertEqual(state.callContact, "夜班联系人")
+        XCTAssertEqual(state.callElapsedSeconds, 125, accuracy: 0.001)
+        // 页面 / 设置定位
+        XCTAssertEqual(state.dockPage, .music)
+        XCTAssertTrue(state.naviMode)
+        XCTAssertEqual(state.settings.category, 3)
+        XCTAssertEqual(state.settings.rowInCategory, 1)
+        XCTAssertTrue(state.settings.editing)
+        // 音乐音量
+        XCTAssertFalse(state.musicPlaying)
+        XCTAssertEqual(state.musicProgressSeconds, 150, accuracy: 0.001)
+        XCTAssertEqual(state.volumePercent, 84, accuracy: 0.001)
+        // 动画 / 胎压
+        XCTAssertFalse(state.animationPlaying)
+        XCTAssertFalse(state.tpmsHasData)
+        XCTAssertEqual(state.frontTirePressureBar, 1.7, accuracy: 0.001)
+        XCTAssertEqual(state.rearTirePressureBar, 2.2, accuracy: 0.001)
+        XCTAssertEqual(state.frontTireTempC, 44, accuracy: 0.001)
+        XCTAssertEqual(state.rearTireTempC, 52, accuracy: 0.001)
+
+        // 未在表单暴露的高级字段必须从 base 保留。
+        XCTAssertEqual(state.settings.values, [14: 1, 17: 1, 7: 0], "settingsValues 不得清零")
+        XCTAssertEqual(state.dockCursor, base.dockCursor)
+        XCTAssertEqual(state.activeDockEntryID, base.activeDockEntryID)
+        XCTAssertEqual(state.menuPopT, base.menuPopT, accuracy: 0.001)
+        XCTAssertEqual(state.volumeTrigger, base.volumeTrigger)
+        XCTAssertEqual(state.volumeDirection, base.volumeDirection)
+        XCTAssertEqual(state.dockEntries, base.dockEntries)
+
+        // 回填：init(state:) / init(snapshot:) / init(preset:) 与原字段一致。
+        let fromState = SimulatorCustomPresetDraft(name: "回填", state: state)
+        XCTAssertEqual(fromState.name, "回填")
+        XCTAssertEqual(fromState.speedKmh, draft.speedKmh)
+        XCTAssertEqual(fromState.gear, draft.gear)
+        XCTAssertEqual(fromState.batteryPercent, draft.batteryPercent)
+        XCTAssertEqual(fromState.batVoltV, draft.batVoltV)
+        XCTAssertEqual(fromState.clockHour, draft.clockHour)
+        XCTAssertEqual(fromState.clockMinute, draft.clockMinute)
+        XCTAssertEqual(fromState.readyOverride, draft.readyOverride)
+        XCTAssertEqual(fromState.powerState, draft.powerState)
+        XCTAssertEqual(fromState.regenLevel, draft.regenLevel)
+        XCTAssertEqual(fromState.lightMode, draft.lightMode)
+        XCTAssertEqual(fromState.weatherType, draft.weatherType)
+        XCTAssertEqual(fromState.isDay, draft.isDay)
+        XCTAssertEqual(fromState.callState, draft.callState)
+        XCTAssertEqual(fromState.callContact, draft.callContact)
+        XCTAssertEqual(fromState.callElapsedSeconds, draft.callElapsedSeconds)
+        XCTAssertEqual(fromState.dockPage, draft.dockPage)
+        XCTAssertEqual(fromState.naviMode, draft.naviMode)
+        XCTAssertEqual(fromState.settingsCategory, draft.settingsCategory)
+        XCTAssertEqual(fromState.settingsRowInCategory, draft.settingsRowInCategory)
+        XCTAssertEqual(fromState.settingsEditing, draft.settingsEditing)
+        XCTAssertEqual(fromState.musicPlaying, draft.musicPlaying)
+        XCTAssertEqual(fromState.musicProgressSeconds, draft.musicProgressSeconds)
+        XCTAssertEqual(fromState.volumePercent, draft.volumePercent)
+        XCTAssertEqual(fromState.animationPlaying, draft.animationPlaying)
+        XCTAssertEqual(fromState.tpmsHasData, draft.tpmsHasData)
+        XCTAssertEqual(fromState.frontTirePressureBar, draft.frontTirePressureBar)
+        XCTAssertEqual(fromState.rearTirePressureBar, draft.rearTirePressureBar)
+        XCTAssertEqual(fromState.frontTireTempC, draft.frontTireTempC)
+        XCTAssertEqual(fromState.rearTireTempC, draft.rearTireTempC)
+
+        let snapshot = SimulatorSceneSnapshot(state: state)
+        let fromSnapshot = SimulatorCustomPresetDraft(name: "快照回填", snapshot: snapshot)
+        XCTAssertEqual(fromSnapshot.speedKmh, draft.speedKmh)
+        XCTAssertEqual(fromSnapshot.batVoltV, draft.batVoltV)
+        XCTAssertEqual(fromSnapshot.isDay, draft.isDay)
+        XCTAssertEqual(fromSnapshot.dockPage, draft.dockPage)
+
+        // 默认 base = cockpitDefault 时也能得到全部字段。
+        let standalone = draft.makeState()
+        XCTAssertEqual(standalone.speedKmh, 77, accuracy: 0.001)
+        XCTAssertEqual(standalone.gear, .f)
+        XCTAssertEqual(standalone.callState, 2)
+        XCTAssertEqual(standalone.dockPage, .music)
+        XCTAssertEqual(standalone.frontTirePressureBar, 1.7, accuracy: 0.001)
+        XCTAssertFalse(standalone.tpmsHasData)
+        XCTAssertEqual(standalone.settings.values, ThemeSimulatorState.cockpitDefault.settings.values)
+    }
+
+    /// build66：所有数值字段都钳制到模拟器既有范围。
+    func testCustomDraftClampsAllNumericFieldsToSimulatorRanges() {
+        let over = SimulatorCustomPresetDraft(name: "超限",
+                                              speedKmh: 999,
+                                              batteryPercent: 250,
+                                              odoKm: -50,
+                                              tripKm: 999_999,
+                                              batVoltV: 900,
+                                              clockHour: 99,
+                                              clockMinute: -5,
+                                              regenLevel: 8,
+                                              weatherType: 77,
+                                              callState: 9,
+                                              callElapsedSeconds: 12_345,
+                                              musicProgressSeconds: 9_999,
+                                              volumePercent: -30,
+                                              frontTirePressureBar: 99,
+                                              rearTirePressureBar: -3,
+                                              frontTireTempC: 500,
+                                              rearTireTempC: -200)
+        let state = over.makeState()
+        XCTAssertEqual(state.speedKmh, 120, accuracy: 0.001)
+        XCTAssertEqual(state.batteryPercent, 100, accuracy: 0.001)
+        XCTAssertEqual(state.odoKm, 0, accuracy: 0.001)
+        XCTAssertEqual(state.tripKm, 9_999, accuracy: 0.001)
+        XCTAssertEqual(try XCTUnwrap(state.batVoltV), 120, accuracy: 0.001)
+        XCTAssertEqual(state.clockHour, 23)
+        XCTAssertEqual(state.clockMinute, 0)
+        XCTAssertEqual(state.regenLevel, 1, accuracy: 0.001)
+        XCTAssertEqual(state.weatherType, 17)
+        XCTAssertEqual(state.callState, 2)
+        XCTAssertEqual(state.callElapsedSeconds, 600, accuracy: 0.001)
+        XCTAssertEqual(state.musicProgressSeconds, ThemeSimulatorBridge.musicDurationSeconds, accuracy: 0.001)
+        XCTAssertEqual(state.volumePercent, 0, accuracy: 0.001)
+        XCTAssertEqual(state.frontTirePressureBar, 4.0, accuracy: 0.001)
+        XCTAssertEqual(state.rearTirePressureBar, 0, accuracy: 0.001)
+        XCTAssertEqual(state.frontTireTempC, 70, accuracy: 0.001)
+        XCTAssertEqual(state.rearTireTempC, -10, accuracy: 0.001)
+
+        let under = SimulatorCustomPresetDraft(name: "低于下限",
+                                               speedKmh: -10,
+                                               batteryPercent: -1,
+                                               clockHour: -2,
+                                               regenLevel: -1,
+                                               weatherType: -4,
+                                               callState: -1,
+                                               callElapsedSeconds: -30,
+                                               musicProgressSeconds: -5,
+                                               volumePercent: 500,
+                                               frontTirePressureBar: 5,
+                                               frontTireTempC: -80)
+        let clamped = under.makeState()
+        XCTAssertEqual(clamped.speedKmh, 0, accuracy: 0.001)
+        XCTAssertEqual(clamped.batteryPercent, 0, accuracy: 0.001)
+        XCTAssertEqual(clamped.clockHour, 0)
+        XCTAssertEqual(clamped.regenLevel, 0, accuracy: 0.001)
+        XCTAssertEqual(clamped.weatherType, 0)
+        XCTAssertEqual(clamped.callState, 0)
+        XCTAssertEqual(clamped.callElapsedSeconds, 0, accuracy: 0.001)
+        XCTAssertEqual(clamped.musicProgressSeconds, 0, accuracy: 0.001)
+        XCTAssertEqual(clamped.volumePercent, 100, accuracy: 0.001)
+        XCTAssertEqual(clamped.frontTirePressureBar, 4.0, accuracy: 0.001)
+        XCTAssertEqual(clamped.frontTireTempC, -10, accuracy: 0.001)
+
+        // 无来电时不留下联系人/时长。
+        XCTAssertEqual(clamped.callContact, "")
+        XCTAssertFalse(clamped.incomingCall)
+        // batVoltV 无数据时保持 nil。
+        XCTAssertNil(clamped.batVoltV)
+    }
+
+    /// build66：update 原地更新——保留 id 与 createdAt，isBuiltIn=false，
+    /// 换 store 实例 load() 能读回新值。
+    func testUpdateCustomPresetInPlaceKeepsIDAndCreatedAtAndReloadsNewValues() throws {
+        let (store, dir) = makeTempStore()
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let created = Date(timeIntervalSince1970: 1_750_000_000)
+        let saved = try store.addCustom(SimulatorCustomPresetDraft(name: "原名称", batteryPercent: 20), at: created)
+        XCTAssertFalse(saved.isBuiltIn)
+
+        var edited = SimulatorCustomPresetDraft(preset: saved)
+        edited.name = "  改后的名称  "
+        edited.speedKmh = 96
+        edited.gear = .x2
+        edited.batteryPercent = 88
+        edited.lightMode = .highBeam
+        edited.callState = 1
+        edited.callContact = "更新联系人"
+        edited.dockPage = .settings
+        edited.musicProgressSeconds = 42
+        edited.volumePercent = 77
+        edited.frontTirePressureBar = 1.8
+        edited.tpmsHasData = true
+        edited.animationPlaying = false
+
+        let updated = try store.update(id: saved.id, draft: edited)
+        XCTAssertEqual(updated.id, saved.id, "update 必须保留 id")
+        XCTAssertEqual(updated.createdAt, created, "update 必须保留 createdAt")
+        XCTAssertFalse(updated.isBuiltIn)
+        XCTAssertEqual(updated.name, "改后的名称")
+        XCTAssertEqual(updated.state.speedKmh, 96, accuracy: 0.001)
+        XCTAssertEqual(updated.state.gear, .x2)
+        XCTAssertEqual(updated.state.batteryPercent, 88, accuracy: 0.001)
+        XCTAssertEqual(updated.state.lightMode, .highBeam)
+        XCTAssertEqual(updated.state.callState, 1)
+        XCTAssertEqual(updated.state.callContact, "更新联系人")
+        XCTAssertEqual(updated.state.dockPage, .settings)
+        XCTAssertEqual(updated.state.musicProgressSeconds, 42, accuracy: 0.001)
+        XCTAssertEqual(updated.state.volumePercent, 77, accuracy: 0.001)
+        XCTAssertEqual(updated.state.frontTirePressureBar, 1.8, accuracy: 0.001)
+        XCTAssertFalse(updated.state.animationPlaying)
+
+        // 换实例读回：仍是 6 个（内置 5 + 这 1 个自定义），不是多出一条。
+        let loaded = SimulatorPresetStore(directory: dir).load()
+        XCTAssertEqual(loaded.count, 6)
+        let stored = try XCTUnwrap(loaded.first { !$0.isBuiltIn })
+        XCTAssertEqual(stored.id, saved.id)
+        XCTAssertEqual(stored.createdAt, created)
+        XCTAssertEqual(stored.name, "改后的名称")
+        XCTAssertEqual(stored.state.speedKmh, 96, accuracy: 0.001)
+        XCTAssertEqual(stored.state.gear, .x2)
+        XCTAssertEqual(stored.state.volumePercent, 77, accuracy: 0.001)
+        XCTAssertEqual(stored.state.callContact, "更新联系人")
+
+        // 空名/超长名拒绝，且不改动已存内容。
+        XCTAssertThrowsError(try store.update(id: saved.id,
+                                             draft: SimulatorCustomPresetDraft(name: "  "))) { error in
+            XCTAssertEqual(error as? SimulatorPresetError, .invalidName)
+        }
+        XCTAssertEqual(SimulatorPresetStore(directory: dir).load().first { !$0.isBuiltIn }?.name, "改后的名称")
+
+        // 不存在的 id -> notFound。
+        XCTAssertThrowsError(try store.update(id: UUID(),
+                                             draft: SimulatorCustomPresetDraft(name: "无主"))) { error in
+            XCTAssertEqual(error as? SimulatorPresetError, .notFound)
+        }
+    }
+
+    /// build66：内置预设的 update 一律被拒并抛 builtInProtected，内容不变。
+    func testUpdateBuiltInPresetRejectedWithBuiltInProtected() throws {
+        let (store, dir) = makeTempStore()
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let builtIn = SimulatorPresetStore.builtInPresets[0]
+        let before = store.load()
+
+        XCTAssertThrowsError(try store.update(id: builtIn.id,
+                                             draft: SimulatorCustomPresetDraft(name: "篡改内置"))) { error in
+            XCTAssertEqual(error as? SimulatorPresetError, .builtInProtected)
+        }
+        XCTAssertThrowsError(try store.update(id: builtIn.id,
+                                             name: "篡改内置",
+                                             from: dirtyState())) { error in
+            XCTAssertEqual(error as? SimulatorPresetError, .builtInProtected)
+        }
+        let after = store.load()
+        XCTAssertEqual(after.map(\.id), before.map(\.id))
+        XCTAssertEqual(after.map(\.name), before.map(\.name))
+        XCTAssertEqual(after.map(\.state), before.map(\.state), "内置预设内容不得被修改")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: store.storageURL.path),
+                       "内置预设被拒时不应写出用户预设文件")
+    }
+
+    /// build66：编辑回填——init(preset:) 得到的草稿再把 makeState 套回原状态，
+    /// 与原预设快照逐字段一致（除表单未暴露/由 base 保留的字段）。
+    func testDraftFromPresetRoundTripsSnapshot() throws {
+        let source = SimulatorPresetStore.builtInPresets[0]
+        let draft = SimulatorCustomPresetDraft(preset: source)
+        XCTAssertEqual(draft.name, source.name)
+        XCTAssertEqual(draft.speedKmh, source.state.speedKmh)
+        XCTAssertEqual(draft.gear, source.state.gear)
+        XCTAssertEqual(draft.batteryPercent, source.state.batteryPercent)
+        XCTAssertEqual(draft.odoKm, source.state.odoKm)
+        XCTAssertEqual(draft.tripKm, source.state.tripKm)
+        XCTAssertEqual(draft.batVoltV, source.state.batVoltV)
+        XCTAssertEqual(draft.clockHour, source.state.clockHour)
+        XCTAssertEqual(draft.clockMinute, source.state.clockMinute)
+        XCTAssertEqual(draft.readyOverride, source.state.readyOverride)
+        XCTAssertEqual(draft.powerState, source.state.powerState)
+        XCTAssertEqual(draft.charging, source.state.charging)
+        XCTAssertEqual(draft.regenActive, source.state.regenActive ?? false)
+        XCTAssertEqual(draft.regenLevel, source.state.regenLevel ?? 0.6, accuracy: 0.001)
+        XCTAssertEqual(draft.turnLeft, source.state.turnLeft)
+        XCTAssertEqual(draft.turnRight, source.state.turnRight)
+        XCTAssertEqual(draft.hazard, source.state.hazard)
+        XCTAssertEqual(draft.lightMode, source.state.lightMode ?? (source.state.beamOn ? .highBeam : .off))
+        XCTAssertEqual(draft.weatherType, source.state.weatherType)
+        XCTAssertEqual(draft.weatherValid, source.state.weatherValid)
+        XCTAssertEqual(draft.isDay, source.state.weatherFlag != 0)
+        XCTAssertEqual(draft.callState, source.state.callState)
+        XCTAssertEqual(draft.callContact, source.state.callState == 0 ? "" : source.state.callContact)
+        XCTAssertEqual(draft.callElapsedSeconds, source.state.callElapsedSeconds)
+        XCTAssertEqual(draft.dockPage, source.state.dockPage)
+        XCTAssertEqual(draft.naviMode, source.state.naviMode)
+        XCTAssertEqual(draft.settingsCategory, source.state.settingsCategory)
+        XCTAssertEqual(draft.settingsRowInCategory, source.state.settingsRowInCategory)
+        XCTAssertEqual(draft.settingsEditing, source.state.settingsEditing)
+        XCTAssertEqual(draft.musicPlaying, source.state.musicPlaying)
+        XCTAssertEqual(draft.musicProgressSeconds, source.state.musicProgressSeconds)
+        XCTAssertEqual(draft.volumePercent, source.state.volumePercent)
+        XCTAssertEqual(draft.animationPlaying, source.state.animationPlaying)
+        XCTAssertEqual(draft.tpmsHasData, source.state.tpmsHasData ?? true)
+        XCTAssertEqual(draft.frontTirePressureBar, source.state.frontTirePressureBar)
+        XCTAssertEqual(draft.rearTirePressureBar, source.state.rearTirePressureBar)
+        XCTAssertEqual(draft.frontTireTempC, source.state.frontTireTempC)
+        XCTAssertEqual(draft.rearTireTempC, source.state.rearTireTempC)
+
+        // 套回原状态：完整快照一致（含高级字段）。
+        let base = source.state.applied(to: .cockpitDefault)
+        let state = draft.makeState(base: base)
+        let snapshot = SimulatorSceneSnapshot(state: state)
+        XCTAssertEqual(snapshot.speedKmh, source.state.speedKmh, accuracy: 0.001)
+        XCTAssertEqual(snapshot.gear, source.state.gear)
+        XCTAssertEqual(snapshot.batteryPercent, source.state.batteryPercent, accuracy: 0.001)
+        XCTAssertEqual(snapshot.weatherFlag, source.state.weatherFlag)
+        XCTAssertEqual(snapshot.callState, source.state.callState)
+        XCTAssertEqual(snapshot.callContact, source.state.callState == 0 ? "" : source.state.callContact)
+        XCTAssertEqual(snapshot.dockPage, source.state.dockPage)
+        XCTAssertEqual(snapshot.settingsValues, source.state.settingsValues)
+        XCTAssertEqual(snapshot.volumePercent, source.state.volumePercent, accuracy: 0.001)
+        XCTAssertEqual(snapshot.tpmsHasData, source.state.tpmsHasData)
+        XCTAssertEqual(snapshot.frontTirePressureBar, source.state.frontTirePressureBar, accuracy: 0.001)
+
+        // 自定义预设编辑回填同样一致。
+        let (store, dir) = makeTempStore()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let saved = try store.addCustom(SimulatorCustomPresetDraft(name: "回填验证",
+                                                                   speedKmh: 63,
+                                                                   gear: .c,
+                                                                   batteryPercent: 55,
+                                                                   callState: 2,
+                                                                   callContact: "甲",
+                                                                   callElapsedSeconds: 30,
+                                                                   dockPage: .trip,
+                                                                   volumePercent: 66))
+        let draft2 = SimulatorCustomPresetDraft(preset: saved)
+        XCTAssertEqual(draft2.name, "回填验证")
+        let state2 = draft2.makeState(base: saved.state.applied(to: .cockpitDefault))
+        XCTAssertEqual(state2.speedKmh, 63, accuracy: 0.001)
+        XCTAssertEqual(state2.gear, .c)
+        XCTAssertEqual(state2.callState, 2)
+        XCTAssertEqual(state2.callContact, "甲")
+        XCTAssertEqual(state2.dockPage, .trip)
+        XCTAssertEqual(state2.volumePercent, 66, accuracy: 0.001)
+    }
+
+    /// build66：复制为自定义预设——内置/自定义都可复制，新 id、名称去重、isBuiltIn=false。
+    func testDuplicatePresetCreatesNonBuiltInCopyWithUniqueName() throws {
+        let (store, dir) = makeTempStore()
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let builtIn = SimulatorPresetStore.builtInPresets[1]
+        let copy = try store.duplicate(id: builtIn.id)
+        XCTAssertNotEqual(copy.id, builtIn.id)
+        XCTAssertFalse(copy.isBuiltIn)
+        XCTAssertEqual(copy.state, builtIn.state)
+        XCTAssertNotEqual(copy.name, builtIn.name)
+        XCTAssertTrue(copy.name.hasPrefix(builtIn.name))
+        XCTAssertLessThanOrEqual(copy.name.count, SimulatorPreset.maxNameLength)
+
+        let second = try store.duplicate(id: builtIn.id)
+        XCTAssertNotEqual(second.name, copy.name, "重复复制要生成不同名称")
+        XCTAssertEqual(Set(store.load().map(\.name)).count, store.load().count, "名称不重复")
+        XCTAssertEqual(store.load().count, 7)
+
+        // 自定义预设也可复制。
+        let customCopy = try store.duplicate(id: copy.id)
+        XCTAssertNotEqual(customCopy.id, copy.id)
+        XCTAssertFalse(customCopy.isBuiltIn)
+        XCTAssertEqual(customCopy.state, copy.state)
+        XCTAssertEqual(store.load().count, 8)
+
+        XCTAssertThrowsError(try store.duplicate(id: UUID())) { error in
+            XCTAssertEqual(error as? SimulatorPresetError, .notFound)
+        }
     }
 }
