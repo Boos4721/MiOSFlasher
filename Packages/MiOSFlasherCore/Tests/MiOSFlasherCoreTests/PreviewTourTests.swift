@@ -841,6 +841,7 @@ extension PreviewTourTests {
     }
 
     func testCustomPresetBaseCarriesIntoTourAndRegen() {
+        // build64：自定义预设演示视频的基底与回收强度。
         // 自定义预设作演示基底：电量/天气日夜保留，回收预设强度带入减速段。
         let preset = SimulatorPresetStore.builtInPresets.first { $0.name == "动能回收" }!
         let baseState = preset.applied(to: .cockpitDefault)
