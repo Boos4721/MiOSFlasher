@@ -657,4 +657,31 @@ extension ThemeSimulatorBridgeTests {
         XCTAssertEqual(json["ind_pos_light"] as? Int, 1)
         XCTAssertEqual(json["ind_auto_light"] as? Int, 1)
     }
+
+    func testRegenProducesNegativePowerAndGearGating() {
+        var state = ThemeSimulatorState(speedKmh: 42, gear: .d, batteryPercent: 86)
+        state.regenActive = true
+        state.regenLevel = 0.6
+        XCTAssertTrue(state.effectiveRegen)
+        let regen = ThemeSimulatorBridge.telemetry(for: state)
+        XCTAssertLessThan(regen.powerW, -100, "回收功率须越过主题 -100 W 判定阈值")
+        XCTAssertEqual(regen.peakPwrW, 0)
+        var coast = state; coast.gear = .c
+        var furious = state; furious.gear = .f
+        XCTAssertGreaterThan(ThemeSimulatorBridge.telemetry(for: coast).powerW, regen.powerW)
+        XCTAssertLessThan(ThemeSimulatorBridge.telemetry(for: furious).powerW, regen.powerW)
+        var stronger = state; stronger.regenLevel = 1
+        XCTAssertLessThan(ThemeSimulatorBridge.telemetry(for: stronger).powerW, regen.powerW)
+        for gear in [ThemeSimulatorGear.p, .r, .x1, .x2] {
+            var gated = state; gated.gear = gear
+            XCTAssertFalse(gated.effectiveRegen, "\(gear) 不应回收")
+            XCTAssertGreaterThanOrEqual(ThemeSimulatorBridge.telemetry(for: gated).powerW, 0)
+        }
+        var charging = state; charging.charging = true
+        XCTAssertFalse(charging.effectiveRegen)
+        var slow = state; slow.speedKmh = 2
+        XCTAssertFalse(slow.effectiveRegen)
+        var assist = state; assist.gear = .a; assist.speedKmh = 30
+        XCTAssertLessThan(ThemeSimulatorBridge.telemetry(for: assist).powerW, -100)
+    }
 }

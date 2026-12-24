@@ -122,8 +122,8 @@ final class SimulatorPresetTests: XCTestCase {
 
         let loaded = store.load()
         XCTAssertEqual(loaded.filter(\.isBuiltIn).map(\.name), ["夜间通勤", "高速巡航", "充电中", "来电响铃"])
-        XCTAssertTrue(loaded.prefix(4).allSatisfy(\.isBuiltIn))
-        XCTAssertTrue(loaded.dropFirst(4).allSatisfy { !$0.isBuiltIn })
+        XCTAssertTrue(loaded.prefix(5).allSatisfy(\.isBuiltIn))
+        XCTAssertTrue(loaded.dropFirst(5).allSatisfy { !$0.isBuiltIn })
 
         let night = try XCTUnwrap(loaded.first { $0.name == "夜间通勤" })
         XCTAssertEqual(night.state.gear, .d)
@@ -154,7 +154,7 @@ final class SimulatorPresetTests: XCTestCase {
                 XCTAssertEqual(error as? SimulatorPresetError, .builtInProtected)
             }
         }
-        XCTAssertEqual(store.load().count, 4, "protected built-ins stay intact")
+        XCTAssertEqual(store.load().count, 5, "protected built-ins stay intact")
     }
 
     func testStoreLoadMergesBuiltInsWithUserPresetsAndDeduplicates() throws {
@@ -173,9 +173,9 @@ final class SimulatorPresetTests: XCTestCase {
         try data.write(to: store.storageURL)
 
         let loaded = store.load()
-        XCTAssertEqual(loaded.count, 5)
-        XCTAssertEqual(loaded.prefix(4).map(\.name), ["夜间通勤", "高速巡航", "充电中", "来电响铃"])
-        XCTAssertTrue(loaded.prefix(4).allSatisfy(\.isBuiltIn))
+        XCTAssertEqual(loaded.count, 6)
+        XCTAssertEqual(loaded.prefix(5).map(\.name), ["夜间通勤", "高速巡航", "充电中", "来电响铃", "动能回收"])
+        XCTAssertTrue(loaded.prefix(5).allSatisfy(\.isBuiltIn))
         XCTAssertEqual(loaded.suffix(1).map(\.name), ["用户场景"])
         XCTAssertFalse(loaded.last?.isBuiltIn ?? true)
     }
@@ -193,7 +193,7 @@ final class SimulatorPresetTests: XCTestCase {
 
         let reloaded = SimulatorPresetStore(directory: dir)
         let loaded = reloaded.load()
-        XCTAssertEqual(loaded.count, 5)
+        XCTAssertEqual(loaded.count, 6)
         let stored = try XCTUnwrap(loaded.last)
         XCTAssertEqual(stored.id, saved.id)
         XCTAssertEqual(stored.name, "我的通勤")
@@ -207,9 +207,9 @@ final class SimulatorPresetTests: XCTestCase {
         XCTAssertEqual(SimulatorPresetStore(directory: dir).load().last?.name, "改名后的场景")
 
         let remaining = try reloaded.delete(id: saved.id)
-        XCTAssertEqual(remaining.count, 4)
+        XCTAssertEqual(remaining.count, 5)
         XCTAssertTrue(remaining.allSatisfy(\.isBuiltIn))
-        XCTAssertEqual(SimulatorPresetStore(directory: dir).load().count, 4)
+        XCTAssertEqual(SimulatorPresetStore(directory: dir).load().count, 5)
 
         XCTAssertThrowsError(try reloaded.delete(id: saved.id)) { error in
             XCTAssertEqual(error as? SimulatorPresetError, .notFound)
@@ -431,7 +431,7 @@ final class SimulatorPresetTests: XCTestCase {
         XCTAssertThrowsError(try SimulatorPresetCodec.decode(Data("[]".utf8))) { error in
             XCTAssertEqual(error as? SimulatorPresetError, .malformedJSON)
         }
-        XCTAssertEqual(store.load().count, 4, "failed imports never persist")
+        XCTAssertEqual(store.load().count, 5, "failed imports never persist")
     }
 
     func testImportRejectsEmptyNameAndNormalizesBuiltInFlagsAndIDs() throws {
@@ -449,8 +449,8 @@ final class SimulatorPresetTests: XCTestCase {
         XCTAssertEqual(copy.state, builtIn.state)
 
         let loaded = store.load()
-        XCTAssertEqual(loaded.count, 5)
-        XCTAssertEqual(loaded.filter(\.isBuiltIn).count, 4)
+        XCTAssertEqual(loaded.count, 6)
+        XCTAssertEqual(loaded.filter(\.isBuiltIn).count, 5)
 
         // Export → import round-trip preserves state and metadata for user presets.
         let saved = try store.saveCurrent(name: "导出测试", from: dirtyState())

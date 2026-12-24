@@ -349,6 +349,10 @@ public struct PreviewTour: Equatable, Sendable {
     private func snapshot() -> ThemeSimulatorState {
         var state = baseState
         state.charging = false
+        // 回收默认关，只在减速幕（换挡尾段 / 回驾驶舱）按脚本打开，
+        // 演示视频里能看到负功率与负电流，不污染其它幕。
+        state.regenActive = false
+        state.regenLevel = 0.6
         state.turnLeft = false
         state.turnRight = false
         state.hazard = false
@@ -414,6 +418,12 @@ public struct PreviewTour: Equatable, Sendable {
             let info = gearScene(t)
             state.gear = info.gear
             state.speedKmh = info.speed
+            if t >= 2.0 {
+                // 换挡尾段 104→0 减速：动能回收渐入（0.25s 淡入避免功率跳变），
+                // 低速时桥接层自动衰减，刹停不残留负功率。
+                state.regenActive = true
+                state.regenLevel = 0.85 * Swift.min(1, (t - 2.0) / 0.25)
+            }
         case .reverse:
             let info = reverseScene(t)
             state.gear = info.gear
@@ -557,7 +567,11 @@ public struct PreviewTour: Equatable, Sendable {
             if t < 1.5 {
                 state.speedKmh = 42
             } else {
+                // 回驾驶舱减速段即回收展示：42→0 减速时回收渐入，
+                // 低速自动衰减，演示视频结尾能看清负功率收尾。
                 state.speedKmh = 42 * Swift.max(0, 1 - (t - 1.5))
+                state.regenActive = true
+                state.regenLevel = 0.75 * Swift.min(1, (t - 1.5) / 0.25)
             }
         }
         return state

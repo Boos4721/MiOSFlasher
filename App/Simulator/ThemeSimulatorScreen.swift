@@ -381,10 +381,24 @@ struct ThemeSimulatorScreen: View {
         guard !gestureController.isSettled else { return }
         let wasActive = tour.status == .playing
         if wasActive { tour.pauseForInteraction() }
+        let oldSpeed = state.speedKmh
         let newSpeed = gestureController.tick(dt: PreviewTour.tickInterval)
         if abs(newSpeed - state.speedKmh) > 0.001 {
             gestureLastWrittenSpeed = newSpeed
             state.speedKmh = newSpeed
+            // 手势刹车（下滑减速）自动动能回收，加速或停稳自动关闭；
+            // 手动开关在手势静止时不受影响（上方 isSettled 已返回）。
+            if newSpeed < oldSpeed - 0.001 {
+                switch state.gear {
+                case .a, .e, .c, .d, .f, .s: state.regenActive = true
+                case .p, .h, .r, .x1, .x2: break
+                }
+            } else if newSpeed > oldSpeed + 0.001 {
+                state.regenActive = false
+            }
+            if gestureController.isSettled {
+                state.regenActive = false
+            }
         }
     }
 
@@ -1595,6 +1609,36 @@ struct ThemeSimulatorScreen: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
 
+                HStack(spacing: 8) {
+                    SimulatorChip(title: state.regenActive ? "动能回收：开" : "动能回收：关",
+                                  icon: "arrow.triangle.2.circlepath",
+                                  isOn: state.regenActive,
+                                  color: Palette.green) {
+                        toggleRegen()
+                    }
+                    Text(state.effectiveRegen
+                         ? String(format: "回收功率 %.2f kW（负功率，EXT287 负电流）",
+                                  ThemeSimulatorBridge.telemetry(for: state).powerW / 1000)
+                         : "开启后功率为负、EXT287 电流为负；C 档弱回收，F/S 强回收，低速自动衰减。")
+                        .font(.caption2)
+                        .foregroundColor(Palette.textSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                if state.regenActive {
+                    HStack {
+                        Text("回收强度")
+                            .font(.footnote.weight(.semibold))
+                            .foregroundColor(Palette.text)
+                        Spacer()
+                        Text("\(Int((state.regenLevel * 100).rounded()))%")
+                            .font(.system(.footnote, design: .monospaced).weight(.semibold))
+                            .foregroundColor(Palette.green)
+                    }
+                    Slider(value: bind(\.regenLevel), in: 0...1, step: 0.05)
+                        .tint(Palette.green)
+                        .accessibilityLabel("动能回收强度")
+                }
+
                 HStack {
                     Text("电量")
                         .font(.footnote.weight(.semibold))
@@ -2485,6 +2529,23 @@ struct ThemeSimulatorScreen: View {
         if state.charging {
             state.gear = .p
             state.speedKmh = 0
+            state.regenActive = false
+        }
+    }
+
+    private func toggleRegen() {
+        state.regenActive.toggle()
+        guard state.regenActive else { return }
+        state.charging = false
+        if state.powerState != .on { state.powerState = .on }
+        // 一键可见：驻车/倒车/氮气档或静止时切到 D 档巡航再回收。
+        switch state.gear {
+        case .p, .h, .r, .x1, .x2:
+            state.gear = .d
+            state.readyOverride = nil
+            if state.speedKmh <= 3 { state.speedKmh = 42 }
+        case .a, .e, .c, .d, .f, .s:
+            if state.speedKmh <= 3 { state.speedKmh = 42 }
         }
     }
 
@@ -2583,8 +2644,12 @@ struct ThemeSimulatorScreen: View {
         state.readyOverride = nil // 换档回到 READY 随档位默认
         if gear == .p || gear == .h {
             state.speedKmh = 0
-        } else if gear == .r && state.speedKmh > 8 {
-            state.speedKmh = 8
+            state.regenActive = false
+        } else if gear == .r {
+            if state.speedKmh > 8 { state.speedKmh = 8 }
+            state.regenActive = false
+        } else if gear == .x1 || gear == .x2 {
+            state.regenActive = false
         }
     }
 

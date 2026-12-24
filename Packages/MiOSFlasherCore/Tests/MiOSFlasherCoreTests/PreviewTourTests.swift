@@ -364,6 +364,9 @@ final class PreviewTourTests: XCTestCase {
         XCTAssertEqual(tour.currentScene, .returnCruise)
         XCTAssertEqual(slowing.speedKmh, 21, accuracy: 0.001)
         XCTAssertEqual(slowing.gear, .d)
+        XCTAssertTrue(slowing.regenActive, "回驾驶舱减速段应动能回收")
+        XCTAssertLessThan(ThemeSimulatorBridge.telemetry(for: slowing).powerW, -100)
+        XCTAssertFalse(start.regenActive, "巡航段不回收")
 
         let wrapped = tour.tick(dt: 0.6)!
         XCTAssertEqual(tour.currentScene, .boot)

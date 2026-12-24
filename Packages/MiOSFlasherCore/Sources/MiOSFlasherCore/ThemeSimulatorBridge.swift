@@ -316,6 +316,11 @@ public struct ThemeSimulatorState: Equatable, Sendable {
     public var clockHour: Int
     public var clockMinute: Int
     public var charging: Bool
+    /// 动能回收（build64）：开启且行驶中时功率为负，VM 据此推导
+    /// EXT287/288 负电流（放电正、回充负），主题靠负功率识别回收。
+    public var regenActive: Bool
+    /// 回收强度 0...1（UI 百分比），只在 regenActive 时生效。
+    public var regenLevel: Double
     public var turnLeft: Bool
     public var turnRight: Bool
     public var hazard: Bool
@@ -401,6 +406,8 @@ public struct ThemeSimulatorState: Equatable, Sendable {
                 clockHour: Int = 15,
                 clockMinute: Int = 7,
                 charging: Bool = false,
+                regenActive: Bool = false,
+                regenLevel: Double = 0.6,
                 turnLeft: Bool = false,
                 turnRight: Bool = false,
                 hazard: Bool = false,
@@ -452,6 +459,8 @@ public struct ThemeSimulatorState: Equatable, Sendable {
         self.clockHour = clockHour
         self.clockMinute = clockMinute
         self.charging = charging
+        self.regenActive = regenActive
+        self.regenLevel = regenLevel
         self.turnLeft = turnLeft
         self.turnRight = turnRight
         self.hazard = hazard
@@ -501,6 +510,16 @@ public struct ThemeSimulatorState: Equatable, Sendable {
         switch gear {
         case .p, .h: return false
         case .r, .a, .e, .c, .d, .f, .s, .x1, .x2: return true
+        }
+    }
+
+    /// 生效的动能回收：开关开、READY、未充电、骑行档（A/E/C/D/F/S；
+    /// P/H/R/X 氮气档不回收）且车速 > 3 km/h（低速回收自然衰减到零）。
+    public var effectiveRegen: Bool {
+        guard regenActive, effectiveReady, !effectiveCharging, speedKmh > 3 else { return false }
+        switch gear {
+        case .a, .e, .c, .d, .f, .s: return true
+        case .p, .h, .r, .x1, .x2: return false
         }
     }
 
@@ -866,7 +885,24 @@ public enum ThemeSimulatorBridge {
         case .x2: powerFactor = 1.25
         }
         let power: Double
-        if speed <= 0.01 || powerFactor <= 0 {
+        if state.effectiveRegen, speed > 3 {
+            // 动能回收：负功率。强度随车速上升、低速衰减；C 滑行档回收弱，
+            // F/S 激烈档回收强。42 km/h、D 档、60% 强度约 -850 W，
+            // VM 推导 EXT287 约 -15 A，足够主题判定回收（阈值 -100 W）。
+            let regenGearFactor: Double
+            switch state.gear {
+            case .a: regenGearFactor = 0.6
+            case .e: regenGearFactor = 0.7
+            case .c: regenGearFactor = 0.35
+            case .f, .s: regenGearFactor = 1.25
+            default: regenGearFactor = 1.0
+            }
+            let level = Swift.min(1, Swift.max(0, state.regenLevel))
+            let taper = Swift.min(1, speed / 18)
+            let magnitude = (120 + speed * 26 + speed * speed * 0.12)
+                * level * regenGearFactor * taper
+            power = -Swift.min(3200, magnitude)
+        } else if speed <= 0.01 || powerFactor <= 0 {
             power = 0
         } else {
             let base = 300 + speed * 36 + speed * speed * 0.35

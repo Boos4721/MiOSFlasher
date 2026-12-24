@@ -25,6 +25,9 @@ public struct SimulatorSceneSnapshot: Codable, Equatable, Sendable {
     // 电源 / 充电
     public var powerState: ThemeSimulatorPowerState
     public var charging: Bool
+    /// 动能回收（build64）；可选以兼容旧预设存档，nil = 关 / 默认强度。
+    public var regenActive: Bool?
+    public var regenLevel: Double?
     // 灯光与信号
     public var turnLeft: Bool
     public var turnRight: Bool
@@ -80,6 +83,8 @@ public struct SimulatorSceneSnapshot: Codable, Equatable, Sendable {
         readyOverride = state.readyOverride
         powerState = state.powerState
         charging = state.charging
+        regenActive = state.regenActive
+        regenLevel = state.regenLevel
         turnLeft = state.turnLeft
         turnRight = state.turnRight
         hazard = state.hazard
@@ -129,6 +134,8 @@ public struct SimulatorSceneSnapshot: Codable, Equatable, Sendable {
         next.readyOverride = readyOverride
         next.powerState = powerState
         next.charging = charging
+        next.regenActive = regenActive ?? false
+        next.regenLevel = Swift.min(1, Swift.max(0, regenLevel ?? 0.6))
         next.turnLeft = turnLeft
         next.turnRight = turnRight
         next.hazard = hazard
@@ -191,6 +198,7 @@ public struct SimulatorSceneSnapshot: Codable, Equatable, Sendable {
             parts.append("\(Int(speedKmh.rounded())) km/h")
             parts.append("电量 \(Int(batteryPercent.rounded()))%")
             if charging { parts.append("充电中") }
+            if regenActive == true { parts.append("动能回收") }
         }
         if callState == 1 || incomingCall {
             parts.append("来电响铃")
@@ -356,6 +364,21 @@ public struct SimulatorPresetStore {
         charging.callElapsedSeconds = 0
         charging.callContact = ""
 
+        var regen = ThemeSimulatorState.cockpitDefault
+        regen.gear = .f
+        regen.speedKmh = 48
+        regen.batteryPercent = 72
+        regen.charging = false
+        regen.regenActive = true
+        regen.regenLevel = 0.8
+        regen.powerState = .on
+        regen.weatherType = 1
+        regen.weatherFlag = 1
+        regen.callState = 0
+        regen.incomingCall = false
+        regen.callElapsedSeconds = 0
+        regen.callContact = ""
+
         var call = ThemeSimulatorState.cockpitDefault
         call.gear = .p
         call.speedKmh = 0
@@ -389,7 +412,12 @@ public struct SimulatorPresetStore {
                             name: "来电响铃",
                             createdAt: createdAt,
                             isBuiltIn: true,
-                            simulatorState: call)
+                            simulatorState: call),
+            SimulatorPreset(id: builtInID(5),
+                            name: "动能回收",
+                            createdAt: createdAt,
+                            isBuiltIn: true,
+                            simulatorState: regen)
         ]
     }()
 
