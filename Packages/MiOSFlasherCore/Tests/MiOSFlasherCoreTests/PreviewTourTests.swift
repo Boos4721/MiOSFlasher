@@ -1,7 +1,26 @@
 import XCTest
 @testable import MiOSFlasherCore
 
+
+/// CI 诊断：把失败用例打成 GitHub Actions annotation，日志拿不到时也能定位。
+final class CIFailureAnnotator: NSObject, XCTestObservation {
+    static let shared = CIFailureAnnotator()
+    private static var registered = false
+    static func registerOnce() {
+        guard !registered else { return }
+        registered = true
+        XCTestObservationCenter.shared.addTestObserver(shared)
+    }
+    func testCase(_ testCase: XCTestCase, didFailWithDescription description: String,
+                  inFile filePath: String?, atLine lineNumber: Int) {
+        let name = testCase.name.replacingOccurrences(of: "\n", with: " ")
+        let desc = description.replacingOccurrences(of: "\n", with: " ")
+        print("::error::FAIL \(name) line \(lineNumber): \(desc)")
+    }
+}
+
 final class PreviewTourTests: XCTestCase {
+    override func setUp() { super.setUp(); CIFailureAnnotator.registerOnce() }
     private let base = ThemeSimulatorState.cockpitDefault
 
     private func sample(_ scene: PreviewTourScene, elapsed: Double) -> ThemeSimulatorState {

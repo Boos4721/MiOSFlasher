@@ -2,6 +2,7 @@ import XCTest
 @testable import MiOSFlasherCore
 
 final class SimulatorPresetTests: XCTestCase {
+    override func setUp() { super.setUp(); CIFailureAnnotator.registerOnce() }
     private func makeTempStore() -> (SimulatorPresetStore, URL) {
         let dir = FileManager.default.temporaryDirectory
             .appendingPathComponent("mios-preset-tests-\(UUID().uuidString)", isDirectory: true)

@@ -2,6 +2,7 @@ import XCTest
 @testable import MiOSFlasherCore
 
 final class ThemeSimulatorBridgeTests: XCTestCase {
+    override func setUp() { super.setUp(); CIFailureAnnotator.registerOnce() }
     private func decode(_ json: String) -> [String: Any] {
         guard let data = json.data(using: .utf8),
               let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
