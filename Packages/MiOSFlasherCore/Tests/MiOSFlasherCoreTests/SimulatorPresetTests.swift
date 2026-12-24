@@ -121,7 +121,7 @@ final class SimulatorPresetTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: dir) }
 
         let loaded = store.load()
-        XCTAssertEqual(loaded.filter(\.isBuiltIn).map(\.name), ["夜间通勤", "高速巡航", "充电中", "来电响铃"])
+        XCTAssertEqual(loaded.filter(\.isBuiltIn).map(\.name), ["夜间通勤", "高速巡航", "充电中", "来电响铃", "动能回收"])
         XCTAssertTrue(loaded.prefix(5).allSatisfy(\.isBuiltIn))
         XCTAssertTrue(loaded.dropFirst(5).allSatisfy { !$0.isBuiltIn })
 
@@ -231,7 +231,7 @@ final class SimulatorPresetTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: dir) }
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         try Data("{ not json".utf8).write(to: store.storageURL)
-        XCTAssertEqual(store.load().map(\.name), ["夜间通勤", "高速巡航", "充电中", "来电响铃"])
+        XCTAssertEqual(store.load().map(\.name), ["夜间通勤", "高速巡航", "充电中", "来电响铃", "动能回收"])
         // Saving after corruption recovers cleanly.
         let saved = try store.saveCurrent(name: "恢复", from: .cockpitDefault)
         XCTAssertEqual(store.load().last?.id, saved.id)
