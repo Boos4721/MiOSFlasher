@@ -14,6 +14,16 @@ struct TourVideoExportView: View {
 
     @StateObject private var exporter = TourVideoExporter()
     @State private var includeCaptions = false
+    /// 自定义预设演示（build64）：选中的模拟器预设（含用户自定义）作为演示基底；
+    /// 空 = 默认场景。选择持久化，预设被删后自动回退默认。
+    @AppStorage("tourExportPresetID") private var presetIDRaw = ""
+    @State private var presets: [SimulatorPreset] = []
+    private var selectedPreset: SimulatorPreset? {
+        presets.first { $0.id.uuidString == presetIDRaw }
+    }
+    private var presetBaseState: ThemeSimulatorState? {
+        selectedPreset?.applied(to: .cockpitDefault)
+    }
     /// 帧率选择持久化（演示视频与路测合成共用，默认 60）。
     @AppStorage(VideoExportFPSPreference.storageKey) private var fpsRaw = TourVideoFPS.defaultValue.rawValue
     @State private var shareItem: TourExportShareItem?
@@ -48,7 +58,9 @@ struct TourVideoExportView: View {
                             exporter.export(themeData: themeData,
                                             themeTitle: themeName,
                                             includeCaptions: includeCaptions,
-                                            fps: fps.rawValue)
+                                            fps: fps.rawValue,
+                                            baseState: presetBaseState,
+                                            presetName: selectedPreset?.name)
                         }
                     }
                     AppButton(title: "关闭", icon: "xmark", tone: .neutral) {
@@ -66,6 +78,8 @@ struct TourVideoExportView: View {
         }
         .photoSaveAlert($photoAlert)
         .onAppear {
+            presets = SimulatorPresetStore().load()
+            if !presetIDRaw.isEmpty, selectedPreset == nil { presetIDRaw = "" }
             #if DEBUG
             if let demo = UIDemo.tourExportDemo {
                 let url = FileManager.default.temporaryDirectory
@@ -112,6 +126,7 @@ struct TourVideoExportView: View {
 
     private var optionsCard: some View {
         VStack(alignment: .leading, spacing: 10) {
+            presetPicker
             fpsPicker
             Toggle(isOn: $includeCaptions) {
                 VStack(alignment: .leading, spacing: 2) {
@@ -132,6 +147,7 @@ struct TourVideoExportView: View {
                     KeyValueRow(key: "时长", value: String(format: "%.2f 秒", plan.duration))
                     KeyValueRow(key: "分辨率", value: "\(TourVideoPlan.width) × \(TourVideoPlan.height) @ \(plan.fps) fps")
                     KeyValueRow(key: "场景", value: "\(plan.sceneCount) 幕 × \(String(format: "%.0f", plan.sceneDuration)) 秒")
+                    KeyValueRow(key: "演示预设", value: selectedPreset?.name ?? "默认场景")
                 }
             }
             .accessibilityIdentifier("tour-export-plan-summary")
@@ -144,6 +160,56 @@ struct TourVideoExportView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(RoundedRectangle(cornerRadius: Layout.cardRadius, style: .continuous).fill(Palette.surface))
         .overlay(RoundedRectangle(cornerRadius: Layout.cardRadius, style: .continuous).stroke(Palette.border, lineWidth: 1))
+    }
+
+    private var presetPicker: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("演示预设")
+                .font(.footnote.weight(.semibold))
+                .foregroundColor(Palette.text)
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    presetChip(title: "默认场景", icon: "play.rectangle", selected: selectedPreset == nil) {
+                        presetIDRaw = ""
+                    }
+                    ForEach(presets) { preset in
+                        presetChip(title: preset.name,
+                                   icon: preset.isBuiltIn ? "star.fill" : "bookmark.fill",
+                                   selected: selectedPreset?.id == preset.id) {
+                            presetIDRaw = preset.id.uuidString
+                        }
+                    }
+                }
+            }
+            Text(selectedPreset.map { "以预设「\($0.name)」为基底（\($0.summary)）：电量/天气日夜/里程/胎压/音乐跟随预设，档位车速仍按演示脚本。" }
+                 ?? "默认驾驶舱基底；也可选择内置或自定义预设（在模拟器场景预设里保存）作为演示基底。")
+                .font(.caption2)
+                .foregroundColor(Palette.textSecondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .accessibilityIdentifier("tour-export-preset-picker")
+    }
+
+    private func presetChip(title: String, icon: String, selected: Bool,
+                            action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 5) {
+                Image(systemName: icon)
+                    .font(.caption2.weight(.semibold))
+                Text(title)
+                    .font(.caption.weight(.semibold))
+                    .lineLimit(1)
+            }
+            .foregroundColor(selected ? Palette.toneA : Palette.textSecondary)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 7)
+            .background(Capsule().fill(selected ? Palette.toneA.opacity(0.13) : Palette.surfaceInset))
+            .overlay(Capsule().stroke(selected ? Palette.toneA.opacity(0.55) : Palette.border, lineWidth: 1))
+            .contentShape(Capsule())
+        }
+        .buttonStyle(PressableButtonStyle())
+        .accessibilityLabel("演示预设 \(title)")
+        .accessibilityAddTraits(selected ? [.isSelected] : [])
     }
 
     private var fpsPicker: some View {
@@ -261,7 +327,9 @@ struct TourVideoExportView: View {
                     exporter.export(themeData: themeData,
                                     themeTitle: themeName,
                                     includeCaptions: includeCaptions,
-                                    fps: fps.rawValue)
+                                    fps: fps.rawValue,
+                                    baseState: presetBaseState,
+                                    presetName: selectedPreset?.name)
                 }
             }
             if let saveToast = saveToast {

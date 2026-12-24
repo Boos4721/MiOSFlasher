@@ -52,7 +52,9 @@ final class TourVideoExporter: ObservableObject {
                 includeCaptions: Bool,
                 fps: Int = TourVideoPlan.fps,
                 startAtScene: PreviewTourScene? = nil,
-                maxFrames: Int? = nil) {
+                maxFrames: Int? = nil,
+                baseState: ThemeSimulatorState? = nil,
+                presetName: String? = nil) {
         guard !isExporting else { return }
         isExporting = true
         cancelled = false
@@ -63,7 +65,7 @@ final class TourVideoExporter: ObservableObject {
         captionCache = [:]
         FlashLiveActivityController.shared.start(
             title: "导出演示视频", stage: "加载主题", progress: 0,
-            detail: themeTitle)
+            detail: presetName.map { "\(themeTitle) · 预设「\($0)」" } ?? themeTitle)
         outputURL = nil
         errorMessage = nil
         let engine = ThemeSimulatorEngine()
@@ -78,7 +80,9 @@ final class TourVideoExporter: ObservableObject {
                 }
                 let layout = engine.themeInfo?.dockLayout
                     ?? ThemeSimulatorDockProbe.probe(programs: [], flags: 0)
-                var base = ThemeSimulatorState.cockpitDefault
+                // 自定义预设演示：预设决定电量/天气日夜/里程/胎压/音乐等基底，
+                // 演示脚本仍控制档位/车速/页面时序；无预设时用默认驾驶舱。
+                var base = baseState ?? ThemeSimulatorState.cockpitDefault
                 base.applyDockLayout(layout)
                 let plan = TourVideoPlan(steps: PreviewTour.buildSteps(baseState: base),
                                          fps: fps,

@@ -839,4 +839,21 @@ extension PreviewTourTests {
         XCTAssertEqual(sample(.nightMode, elapsed: 1.5).lightMode, .auto)
         XCTAssertEqual(sample(.nightMode, elapsed: 0.5).lightMode, .off)
     }
+
+    func testCustomPresetBaseCarriesIntoTourAndRegen() {
+        // 自定义预设作演示基底：电量/天气日夜保留，回收预设强度带入减速段。
+        let preset = SimulatorPresetStore.builtInPresets.first { $0.name == "动能回收" }!
+        let baseState = preset.applied(to: .cockpitDefault)
+        XCTAssertTrue(baseState.regenActive)
+        var tour = PreviewTour(baseState: baseState)
+        tour.start(at: .cruise, elapsed: 2.0)
+        let cruise = tour.currentState!
+        XCTAssertEqual(cruise.batteryPercent, 72, accuracy: 0.001)
+        XCTAssertFalse(cruise.regenActive, "巡航段不回收")
+        tour.start(at: .returnCruise, elapsed: 2.0)
+        let slowing = tour.currentState!
+        XCTAssertTrue(slowing.regenActive)
+        XCTAssertEqual(slowing.regenLevel, 0.8, accuracy: 0.001, "预设回收强度 80% 带入演示")
+        XCTAssertLessThan(ThemeSimulatorBridge.telemetry(for: slowing).powerW, -100)
+    }
 }

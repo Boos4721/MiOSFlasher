@@ -422,7 +422,7 @@ public struct PreviewTour: Equatable, Sendable {
                 // 换挡尾段 104→0 减速：动能回收渐入（0.25s 淡入避免功率跳变），
                 // 低速时桥接层自动衰减，刹停不残留负功率。
                 state.regenActive = true
-                state.regenLevel = 0.85 * Swift.min(1, (t - 2.0) / 0.25)
+                state.regenLevel = (baseState.regenActive ? Swift.max(baseState.regenLevel, 0.85) : 0.85) * Swift.min(1, (t - 2.0) / 0.25)
             }
         case .reverse:
             let info = reverseScene(t)
@@ -571,7 +571,7 @@ public struct PreviewTour: Equatable, Sendable {
                 // 低速自动衰减，演示视频结尾能看清负功率收尾。
                 state.speedKmh = 42 * Swift.max(0, 1 - (t - 1.5))
                 state.regenActive = true
-                state.regenLevel = 0.75 * Swift.min(1, (t - 1.5) / 0.25)
+                state.regenLevel = (baseState.regenActive ? Swift.max(baseState.regenLevel, 0.75) : 0.75) * Swift.min(1, (t - 1.5) / 0.25)
             }
         }
         return state

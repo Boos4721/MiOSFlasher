@@ -58,11 +58,12 @@ struct SimulatorPresetsPanel: View {
     let onDelete: (SimulatorPreset) -> Void
     let onExport: (SimulatorPreset) -> Void
     let onImport: () -> Void
+    var onPlayDemo: ((SimulatorPreset) -> Void)? = nil
 
     var body: some View {
         SimulatorControlCard(title: "场景预设", icon: "bookmark.fill", tint: Palette.toneA) {
             VStack(alignment: .leading, spacing: 8) {
-                Text("点击预设立即应用当前场景（档位/车速/电量/天气/日夜/设置/音量等）；长按可导出 JSON，用户预设还可重命名/删除。内置预设不可删除或重命名。")
+                Text("点击预设立即应用当前场景（档位/车速/电量/天气/日夜/设置/音量等）；长按可用此预设播放演示、导出 JSON，用户预设还可重命名/删除。内置预设不可删除或重命名。")
                     .font(.caption2)
                     .foregroundColor(Palette.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -154,6 +155,13 @@ struct SimulatorPresetsPanel: View {
         }
         .buttonStyle(PressableButtonStyle())
         .contextMenu {
+            if let onPlayDemo {
+                Button {
+                    onPlayDemo(preset)
+                } label: {
+                    Label("用此预设播放演示", systemImage: "play.rectangle.fill")
+                }
+            }
             Button {
                 onExport(preset)
             } label: {
@@ -173,7 +181,7 @@ struct SimulatorPresetsPanel: View {
             }
         }
         .accessibilityLabel("\(preset.name)：\(preset.summary)")
-        .accessibilityHint(preset.isBuiltIn ? "内置预设，点击应用，长按可导出" : "点击应用，长按可重命名、删除或导出")
+        .accessibilityHint(preset.isBuiltIn ? "内置预设，点击应用，长按可用此预设播放演示或导出" : "点击应用，长按可用此预设播放演示、重命名、删除或导出")
         .accessibilityAddTraits(selected ? .isSelected : [])
         .accessibilityIdentifier("simulator-preset-\(preset.isBuiltIn ? preset.name : preset.id.uuidString)")
     }

@@ -2250,7 +2250,8 @@ struct ThemeSimulatorScreen: View {
                               onRequestRename: { presetNameRequest = SimulatorPresetNameRequest(mode: .rename($0)) },
                               onDelete: { presetPendingDelete = $0 },
                               onExport: { exportPreset($0) },
-                              onImport: { presetSheet = .importer })
+                              onImport: { presetSheet = .importer },
+                              onPlayDemo: { playDemo(with: $0) })
             .id("presets")
             .sheet(item: $presetSheet) { sheet in
                 presetSheetContent(sheet)
@@ -2286,6 +2287,13 @@ struct ThemeSimulatorScreen: View {
         if announce {
             showPresetFeedback("已应用预设「\(preset.name)」", error: false)
         }
+    }
+
+    /// 自定义预设演示：先应用预设作基底，再以它启动演示巡游。
+    private func playDemo(with preset: SimulatorPreset) {
+        applyPreset(preset)
+        startTour()
+        showPresetFeedback("以预设「\(preset.name)」播放演示", error: false)
     }
 
     private func existingPresetNames(for request: SimulatorPresetNameRequest) -> Set<String> {
