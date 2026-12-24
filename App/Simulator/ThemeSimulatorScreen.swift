@@ -2313,9 +2313,9 @@ struct ThemeSimulatorScreen: View {
                 let preset = try presetStore.saveCurrent(name: name, from: state)
                 presets = presetStore.load()
                 appliedPresetID = preset.id
-                showPresetFeedback("已保存预设「\(preset.name)」", error: false)
+                showPresetFeedback("已保存自定义预设「\(preset.name)」", error: false)
             } catch {
-                showPresetFeedback("保存失败：\(error.localizedDescription)", error: true)
+                showPresetFeedback("保存自定义预设失败：\(error.localizedDescription)", error: true)
             }
         case .rename(let preset):
             do {

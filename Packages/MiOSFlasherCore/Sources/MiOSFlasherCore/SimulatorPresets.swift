@@ -286,6 +286,49 @@ public enum SimulatorPresetError: Error, Equatable, LocalizedError, Sendable {
     }
 }
 
+/// 新建自定义预设的表单草稿（build65）：演示视频导出面板的「新建自定义预设」入口
+/// 用这些字段拼出快照，避免 UI 层直接摆弄 ThemeSimulatorState 的几十个属性。
+public struct SimulatorCustomPresetDraft: Equatable, Sendable {
+    public var name: String
+    public var batteryPercent: Double
+    public var weatherType: Int
+    public var isDay: Bool
+    public var regenActive: Bool
+    public var regenLevel: Double
+    public var musicPlaying: Bool
+
+    public init(name: String,
+                batteryPercent: Double = 70,
+                weatherType: Int = 1,
+                isDay: Bool = true,
+                regenActive: Bool = false,
+                regenLevel: Double = 0.6,
+                musicPlaying: Bool = true) {
+        self.name = name
+        self.batteryPercent = batteryPercent
+        self.weatherType = weatherType
+        self.isDay = isDay
+        self.regenActive = regenActive
+        self.regenLevel = regenLevel
+        self.musicPlaying = musicPlaying
+    }
+
+    /// 以驾驶舱默认为基底，套用表单字段得到可保存的场景状态。
+    public func makeState(base: ThemeSimulatorState = .cockpitDefault) -> ThemeSimulatorState {
+        var state = base
+        state.powerState = .on
+        state.batteryPercent = Swift.min(100, Swift.max(0, batteryPercent))
+        state.weatherType = Swift.min(SimulatorSceneSnapshot.weatherNames.count - 1,
+                                     Swift.max(0, weatherType))
+        state.weatherValid = true
+        state.weatherFlag = isDay ? 1 : 0
+        state.regenActive = regenActive
+        state.regenLevel = Swift.min(1, Swift.max(0, regenLevel))
+        state.musicPlaying = musicPlaying
+        return state
+    }
+}
+
 /// 预设 JSON 编解码（导出分享与导入共用）。
 public enum SimulatorPresetCodec {
     public static func encode(_ preset: SimulatorPreset) throws -> Data {
@@ -471,6 +514,20 @@ public struct SimulatorPresetStore {
         users.append(preset)
         try saveUserPresets(users)
         return preset
+    }
+
+    /// 新建自定义预设（build65）：名称必填，其余字段来自表单草稿；
+    /// 一律存为用户预设（isBuiltIn = false），返回落盘后的预设。
+    @discardableResult
+    public func addCustom(_ draft: SimulatorCustomPresetDraft,
+                          at date: Date = Date()) throws -> SimulatorPreset {
+        guard let normalized = SimulatorPreset.normalizedName(draft.name) else {
+            throw SimulatorPresetError.invalidName
+        }
+        return try add(SimulatorPreset(name: normalized,
+                                       createdAt: date,
+                                       isBuiltIn: false,
+                                       simulatorState: draft.makeState()))
     }
 
     @discardableResult

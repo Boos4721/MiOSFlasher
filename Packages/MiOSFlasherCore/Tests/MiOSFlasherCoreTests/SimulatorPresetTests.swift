@@ -180,6 +180,93 @@ final class SimulatorPresetTests: XCTestCase {
         XCTAssertFalse(loaded.last?.isBuiltIn ?? true)
     }
 
+    // MARK: Custom preset (build65)
+
+    /// build65：新建自定义预设走 addCustom / saveCurrent 后，落盘的文件里
+    /// 读回来是非内置（isBuiltIn=false）的用户预设，字段完整。
+    func testAddCustomPresetPersistsAsNonBuiltInAndReloads() throws {
+        let (store, dir) = makeTempStore()
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let draft = SimulatorCustomPresetDraft(name: "  我的夜班通勤  ",
+                                               batteryPercent: 38,
+                                               weatherType: 11, // 小雨
+                                               isDay: false,
+                                               regenActive: true,
+                                               regenLevel: 0.75,
+                                               musicPlaying: false)
+        let saved = try store.addCustom(draft)
+        XCTAssertEqual(saved.name, "我的夜班通勤")
+        XCTAssertFalse(saved.isBuiltIn, "自定义预设必须是非内置用户预设")
+
+        // 快照字段真正进了存档（不是只存了个名字）。
+        XCTAssertEqual(saved.state.batteryPercent, 38, accuracy: 0.001)
+        XCTAssertEqual(saved.state.weatherType, 11)
+        XCTAssertEqual(saved.state.weatherName, "小雨")
+        XCTAssertEqual(saved.state.weatherFlag, 0, "夜间 = EXT281 0")
+        XCTAssertEqual(saved.state.regenActive, true)
+        XCTAssertEqual(try XCTUnwrap(saved.state.regenLevel), 0.75, accuracy: 0.001)
+        XCTAssertFalse(saved.state.musicPlaying)
+
+        // 换一个 store 实例从磁盘读回：内置 5 个 + 这 1 个自定义。
+        let reloaded = SimulatorPresetStore(directory: dir)
+        let loaded = reloaded.load()
+        XCTAssertEqual(loaded.count, 6)
+        XCTAssertEqual(loaded.prefix(5).map(\.name),
+                       ["夜间通勤", "高速巡航", "充电中", "来电响铃", "动能回收"])
+        XCTAssertTrue(loaded.prefix(5).allSatisfy(\.isBuiltIn))
+        let custom = try XCTUnwrap(loaded.first { !$0.isBuiltIn })
+        XCTAssertEqual(custom.id, saved.id)
+        XCTAssertEqual(custom.name, "我的夜班通勤")
+        XCTAssertEqual(custom.state.batteryPercent, 38, accuracy: 0.001)
+        XCTAssertEqual(custom.state.weatherType, 11)
+        XCTAssertEqual(custom.state.weatherFlag, 0)
+        XCTAssertEqual(custom.state.regenActive, true)
+        XCTAssertEqual(try XCTUnwrap(custom.state.regenLevel), 0.75, accuracy: 0.001)
+        XCTAssertFalse(custom.state.musicPlaying)
+        XCTAssertEqual(reloaded.preset(id: custom.id)?.name, "我的夜班通勤")
+
+        // 快照能当演示基底用：套到驾驶舱默认上，字段保留。
+        let base = custom.applied(to: .cockpitDefault)
+        XCTAssertEqual(base.batteryPercent, 38, accuracy: 0.001)
+        XCTAssertEqual(base.weatherFlag, 0)
+        XCTAssertTrue(base.regenActive)
+        XCTAssertEqual(base.regenLevel, 0.75, accuracy: 0.001, "regenLevel 在 state 上是非可选")
+        XCTAssertFalse(base.musicPlaying)
+
+        // 名称校验：空名/超长直接拒绝，不落盘。
+        XCTAssertThrowsError(try reloaded.addCustom(SimulatorCustomPresetDraft(name: "   "))) { error in
+            XCTAssertEqual(error as? SimulatorPresetError, .invalidName)
+        }
+        XCTAssertThrowsError(try reloaded.addCustom(
+            SimulatorCustomPresetDraft(name: String(repeating: "长", count: 33)))) { error in
+            XCTAssertEqual(error as? SimulatorPresetError, .invalidName)
+        }
+        XCTAssertEqual(SimulatorPresetStore(directory: dir).load().count, 6)
+    }
+
+    /// build65：saveCurrent 保存的当前场景同样是可读回的非内置预设，
+    /// 与 addCustom 走同一条用户预设存储路径。
+    func testSaveCurrentReloadsAsNonBuiltInPreset() throws {
+        let (store, dir) = makeTempStore()
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let saved = try store.saveCurrent(name: "当前场景快照", from: dirtyState())
+        XCTAssertFalse(saved.isBuiltIn)
+
+        let loaded = SimulatorPresetStore(directory: dir).load()
+        XCTAssertEqual(loaded.count, 6)
+        let custom = try XCTUnwrap(loaded.last)
+        XCTAssertFalse(custom.isBuiltIn)
+        XCTAssertEqual(custom.id, saved.id)
+        XCTAssertEqual(custom.name, "当前场景快照")
+        XCTAssertEqual(custom.state.speedKmh, 88, accuracy: 0.001)
+        XCTAssertEqual(custom.state.gear, .s)
+        XCTAssertEqual(custom.state.batteryPercent, 33, accuracy: 0.001)
+        XCTAssertEqual(custom.state.weatherType, 12)
+        XCTAssertEqual(loaded.filter { !$0.isBuiltIn }.count, 1)
+    }
+
     // MARK: Store persistence
 
     func testStoreSaveRenameDeletePersistsAcrossInstances() throws {

@@ -18,6 +18,9 @@ struct TourVideoExportView: View {
     /// 空 = 默认场景。选择持久化，预设被删后自动回退默认。
     @AppStorage("tourExportPresetID") private var presetIDRaw = ""
     @State private var presets: [SimulatorPreset] = []
+    /// build65：「新建自定义预设」编辑表单。
+    @State private var showCustomEditor = false
+    @State private var customPresetError: String?
     private var selectedPreset: SimulatorPreset? {
         presets.first { $0.id.uuidString == presetIDRaw }
     }
@@ -75,6 +78,12 @@ struct TourVideoExportView: View {
         // 只有点「取消导出」或「关闭」才取消。
         .sheet(item: $shareItem) { item in
             ShareSheet(items: [item.url])
+        }
+        .sheet(isPresented: $showCustomEditor) {
+            CustomPresetEditorView(existingNames: Set(presets.map(\.name)),
+                                   onCancel: { showCustomEditor = false },
+                                   onSave: { draft in saveCustomPreset(draft) })
+                .appSheetPresentation()
         }
         .photoSaveAlert($photoAlert)
         .onAppear {
@@ -162,27 +171,97 @@ struct TourVideoExportView: View {
         .overlay(RoundedRectangle(cornerRadius: Layout.cardRadius, style: .continuous).stroke(Palette.border, lineWidth: 1))
     }
 
+    private var builtInPresets: [SimulatorPreset] {
+        presets.filter { $0.isBuiltIn }
+    }
+
+    private var customPresets: [SimulatorPreset] {
+        presets.filter { !$0.isBuiltIn }
+    }
+
     private var presetPicker: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text("演示预设")
-                .font(.footnote.weight(.semibold))
-                .foregroundColor(Palette.text)
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 6) {
+                Text("演示预设")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundColor(Palette.text)
+                Spacer(minLength: 0)
+                Button {
+                    showCustomEditor = true
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: "plus.circle.fill")
+                            .font(.caption2.weight(.semibold))
+                        Text("新建自定义预设")
+                            .font(.caption.weight(.semibold))
+                            .lineLimit(1)
+                    }
+                    .foregroundColor(Palette.toneA)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 6)
+                    .background(Capsule().fill(Palette.toneA.opacity(0.14)))
+                    .overlay(Capsule().stroke(Palette.toneA.opacity(0.38), lineWidth: 1))
+                    .contentShape(Capsule())
+                }
+                .buttonStyle(PressableButtonStyle())
+                .accessibilityLabel("＋ 新建自定义预设")
+                .accessibilityIdentifier("tour-export-new-custom-preset")
+            }
+            presetGroupLabel("默认场景", identifier: "tour-export-preset-group-default")
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 8) {
                     presetChip(title: "默认场景", icon: "play.rectangle", selected: selectedPreset == nil) {
                         presetIDRaw = ""
                     }
-                    ForEach(presets) { preset in
+                }
+            }
+            presetGroupLabel("内置预设", identifier: "tour-export-preset-group-builtin")
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    ForEach(builtInPresets) { preset in
                         presetChip(title: preset.name,
-                                   icon: preset.isBuiltIn ? "star.fill" : "bookmark.fill",
+                                   icon: "star.fill",
                                    selected: selectedPreset?.id == preset.id) {
                             presetIDRaw = preset.id.uuidString
                         }
                     }
                 }
             }
-            Text(selectedPreset.map { "以预设「\($0.name)」为基底（\($0.summary)）：电量/天气日夜/里程/胎压/音乐跟随预设，档位车速仍按演示脚本。" }
-                 ?? "默认驾驶舱基底；也可选择内置或自定义预设（在模拟器场景预设里保存）作为演示基底。")
+            presetGroupLabel("我的自定义预设", identifier: "tour-export-preset-group-custom")
+            if customPresets.isEmpty {
+                Text("还没有自定义预设：点上面「新建自定义预设」，填名称/电量/天气日夜/动能回收/音乐，保存后会自动选中作为演示基底。")
+                    .font(.caption2)
+                    .foregroundColor(Palette.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 8)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(RoundedRectangle(cornerRadius: Layout.innerRadius, style: .continuous)
+                        .fill(Palette.surfaceInset))
+                    .overlay(RoundedRectangle(cornerRadius: Layout.innerRadius, style: .continuous)
+                        .stroke(Palette.border, lineWidth: 1))
+                    .accessibilityIdentifier("tour-export-custom-preset-empty")
+            } else {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        ForEach(customPresets) { preset in
+                            presetChip(title: preset.name,
+                                       icon: "bookmark.fill",
+                                       selected: selectedPreset?.id == preset.id,
+                                       isCustom: true,
+                                       identifier: "tour-export-custom-preset-\(preset.id.uuidString)") {
+                                presetIDRaw = preset.id.uuidString
+                            }
+                        }
+                    }
+                }
+            }
+            if let error = customPresetError {
+                MessageBanner(tone: .error, message: error)
+                    .accessibilityIdentifier("tour-export-custom-preset-error")
+            }
+            Text(selectedPreset.map { "以\($0.isBuiltIn ? "内置" : "自定义")预设「\($0.name)」为基底（\($0.summary)）：电量/天气日夜/里程/胎压/音乐跟随预设，档位车速仍按演示脚本。" }
+                 ?? "默认驾驶舱基底；也可选内置预设或「我的自定义预设」（自定义预设可在这里直接新建）。")
                 .font(.caption2)
                 .foregroundColor(Palette.textSecondary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -190,26 +269,47 @@ struct TourVideoExportView: View {
         .accessibilityIdentifier("tour-export-preset-picker")
     }
 
+    private func presetGroupLabel(_ title: String, identifier: String) -> some View {
+        Text(title)
+            .font(.caption.weight(.bold))
+            .foregroundColor(Palette.textSecondary)
+            .accessibilityIdentifier(identifier)
+    }
+
     private func presetChip(title: String, icon: String, selected: Bool,
+                            isCustom: Bool = false,
+                            identifier: String? = nil,
                             action: @escaping () -> Void) -> some View {
-        Button(action: action) {
+        let tint = isCustom ? Palette.toneA : (selected ? Palette.toneA : Palette.textSecondary)
+        return Button(action: action) {
             HStack(spacing: 5) {
                 Image(systemName: icon)
                     .font(.caption2.weight(.semibold))
                 Text(title)
                     .font(.caption.weight(.semibold))
                     .lineLimit(1)
+                if isCustom {
+                    Text("自定义")
+                        .font(.system(size: 9, weight: .bold))
+                        .foregroundColor(Palette.toneA)
+                        .padding(.horizontal, 4)
+                        .padding(.vertical, 1)
+                        .background(Capsule().fill(Palette.toneA.opacity(0.18)))
+                }
             }
-            .foregroundColor(selected ? Palette.toneA : Palette.textSecondary)
+            .foregroundColor(tint)
             .padding(.horizontal, 10)
             .padding(.vertical, 7)
             .background(Capsule().fill(selected ? Palette.toneA.opacity(0.13) : Palette.surfaceInset))
-            .overlay(Capsule().stroke(selected ? Palette.toneA.opacity(0.55) : Palette.border, lineWidth: 1))
+            .overlay(Capsule().stroke(selected ? Palette.toneA.opacity(0.55)
+                                        : (isCustom ? Palette.toneA.opacity(0.35) : Palette.border),
+                                      lineWidth: 1))
             .contentShape(Capsule())
         }
         .buttonStyle(PressableButtonStyle())
-        .accessibilityLabel("演示预设 \(title)")
+        .accessibilityLabel(isCustom ? "自定义演示预设 \(title)" : "演示预设 \(title)")
         .accessibilityAddTraits(selected ? [.isSelected] : [])
+        .accessibilityIdentifier(identifier ?? "tour-export-preset-\(title)")
     }
 
     private var fpsPicker: some View {
@@ -374,6 +474,21 @@ struct TourVideoExportView: View {
             try? await Task.sleep(nanoseconds: 2_400_000_000)
             guard !Task.isCancelled else { return }
             saveToast = nil
+        }
+    }
+
+    /// 新建自定义预设：写入 SimulatorPresetStore（isBuiltIn = false），刷新列表并自动选中。
+    private func saveCustomPreset(_ draft: SimulatorCustomPresetDraft) {
+        let store = SimulatorPresetStore()
+        do {
+            let saved = try store.addCustom(draft)
+            presets = store.load()
+            presetIDRaw = saved.id.uuidString
+            customPresetError = nil
+            showCustomEditor = false
+        } catch {
+            customPresetError = "保存自定义预设失败：\(error.localizedDescription)"
+            showCustomEditor = false
         }
     }
 

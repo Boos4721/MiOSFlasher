@@ -12,7 +12,7 @@ struct SimulatorPresetNameRequest: Identifiable {
 
     var title: String {
         switch mode {
-        case .save: return "保存当前为预设"
+        case .save: return "新建自定义预设"
         case .rename: return "重命名预设"
         }
     }
@@ -34,7 +34,7 @@ struct SimulatorPresetNameRequest: Identifiable {
     var message: String {
         switch mode {
         case .save:
-            return "记录当前模拟器场景（档位、车速、电量、天气/日夜、来电、设置、音乐音量等），之后点击即可一键还原。"
+            return "给当前模拟器场景起个名字（档位、车速、电量、天气/日夜、来电、设置、音乐音量等），保存后会出现在「我的自定义预设」里，点击即可一键还原。"
         case .rename(let preset):
             return "当前名称：\(preset.name)"
         }
@@ -46,7 +46,8 @@ struct SimulatorPresetShareItem: Identifiable {
     let url: URL
 }
 
-/// 模拟器「场景预设」面板：点击应用，长按重命名/删除/导出，内置预设不可删除或重命名。
+/// 模拟器「场景预设」面板（build65）：顶部「＋ 新建自定义预设」主按钮，列表分
+/// 「我的自定义预设」与「内置预设」两个分区；点击应用，长按播放演示/重命名/删除/导出。
 struct SimulatorPresetsPanel: View {
     let presets: [SimulatorPreset]
     let appliedPresetID: UUID?
@@ -63,24 +64,40 @@ struct SimulatorPresetsPanel: View {
     var body: some View {
         SimulatorControlCard(title: "场景预设", icon: "bookmark.fill", tint: Palette.toneA) {
             VStack(alignment: .leading, spacing: 8) {
-                Text("点击预设立即应用当前场景（档位/车速/电量/天气/日夜/设置/音量等）；长按可用此预设播放演示、导出 JSON，用户预设还可重命名/删除。内置预设不可删除或重命名。")
+                Text("点击预设立即应用当前场景（档位/车速/电量/天气/日夜/设置/音量等）；长按可用此预设播放演示、导出 JSON，自定义预设还可重命名/删除。内置预设不可删除或重命名。")
                     .font(.caption2)
                     .foregroundColor(Palette.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)
+                AppButton(title: "＋ 新建自定义预设",
+                          icon: "plus.circle.fill",
+                          tone: .accent,
+                          filled: true,
+                          expand: true,
+                          accessibilityLabel: "新建自定义预设，保存当前场景") {
+                    onRequestSave()
+                }
+                .accessibilityIdentifier("simulator-preset-new-custom")
+                Text("把当前场景存成你自己的预设：档位、车速、电量、天气/日夜、动能回收、音乐等一起记住。")
+                    .font(.caption2)
+                    .foregroundColor(Palette.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+                sectionHeader("我的自定义预设", count: customPresets.count, identifier: "simulator-preset-custom-section")
+                if customPresets.isEmpty {
+                    emptyCustomPresetsHint
+                } else {
+                    VStack(spacing: 6) {
+                        ForEach(customPresets) { preset in
+                            presetRow(preset)
+                        }
+                    }
+                }
+                sectionHeader("内置预设", count: builtInPresets.count, identifier: "simulator-preset-builtin-section")
                 VStack(spacing: 6) {
-                    ForEach(presets) { preset in
+                    ForEach(builtInPresets) { preset in
                         presetRow(preset)
                     }
                 }
                 AdaptiveActionRow {
-                    AppButton(title: "保存当前为预设",
-                              icon: "plus.circle.fill",
-                              tone: .accent,
-                              compact: true,
-                              expand: true,
-                              accessibilityLabel: "保存当前为预设") {
-                        onRequestSave()
-                    }
                     AppButton(title: "导入预设",
                               icon: "square.and.arrow.down",
                               tone: .secondary,
@@ -97,6 +114,57 @@ struct SimulatorPresetsPanel: View {
             }
         }
         .accessibilityIdentifier("simulator-presets-card")
+    }
+
+    private var customPresets: [SimulatorPreset] {
+        presets.filter { !$0.isBuiltIn }
+    }
+
+    private var builtInPresets: [SimulatorPreset] {
+        presets.filter { $0.isBuiltIn }
+    }
+
+    private func sectionHeader(_ title: String, count: Int, identifier: String) -> some View {
+        HStack(spacing: 6) {
+            Text(title)
+                .font(.caption.weight(.bold))
+                .foregroundColor(Palette.text)
+            Text("\(count)")
+                .font(.system(size: 10, weight: .bold))
+                .foregroundColor(Palette.textSecondary)
+                .padding(.horizontal, 5)
+                .padding(.vertical, 1)
+                .background(Capsule().fill(Palette.surfaceInset))
+            Spacer(minLength: 0)
+        }
+        .padding(.top, 2)
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("\(title)，共 \(count) 个")
+        .accessibilityIdentifier(identifier)
+    }
+
+    private var emptyCustomPresetsHint: some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text("还没有自定义预设")
+                .font(.caption.weight(.semibold))
+                .foregroundColor(Palette.text)
+            Text("点上面「＋ 新建自定义预设」，把当前模拟器场景保存成你自己的预设。")
+                .font(.caption2)
+                .foregroundColor(Palette.textSecondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 9)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            RoundedRectangle(cornerRadius: Layout.innerRadius - 2, style: .continuous)
+                .fill(Palette.surfaceInset)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: Layout.innerRadius - 2, style: .continuous)
+                .stroke(Palette.border, lineWidth: 1)
+        )
+        .accessibilityIdentifier("simulator-preset-custom-empty")
     }
 
     private func presetRow(_ preset: SimulatorPreset) -> some View {
@@ -122,6 +190,14 @@ struct SimulatorPresetsPanel: View {
                                 .padding(.horizontal, 5)
                                 .padding(.vertical, 2)
                                 .background(Capsule().fill(Palette.toneB.opacity(0.14)))
+                        } else {
+                            Text("自定义")
+                                .font(.system(size: 9, weight: .bold))
+                                .foregroundColor(Palette.toneA)
+                                .padding(.horizontal, 5)
+                                .padding(.vertical, 2)
+                                .background(Capsule().fill(Palette.toneA.opacity(0.16)))
+                                .accessibilityIdentifier("simulator-preset-custom-badge")
                         }
                         if selected {
                             Image(systemName: "checkmark.circle.fill")
@@ -181,7 +257,7 @@ struct SimulatorPresetsPanel: View {
             }
         }
         .accessibilityLabel("\(preset.name)：\(preset.summary)")
-        .accessibilityHint(preset.isBuiltIn ? "内置预设，点击应用，长按可用此预设播放演示或导出" : "点击应用，长按可用此预设播放演示、重命名、删除或导出")
+        .accessibilityHint(preset.isBuiltIn ? "内置预设，点击应用，长按可用此预设播放演示或导出" : "自定义预设，点击应用，长按可用此预设播放演示、重命名、删除或导出")
         .accessibilityAddTraits(selected ? .isSelected : [])
         .accessibilityIdentifier("simulator-preset-\(preset.isBuiltIn ? preset.name : preset.id.uuidString)")
     }
