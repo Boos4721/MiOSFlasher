@@ -122,13 +122,14 @@ def markdown_table(manifest: dict) -> str:
 
 
 def sync_build_number_to_github_env() -> None:
-    """Derive BUILD_NUMBER from project.yml for later CI steps.
+    """Derive APP_VERSION/BUILD_NUMBER from project.yml for later CI steps.
 
-    project.yml (CURRENT_PROJECT_VERSION) is the single source of truth for
-    the build number; the workflow-level BUILD_NUMBER env is only a fallback
-    default. Writing GITHUB_ENV here (first repo script step in build-ipa.yml)
-    keeps IPA names, verification and update.json in sync automatically when
-    the build number bumps, with no workflow edit needed.
+    project.yml (MARKETING_VERSION/CURRENT_PROJECT_VERSION) is the single
+    source of truth for version and build number; the workflow-level
+    APP_VERSION/BUILD_NUMBER env values are only fallback defaults. Writing
+    GITHUB_ENV here (first repo script step in build-ipa.yml) keeps IPA
+    names, verification and update.json in sync automatically when the
+    version/build bumps, with no workflow edit needed.
     """
     github_env = os.environ.get("GITHUB_ENV")
     if not github_env:
@@ -136,15 +137,19 @@ def sync_build_number_to_github_env() -> None:
     project_yml = Path("project.yml")
     if not project_yml.is_file():
         return
-    match = re.search(
-        r'CURRENT_PROJECT_VERSION:\s*"(\d+)"', project_yml.read_text(encoding="utf-8")
-    )
-    if not match:
+    text = project_yml.read_text(encoding="utf-8")
+    version_match = re.search(r'MARKETING_VERSION:\s*"([^"]+)"', text)
+    if not version_match:
+        die("project.yml 未找到 MARKETING_VERSION")
+    build_match = re.search(r'CURRENT_PROJECT_VERSION:\s*"(\d+)"', text)
+    if not build_match:
         die("project.yml 未找到 CURRENT_PROJECT_VERSION")
-    build_number = match.group(1)
+    app_version = version_match.group(1)
+    build_number = build_match.group(1)
     with open(github_env, "a", encoding="utf-8") as handle:
+        handle.write(f"APP_VERSION={app_version}\n")
         handle.write(f"BUILD_NUMBER={build_number}\n")
-    print(f"BUILD_NUMBER 已从 project.yml 同步为 {build_number}")
+    print(f"APP_VERSION/BUILD_NUMBER 已从 project.yml 同步为 {app_version}/{build_number}")
 
 
 def cmd_fetch(args: argparse.Namespace) -> None:
