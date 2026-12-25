@@ -1,0 +1,18 @@
+version: 2.1
+jobs:
+  build-ipa:
+    macos:
+      xcode: 27.1.0
+    resource_class: m4pro.medium
+    steps:
+      - checkout
+      - run:
+          name: Build IPAs
+          command: bash scripts/ci-build-ipa.sh
+          no_output_timeout: 40m
+      - store_artifacts:
+          path: ci-artifacts
+workflows:
+  ios:
+    jobs:
+      - build-ipa
