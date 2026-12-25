@@ -20,7 +20,7 @@ final class FirmwareCatalogTests: XCTestCase {
     }
 
     func testDownloadURLsAndProxyRewrite() {
-        let entry = FirmwareCatalog.entries[3] // v1.6.2
+        let entry = FirmwareCatalog.entries[4] // v1.6.2
         XCTAssertEqual(entry.downloadURL.absoluteString,
                        "https://github.com/ampm801031-ux/ninebot-tft-miui-firmware/releases/download/v1.6.2/mios-tft_v1.6.2.bin")
         XCTAssertEqual(entry.url(route: .github), entry.downloadURL)
@@ -29,7 +29,7 @@ final class FirmwareCatalogTests: XCTestCase {
     }
 
     func testDownloadFormat() {
-        XCTAssertEqual(FirmwareCatalog.entries[0].sizeText, "3.97 MB")
+        XCTAssertEqual(FirmwareCatalog.entries[0].sizeText, "3.96 MB")
         XCTAssertEqual(FirmwareDownloadFormat.bytes(512), "512 B")
         XCTAssertEqual(FirmwareDownloadFormat.bytes(2048), "2 KB")
         XCTAssertEqual(FirmwareDownloadFormat.speed(bytesPerSecond: 0), "—")

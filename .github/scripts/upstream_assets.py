@@ -294,6 +294,15 @@ def cmd_release_notes(args: argparse.Namespace) -> None:
     print()
     print(f"## MiOSFlasher {version} (upstream {upstream['release']})")
     print()
+    if version == "1.7.0":
+        print("同步上游 v1.7.0 固件与内置主题（build68）：")
+        print()
+        print("- 车把自定义快捷键独立短按（<1s）/长按（≥1s）配置并掉电保存：长按默认开关 25 码限速模式，短按新增「切换仪表主题」与「主题自定义」；按键事件经 EXT292..296 开放给主题（确切子分配上游未公开，模拟器默认无事件、可注入）。")
+        print("- 内置小米澎湃 OS · 光域全量版 xiaomi_os.ntm 更新：SU7 Ultra「赛道测速」弹射秒表（0-25/50/75/100）、四栏功率/电压卡、真实行驶平均能耗 EXT290/291（Wh/km，模拟器 EXT290 按 Wh/km 供给）。EVA/BMW/KTM 内置主题与 v1.6.5 字节相同。")
+        print("- AP 0x91->0x94 扩展读 DIS 总压/电流更稳定；待机/切主题主页槽位复位。无破坏性变更，旧 .ntm 主题无需重打包。")
+        print("- 🏁 赛道测速入口：仪表「设置 → 车辆控制 → 自定义快捷键」把短按切到「主题自定义」，驻车按一下自定义键；无自定义键车型走「设置 → 仪表设置 → 赛道测速 ULTRA」。")
+        print("- ⚠️ 更新主题前先切回内置或删除旧槽位，重新上传不会覆盖正在启用的旧主题槽位。")
+        print()
     print(
         "Bundled firmware/theme assets from "
         f"[{upstream['repository']}](https://github.com/{upstream['repository']}) "

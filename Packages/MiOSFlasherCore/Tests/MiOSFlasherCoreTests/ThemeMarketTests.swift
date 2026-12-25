@@ -26,7 +26,7 @@ final class ThemeMarketTests: XCTestCase {
             return XCTFail("真实 themes/index.json 必须可解析")
         }
         XCTAssertEqual(index.version, 1)
-        XCTAssertEqual(index.themes.count, 2)
+        XCTAssertEqual(index.themes.count, 3)
         let entry = try XCTUnwrap(index.themes.first)
         XCTAssertEqual(entry.id, "pure_minimal")
         XCTAssertEqual(entry.author, "Boos4721")
@@ -35,6 +35,10 @@ final class ThemeMarketTests: XCTestCase {
         XCTAssertEqual(entry.crc32, "0x1025abc5")
         XCTAssertEqual(entry.firmware, "1.6.5")
         XCTAssertEqual(entry.fileName, "pure_minimal.ntm")
+        let ranger = try XCTUnwrap(index.themes.first(where: { $0.id == "ranger" }))
+        XCTAssertEqual(ranger.version, "1.2.5")
+        XCTAssertEqual(ranger.size, 266_552)
+        XCTAssertEqual(ranger.fileName, "ranger.ntm")
         let ktm = try XCTUnwrap(index.themes.first(where: { $0.id == "ktm_990" }))
         XCTAssertEqual(ktm.version, "1.0.2")
         XCTAssertEqual(ktm.size, 893_676)
@@ -204,8 +208,8 @@ final class ThemeMarketTests: XCTestCase {
         guard case .success(let index) = ThemeMarketIndexParser.parse(try realIndexData()) else {
             return XCTFail("索引解析失败")
         }
-        XCTAssertEqual(ThemeMarketSearch.filter(index.themes, query: "").count, 2)
-        XCTAssertEqual(ThemeMarketSearch.filter(index.themes, query: "简约").count, 1)
+        XCTAssertEqual(ThemeMarketSearch.filter(index.themes, query: "").count, 3)
+        XCTAssertEqual(ThemeMarketSearch.filter(index.themes, query: "简约").count, 2)
         XCTAssertEqual(ThemeMarketSearch.filter(index.themes, query: "boos4721").count, 1)
         XCTAssertEqual(ThemeMarketSearch.filter(index.themes, query: "ktm").count, 1)
         XCTAssertEqual(ThemeMarketSearch.filter(index.themes, query: "不存在").count, 0)

@@ -1158,7 +1158,7 @@ struct OtaCard: View {
                     .accessibilityLabel(firmwareVersionsExpanded ? "收起固件版本列表" : "展开固件版本列表")
 
                     if firmwareVersionsExpanded || model.firmwareDownloadState?.isBusy == true {
-                        Text("经代理线路加速下载上游固件包（失败自动切换线路），校验大小与 D2X5 结构后载入。v\(FirmwareCatalog.bundledVersion) 新增固件级全屏「主题管理」列表页（设置左侧第 5 项一级菜单，旧主题经仪表设置->主题管理进入）、TCS 关闭切 X1/X2 不再误显开启、大主题切换误报 status=4 修复；更新主题前先切回内置或删旧槽位。降级到旧版本会缺少新寄存器（如 EXT199 原始档位），新主题部分功能回退；回原厂请选择「原厂 2.5.15 回滚包」。")
+                        Text("经代理线路加速下载上游固件包（失败自动切换线路），校验大小与 D2X5 结构后载入。v\(FirmwareCatalog.bundledVersion) 新增车把自定义键独立短按/长按配置（长按默认开关 25 码限速，短按新增切换主题/主题自定义，EXT292..296 按键事件）、小米澎湃 OS 全量版主题「赛道测速」秒表与真实平均能耗 EXT290/291（Wh/km）；赛道测速入口：设置→车辆控制→自定义快捷键把短按切到「主题自定义」后驻车按自定义键，或设置→仪表设置→赛道测速 ULTRA。更新主题前先切回内置或删旧槽位，重新上传不会覆盖正在启用的旧槽位。降级到旧版本会缺少新寄存器（如 EXT199 原始档位、EXT290..296），新主题部分功能回退；回原厂请选择「原厂 2.5.15 回滚包」。")
                             .font(.caption)
                             .foregroundColor(Palette.textSecondary)
                             .fixedSize(horizontal: false, vertical: true)

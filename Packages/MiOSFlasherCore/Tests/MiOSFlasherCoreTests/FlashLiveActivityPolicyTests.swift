@@ -68,7 +68,7 @@ final class FlashLiveActivityPolicyTests: XCTestCase {
         XCTAssertEqual(FlashLiveActivityPolicy.displayStage("一键刷机: 连接车辆"), "连接车机中")
         XCTAssertEqual(FlashLiveActivityPolicy.displayStage("状态: 正在连接车机 192.168.1.1:16869 ..."), "连接车机中")
         XCTAssertEqual(FlashLiveActivityPolicy.displayStage("状态: 刷机指令完成，等待仪表写入并重启（30-60 秒）"), "等待仪表写入重启")
-        XCTAssertEqual(FlashLiveActivityPolicy.displayStage("包信息: mios-tft | 版本 1.6.5 | 4165222 B"), "固件包已就绪")
+        XCTAssertEqual(FlashLiveActivityPolicy.displayStage("包信息: mios-tft | 版本 1.7.0 | 4156779 B"), "固件包已就绪")
     }
 
     func testDisplayStageSanitizesUnknownText() {
@@ -90,7 +90,7 @@ final class FlashLiveActivityPolicyTests: XCTestCase {
         XCTAssertEqual(
             FlashLiveActivityPolicy.displayDetail("进度: 0% | 速率: - | 剩余: -"), "")
         XCTAssertEqual(FlashLiveActivityPolicy.displayDetail(""), "")
-        XCTAssertEqual(FlashLiveActivityPolicy.displayDetail("mios-tft_v1.6.5"), "mios-tft_v1.6.5")
+        XCTAssertEqual(FlashLiveActivityPolicy.displayDetail("mios-tft_v1.7.0"), "mios-tft_v1.7.0")
     }
 
     func testTourExportStages() {

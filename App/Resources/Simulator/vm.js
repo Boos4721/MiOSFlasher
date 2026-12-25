@@ -1,4 +1,4 @@
-/* NTM1 Bytecode VM — JavaScript port of tools/ntm_preview.py (MiOS 1.6.0 semantics).
+/* NTM1 Bytecode VM — JavaScript port of tools/ntm_preview.py (MiOS 1.7.0 semantics).
  * Executes a real .ntm package: parses header/palette/sprites/fonts/strings/programs,
  * runs the bytecode per frame, draws through a small Gfx interface.
  * Browser: CanvasGfx (Canvas 2D). Node: RecordingGfx for headless equivalence tests.
@@ -52,7 +52,9 @@ const EXT = { MSG_COUNT:100, MSG_SEL:101, MSG_VISIBLE_MASK:102, MSG_SEL_KIND:103
   IND_AUTO_LIGHT:194, IND_BLE_CONN:195, IND_GPS_BARS:196, IND_WEATHER_VALID:197, REVERSE_STATE:198, GEAR_RAW:199, SET_ROW_KIND_BASE:200,
   SET_ROW_VAL_BASE:220, SET_ROW_NOPT_BASE:240, SET_ROW_ANIM_BASE:260,
   WEATHER_TYPE:280, WEATHER_FLAG:281, WEATHER_T282:282, WEATHER_T283:283, WEATHER_WARN:284,
-  CALL_STATE:285, CALL_ELAPSED_S:286, BAT_CURR_A:287, BAT_CURR_MA:288, BAT_LIVE_VALID:289 };
+  CALL_STATE:285, CALL_ELAPSED_S:286, BAT_CURR_A:287, BAT_CURR_MA:288, BAT_LIVE_VALID:289,
+  AVG_WH_KM:290, AVG_WH_KM_ALT:291, KEY_EVENT_292:292, KEY_EVENT_293:293,
+  KEY_EVENT_294:294, KEY_EVENT_295:295, KEY_EVENT_296:296 };
 const DYN = { MUSIC_TITLE:0, MUSIC_ARTIST:1, NAVI_ROAD:2, MUSIC_LYRIC_CUR:3, MUSIC_LYRIC_PREV:4,
   NAVI_ACTION:5, NAVI_STEP_DIST:6, NAVI_REM_DIST:7, NAVI_REM_TIME:8, MSG_TITLE:10, MSG_BODY:11,
   SMSG_RAW:12, POPUP_TITLE:13, POPUP_BODY:14, POPUP_LINE1:15, POPUP_LINE2:16, SET_CAT_TITLE:20, SET_ROW_TITLE:21, SET_ROW_DESC:22, SET_ROW_VAL:23,
@@ -526,6 +528,13 @@ class NtmVM {
     this.batCurrAOv = t.bat_curr_a !== undefined ? t.bat_curr_a : null;
     this.batCurrMaOv = t.bat_curr_ma !== undefined ? t.bat_curr_ma : null;
     this.batLiveValidOv = t.bat_live_valid !== undefined ? t.bat_live_valid : null;
+    this.avgWhKmOv = t.avg_wh_km !== undefined ? t.avg_wh_km : null;
+    this.avgWhKmAltOv = t.avg_wh_km_alt !== undefined ? t.avg_wh_km_alt : null;
+    this.keyEventOv = {};
+    for (let id = EXT.KEY_EVENT_292; id <= EXT.KEY_EVENT_296; id++) {
+      const k = 'key_event_' + id;
+      if (t[k] !== undefined) this.keyEventOv[id] = Number(t[k]) || 0;
+    }
     this.batVoltMvOv = t.bat_volt_mv !== undefined ? t.bat_volt_mv : null;
     this.auxVoltVOv = t.aux_volt_v !== undefined ? t.aux_volt_v : null;
     this.auxVoltMvOv = t.aux_volt_mv !== undefined ? t.aux_volt_mv : null;
@@ -1011,6 +1020,23 @@ class NtmVM {
     if (id === EXT.CALL_STATE) return this.callState;
     if (id === EXT.CALL_ELAPSED_S) return this.callElapsedS;
     if (id === EXT.BAT_LIVE_VALID) return this.batLiveValidOv !== null ? (this.batLiveValidOv >= 0.5 ? 1 : 0) : 1;
+    if (id === EXT.AVG_WH_KM || id === EXT.AVG_WH_KM_ALT) {
+      // v1.7.0 行驶平均能耗 Wh/km（EXT290/291）。上游未公开两寄存器的确切
+      // 子分配/缩放；xiaomi_os 实际只读 EXT290 并直接按 Wh/km 显示（钳位
+      // 1..999），故模拟器 EXT290 给真实 Wh/km，EXT291 暂同值（可用
+      // telem.avg_wh_km_alt 覆盖），待上游公开后再校准。
+      if (id === EXT.AVG_WH_KM_ALT && this.avgWhKmAltOv !== null) return this.avgWhKmAltOv;
+      if (this.avgWhKmOv !== null) return this.avgWhKmOv;
+      const kmh = Math.max(0, this.reg[NTM.NR_AVG_KMH] || 0);
+      const watts = Math.max(0, this.reg[NTM.NR_POWER_W] || 0);
+      if (kmh < 1 || watts <= 0) return 0;
+      return Math.min(250, Math.max(5, watts / kmh));
+    }
+    if (id >= EXT.KEY_EVENT_292 && id <= EXT.KEY_EVENT_296) {
+      // v1.7.0 自定义键短/长按与返回键序号（EXT292..296）；上游未公开确切
+      // 子分配，模拟器默认无按键事件（0），可用 telem.key_event_<id> 注入。
+      return (this.keyEventOv && this.keyEventOv[id]) || 0;
+    }
     if (id === EXT.BAT_CURR_A || id === EXT.BAT_CURR_MA) {
       // v1.6.4 DIS 动力电池电流：放电为正、回充/充电为负（0.01 A / mA 双档）。
       let ma;
@@ -1127,7 +1153,7 @@ class NtmVM {
       return (opts && v >= 0 && v < opts.length) ? opts[v] : '' + v;
     }
     if (src === DYN.SYS_SN) return 'DEMO-NTM-150';
-    if (src === DYN.SYS_FW_VER) return 'MiOS 1.6.5';
+    if (src === DYN.SYS_FW_VER) return 'MiOS 1.7.0';
     if (src === DYN.CAST_STATUS) return '待机 / 未投屏';
     if (src === DYN.CAST_DETAIL) return '请在手机九号出行 App 启动导航投屏';
     if (src === DYN.SYS_SUMMARY) {
