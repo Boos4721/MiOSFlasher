@@ -91,8 +91,7 @@ public struct RemoteAppConfig: Equatable, Sendable {
 
     /// 缓存序列化（UserDefaults 存 Data）。
     public func cacheData() -> Data? {
-        let object: [String: Any] = [
-            "config": [
+        var configObject: [String: Any] = [
                 "schemaVersion": 1,
                 "announcement": [
                     "id": announcement.id, "enabled": announcement.enabled,
@@ -105,9 +104,8 @@ public struct RemoteAppConfig: Equatable, Sendable {
                     "submitEnabled": market.submitEnabled,
                     "notice": market.notice,
                 ],
-                "updatedAt": updatedAt ?? NSNull(),
-            ],
         ]
-        return try? JSONSerialization.data(withJSONObject: object)
+        if let updatedAt { configObject["updatedAt"] = updatedAt }
+        return try? JSONSerialization.data(withJSONObject: ["config": configObject])
     }
 }
