@@ -28,7 +28,7 @@ struct TourVideoExportView: View {
     private var presetBaseState: ThemeSimulatorState? {
         selectedPreset?.applied(to: .cockpitDefault)
     }
-    /// 帧率选择持久化（演示视频与路测合成共用，默认 60）。
+    /// 帧率选择持久化（演示视频，默认 60）。
     @AppStorage(VideoExportFPSPreference.storageKey) private var fpsRaw = TourVideoFPS.defaultValue.rawValue
     @State private var shareItem: TourExportShareItem?
     @State private var savingToPhotos = false

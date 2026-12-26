@@ -22,7 +22,7 @@ struct ConnectionSelfCheckView: View {
                               showsProgress: model.connectionSelfCheckRunning) {
                         model.runConnectionSelfCheck()
                     }
-                    Text("说明：「本地网络」权限 iOS 不提供直接查询，本页用 16869 实测结果反推；定位权限不挡蓝牙连接与加入热点，只影响 Wi-Fi 名称读取和路测后台 GPS。")
+                    Text("说明：「本地网络」权限 iOS 不提供直接查询，本页用 16869 实测结果反推；定位权限不挡蓝牙连接与加入热点，只影响 Wi-Fi 名称读取。")
                         .font(.caption2)
                         .foregroundColor(Palette.muted)
                         .fixedSize(horizontal: false, vertical: true)

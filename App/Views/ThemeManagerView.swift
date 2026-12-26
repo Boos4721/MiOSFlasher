@@ -185,10 +185,6 @@ struct ThemeManagerView: View {
             }
             .appSheetPresentation()
         }
-        .sheet(isPresented: $model.showTelemetryCenter) {
-            TelemetryRecordingsView(pipeline: model.telemetryPipeline)
-                .appSheetPresentation()
-        }
         .sheet(isPresented: $showThemeMarket) {
             ThemeMarketView()
                 .appSheetPresentation()
@@ -530,11 +526,6 @@ struct ThemeManagerView: View {
                 }
             }
             .onAppear {
-                if UIDemo.telemetryDashboardDemo {
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
-                        model.showTelemetryCenter = true
-                    }
-                }
                 if let anchor = UIDemo.initialThemeScrollAnchor {
                     DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
                         proxy.scrollTo(anchor, anchor: .top)

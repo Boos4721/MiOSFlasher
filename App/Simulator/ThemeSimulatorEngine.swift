@@ -8,11 +8,7 @@ struct ThemeSimulatorRequest: Identifiable, Equatable {
     let data: Data?
     let failureMessage: String?
     let autoPlayTour: Bool
-    /// F6: telemetry replay recording driving this simulator session (nil = manual / tour).
-    let replayRecording: TelemetryRecording?
-    /// W1: live co-pilot mode (landscape, park-demo watermark, live BLE telemetry).
-    let liveCoPilot: Bool
-    /// Optional theme file URL for GPS/health check helpers.
+    /// Optional theme file URL for health check helpers.
     let themeFileURL: URL?
     /// N2: compare mode theme B payload (nil = single-theme simulator).
     let compareTheme: ThemeComparePayload?
@@ -21,16 +17,12 @@ struct ThemeSimulatorRequest: Identifiable, Equatable {
          data: Data?,
          failureMessage: String?,
          autoPlayTour: Bool = false,
-         replayRecording: TelemetryRecording? = nil,
-         liveCoPilot: Bool = false,
          themeFileURL: URL? = nil,
          compareTheme: ThemeComparePayload? = nil) {
         self.themeName = themeName
         self.data = data
         self.failureMessage = failureMessage
         self.autoPlayTour = autoPlayTour
-        self.replayRecording = replayRecording
-        self.liveCoPilot = liveCoPilot
         self.themeFileURL = themeFileURL
         self.compareTheme = compareTheme
     }

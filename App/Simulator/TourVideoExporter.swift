@@ -244,7 +244,7 @@ final class TourVideoExporter: ObservableObject {
             detail: "\(progress.completedFrames)/\(plan.frameCount)帧 \(eta)")
     }
 
-    /// JS 差分区域 "x,y,w,h,base64png" 应用到持久仪表缓冲（同路测合成）。
+    /// JS 差分区域 "x,y,w,h,base64png" 应用到持久仪表缓冲。
     private func applyDashboardDiff(_ payload: String) -> CGImage? {
         let parts = payload.split(separator: ",", maxSplits: 4, omittingEmptySubsequences: false)
         guard parts.count == 5, let x = Int(parts[0]), let y = Int(parts[1]),

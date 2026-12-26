@@ -19,7 +19,7 @@ struct VehicleStatusView: View {
                     }
                     if model.vehicleStatusRefreshing && model.vehicleStatusSnapshot == nil {
                         LoadingStateCard(title: "正在只读刷新车况…",
-                                         message: "读取版本、BLE 信号与已验证遥测寄存器（不写入任何寄存器）。")
+                                         message: "读取版本、BLE 信号与已验证寄存器（不写入任何寄存器）。")
                     } else if let snapshot = model.vehicleStatusSnapshot {
                         summaryCard(snapshot)
                         ForEach(snapshot.sections) { section in
@@ -310,7 +310,7 @@ struct VehicleStatusView: View {
     }
 
     private var footerNote: some View {
-        Text("说明：电量只用 BMS/BFG 只读寄存器（哨兵值显示未读取）；总容量/剩余容量/电池电压/仪表电量/表盘·彩屏·中控版本/骑行模式来自乐干面协议只读寄存器，读数不合理时显示未读取。录制或实时副仪表进行中时直接使用当前采样，不额外抢占 BLE 请求。当前主题只读目录，Wi-Fi 未就绪时显示未读取。")
+        Text("说明：电量只用 BMS/BFG 只读寄存器（哨兵值显示未读取）；总容量/剩余容量/电池电压/仪表电量/表盘·彩屏·中控版本/骑行模式来自乐干面协议只读寄存器，读数不合理时显示未读取。当前主题只读目录，Wi-Fi 未就绪时显示未读取。")
             .font(.caption2)
             .foregroundColor(Palette.muted)
             .fixedSize(horizontal: false, vertical: true)

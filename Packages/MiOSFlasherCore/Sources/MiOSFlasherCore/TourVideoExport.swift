@@ -1,7 +1,7 @@
 import Foundation
 import CoreMedia
 
-/// 演示视频 / 路测合成视频的帧率选项（30 / 60，默认 60）。
+/// 演示视频的帧率选项（30 / 60，默认 60）。
 public enum TourVideoFPS: Int, CaseIterable, Equatable, Sendable, Identifiable {
     case fps30 = 30
     case fps60 = 60
@@ -32,7 +32,7 @@ public enum TourVideoFPS: Int, CaseIterable, Equatable, Sendable, Identifiable {
     }
 }
 
-/// 导出帧率偏好（UserDefaults 持久化，演示视频与路测合成共用）。
+/// 导出帧率偏好（UserDefaults 持久化）。
 public struct VideoExportFPSPreference {
     public static let storageKey = "mios.videoExport.fps"
 

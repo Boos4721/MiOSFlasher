@@ -361,14 +361,6 @@ final class AppModel: ObservableObject {
     /// 车况历史读数（电量/电压小曲线），落盘于 Documents/vehicle-info-history.json。
     var vehicleInfoHistory: [VehicleInfoHistoryEntry] = []
     var vehicleInfoHistoryLoaded = false
-    /// F6/W1 只读遥测流水线（录制 / 副仪表）。
-    let telemetryPipeline = TelemetryPipeline()
-    let telemetryStore = TelemetryRecordingStore()
-    @Published var telemetryRecordings: [TelemetryRecording] = []
-    @Published var telemetryNotice: String?
-    @Published var liveCoPilotActive = false
-    /// 录制/回放/副仪表管理页显示开关。
-    @Published var showTelemetryCenter = false
     /// F7 演示视频导出请求（非 nil 时弹出导出面板）。
     @Published var tourExportRequest: TourExportRequest?
     /// W3 主题分享状态：下载中 / 预览（校验后待确认导入）/ 错误与提示。
@@ -598,8 +590,8 @@ final class AppModel: ObservableObject {
         log("社区主题（含简约 pure_minimal）请到「主题」页的主题市场下载")
     }
 
-    /// 供遥测扩展访问（只读寄存器路径）。
-    var telemetryVehicleSession: VehicleSession { session }
+    /// 供只读寄存器探测访问。
+    var registerProbeSession: VehicleSession { session }
 
     // MARK: - Logging
 

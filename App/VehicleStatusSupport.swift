@@ -1,7 +1,7 @@
 import Foundation
 import MiOSFlasherCore
 
-/// 只读车况页（build47）：汇总连接、版本、链路与只读遥测采样。
+/// 只读车况页（build47）：汇总连接、版本、链路与只读寄存器采样。
 @MainActor
 extension AppModel {
 
@@ -83,7 +83,7 @@ extension AppModel {
 
         let canProbe = authenticated && !flashing && !themeBusy && operation == .idle
         if canProbe {
-            let versions = await telemetryVehicleSession.probeVersions()
+            let versions = await registerProbeSession.probeVersions()
             if let fresh = versions.tft {
                 tftVersion = fresh
                 tftVersionRaw = fresh
@@ -92,30 +92,19 @@ extension AppModel {
                 disVersion = fresh
                 disVersionRaw = fresh
             }
-            rssi = await telemetryVehicleSession.readRSSI()
-            headroom = await telemetryVehicleSession.encryptionCounterHeadroom()
+            rssi = await registerProbeSession.readRSSI()
+            headroom = await registerProbeSession.encryptionCounterHeadroom()
 
-            if telemetryPipeline.mode != .idle {
-                sample = telemetryPipeline.latestSample
-                sampleAge = telemetryPipeline.lastSampleAt.map { capturedAt.timeIntervalSince($0) }
-                verified = telemetryPipeline.probeResult?.verifiedFields ?? []
-                missing = telemetryPipeline.probeResult?.missing ?? []
-                source = telemetryPipeline.mode == .live ? "实时副仪表采样" : "遥测录制采样"
-            } else {
-                let probe = await AppModel.probeVehicleStatusSample(session: telemetryVehicleSession)
-                sample = probe.sample
-                verified = probe.result.verifiedFields
-                missing = probe.result.missing
-                sampleAge = sample == nil ? nil : 0
-                source = "本次只读探测"
-                // 乐干面只读寄存器（容量/电池电压/仪表电量/版本/骑行模式）：仅在无录制抢占时顺带读取，全部只读。
-                readings = await AppModel.probeVehicleInfoReadings(session: telemetryVehicleSession)
-            }
+            let probe = await AppModel.probeVehicleStatusSample(session: registerProbeSession)
+            sample = probe.sample
+            verified = probe.result.verifiedFields
+            missing = probe.result.missing
+            sampleAge = sample == nil ? nil : 0
+            source = "本次只读探测"
+            // 乐干面只读寄存器（容量/电池电压/仪表电量/版本/骑行模式）：顺带读取，全部只读。
+            readings = await AppModel.probeVehicleInfoReadings(session: registerProbeSession)
         } else if authenticated {
-            sample = telemetryPipeline.latestSample
-            sampleAge = telemetryPipeline.lastSampleAt.map { capturedAt.timeIntervalSince($0) }
-            verified = telemetryPipeline.probeResult?.verifiedFields ?? []
-            missing = telemetryPipeline.probeResult?.missing ?? []
+            missing = TelemetryRegisterCandidate.Field.allCases
             source = "已知状态（操作进行中，未探测）"
             vehicleStatusError = "刷写/主题传输进行中，车况页只显示已知状态，未发起新的车辆探测。"
         } else {
@@ -156,7 +145,7 @@ extension AppModel {
         return (snapshot, canProbe)
     }
 
-    /// 一次性只读探测：与遥测流水线同一候选表/分组读/解码规则，BMS 板给足 3 秒，其余 0.8 秒，失败重试一次。
+    /// 一次性只读探测：候选表/分组读/解码规则，BMS 板给足 3 秒，其余 0.8 秒，失败重试一次。
     private nonisolated static func probeVehicleStatusSample(session: VehicleSession)
         async -> (sample: TelemetrySample?, result: TelemetryProbeResult) {
         var responses: [String: [UInt8]?] = [:]

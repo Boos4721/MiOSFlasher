@@ -85,7 +85,7 @@ final class VehicleStatusTests: XCTestCase {
                                        encryptionHeadroom: 100,
                                        sample: sample,
                                        sampleAgeSeconds: 9,
-                                       sourceLabel: "实时副仪表采样")
+                                       sourceLabel: "本次只读探测")
         let snapshot = VehicleStatusBuilder.build(input)
 
         XCTAssertEqual(snapshot.headline, "M3")

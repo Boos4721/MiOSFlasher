@@ -154,7 +154,7 @@ extension AppModel {
         let authenticatedNow = authenticated
         if authenticatedNow {
             // TFT 版本：沿用已认证链路的只读版本寄存器探测 (TFT reg 1 / 26)。
-            let versions = await telemetryVehicleSession.probeVersions()
+            let versions = await registerProbeSession.probeVersions()
             if let fresh = versions.tft {
                 tftVersion = fresh
                 tftVersionRaw = fresh
@@ -163,10 +163,10 @@ extension AppModel {
                 disVersionRaw = dis
             }
             // F6 probe 管线：仅探测并解码应答的充电候选寄存器，绝不写入。
-            charging = await AppModel.probeHealthCharging(session: telemetryVehicleSession)
+            charging = await AppModel.probeHealthCharging(session: registerProbeSession)
         }
 
-        let rssi = await telemetryVehicleSession.readRSSI()
+        let rssi = await registerProbeSession.readRSSI()
 
         let slot = await resolveActiveSlotForHealthCheck()
 

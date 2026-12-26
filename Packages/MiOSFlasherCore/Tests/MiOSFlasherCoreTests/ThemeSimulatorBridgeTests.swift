@@ -506,13 +506,10 @@ final class ThemeSimulatorBridgeTests: XCTestCase {
         XCTAssertEqual(clampedLow.musicRatio, 0, accuracy: 0.0001)
     }
 
-    /// build35：C/F 档位全通路——选择器发送固件 GEAR_ID 3/4，回放解析接受 C/F 字母，A 档为助力推行（有低速辅助功率，非空挡）。
+    /// build35：C/F 档位全通路——选择器发送固件 GEAR_ID 3/4，A 档为助力推行（有低速辅助功率，非空挡）。
     func testCFGearMappingAndAssistPower() {
         XCTAssertEqual(ThemeSimulatorGear.c.gearId, 3)
         XCTAssertEqual(ThemeSimulatorGear.f.gearId, 4)
-        XCTAssertEqual(TelemetryReplayInterpolator.parseGear("C"), .c)
-        XCTAssertEqual(TelemetryReplayInterpolator.parseGear("F"), .f)
-        XCTAssertEqual(TelemetryReplayInterpolator.parseGear("c"), .c)
 
         var assist = ThemeSimulatorState.cockpitDefault
         assist.gear = .a

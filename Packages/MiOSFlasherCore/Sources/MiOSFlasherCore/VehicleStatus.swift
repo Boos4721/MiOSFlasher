@@ -1,6 +1,6 @@
 import Foundation
 
-/// 只读车况页（build47）的纯展示模型：把连接状态、版本、BLE 链路与只读遥测采样整理成可测试的行/分区。
+/// 只读车况页（build47）的纯展示模型：把连接状态、版本、BLE 链路与只读寄存器采样整理成可测试的行/分区。
 public enum VehicleStatusTone: String, Codable, Equatable, Sendable {
     case neutral
     case good
@@ -380,7 +380,7 @@ public enum VehicleStatusBuilder {
     private static func freshnessRow(_ input: VehicleStatusInput, isStale: Bool) -> VehicleStatusRow {
         guard input.sample != nil else {
             return VehicleStatusRow(id: "freshness", title: "数据来源", value: input.sourceLabel,
-                                    detail: "尚无遥测采样", icon: "clock", tone: .neutral)
+                                    detail: "尚无寄存器采样", icon: "clock", tone: .neutral)
         }
         guard let age = input.sampleAgeSeconds else {
             return VehicleStatusRow(id: "freshness", title: "数据来源", value: input.sourceLabel,

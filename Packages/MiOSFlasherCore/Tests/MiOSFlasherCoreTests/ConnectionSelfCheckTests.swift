@@ -56,10 +56,11 @@ final class ConnectionSelfCheckTests: XCTestCase {
     }
 
     func testLocationNeverFails() {
-        for auth in [ConnectionSelfCheck.LocationAuthorization.denied, .restricted, .notDetermined, .whenInUse] {
+        for auth in [ConnectionSelfCheck.LocationAuthorization.denied, .restricted, .notDetermined] {
             XCTAssertEqual(item(.location, snapshot(locationAuthorization: auth)).status, .warning, "\(auth)")
         }
         XCTAssertEqual(item(.location, snapshot(locationServicesEnabled: false)).status, .warning)
+        XCTAssertEqual(item(.location, snapshot(locationAuthorization: .whenInUse)).status, .pass)
         XCTAssertEqual(item(.location, snapshot(locationAuthorization: .notDetermined)).fixAction, .requestLocation)
         XCTAssertEqual(item(.location, snapshot(locationAuthorization: .denied)).fixAction, .openAppSettings)
     }

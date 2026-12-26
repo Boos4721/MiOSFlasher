@@ -250,32 +250,32 @@ public enum ConnectionSelfCheck {
     }
 
     private static func locationItem(_ s: Snapshot) -> Item {
-        // 定位不挡蓝牙连接与热点加入本身；它影响读取当前 Wi-Fi 名称、以及路测的后台 GPS 记录，所以一律警告不记未通过。
+        // 定位不挡蓝牙连接与热点加入本身；它只影响读取当前 Wi-Fi 名称，所以一律警告不记未通过。
         if !s.locationServicesEnabled {
             return Item(kind: .location, status: .warning,
-                        detail: "系统定位服务已关闭。不影响蓝牙连接和加入热点，但读不到当前 Wi-Fi 名称，路测也无法记录 GPS 轨迹。",
+                        detail: "系统定位服务已关闭。不影响蓝牙连接和加入热点，但读不到当前 Wi-Fi 名称。",
                         fixAction: .openAppSettings)
         }
         switch s.locationAuthorization {
         case .always:
             return Item(kind: .location, status: .pass,
-                        detail: "已允许始终定位，热点识别与后台 GPS 记录都可用（后台记录较耗电）。",
+                        detail: "已允许始终定位，热点识别可用。",
                         fixAction: .none)
         case .whenInUse:
-            return Item(kind: .location, status: .warning,
-                        detail: "已允许使用期间定位，连接与热点识别够用；路测后台 GPS 记录需要改成「始终」。",
-                        fixAction: .openAppSettings)
+            return Item(kind: .location, status: .pass,
+                        detail: "已允许使用期间定位，连接与热点识别够用。",
+                        fixAction: .none)
         case .notDetermined:
             return Item(kind: .location, status: .warning,
-                        detail: "尚未请求定位权限。不影响蓝牙连接，但热点识别和路测 GPS 需要它。",
+                        detail: "尚未请求定位权限。不影响蓝牙连接，但热点识别需要它。",
                         fixAction: .requestLocation)
         case .denied:
             return Item(kind: .location, status: .warning,
-                        detail: "定位权限已被拒绝。不影响蓝牙连接和加入热点，但读不到当前 Wi-Fi 名称，路测无法记录 GPS。",
+                        detail: "定位权限已被拒绝。不影响蓝牙连接和加入热点，但读不到当前 Wi-Fi 名称。",
                         fixAction: .openAppSettings)
         case .restricted:
             return Item(kind: .location, status: .warning,
-                        detail: "定位权限受系统限制。不影响蓝牙连接，但热点识别和路测 GPS 不可用。",
+                        detail: "定位权限受系统限制。不影响蓝牙连接，但热点识别不可用。",
                         fixAction: .openAppSettings)
         }
     }

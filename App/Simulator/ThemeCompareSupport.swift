@@ -100,7 +100,7 @@ extension AppModel {
         return options
     }
 
-    /// 打开 A/B 对比模拟器：A 在左、B 在右，同一遥测锁定步进。
+    /// 打开 A/B 对比模拟器：A 在左、B 在右，同一状态锁定步进。
     func openCompareSimulator(themeA: ThemeCompareSource, themeB: ThemeCompareSource) {
         log("打开 A/B 对比模拟器: A=\(themeA.displayName) · B=\(themeB.displayName)")
         Task {
@@ -112,8 +112,6 @@ extension AppModel {
                 data: pair.a.data,
                 failureMessage: pair.a.data == nil ? (pair.a.failure ?? "无法读取主题 A。") : nil,
                 autoPlayTour: false,
-                replayRecording: nil,
-                liveCoPilot: false,
                 themeFileURL: nil,
                 compareTheme: ThemeComparePayload(name: pair.b.name,
                                                   data: pair.b.data,
