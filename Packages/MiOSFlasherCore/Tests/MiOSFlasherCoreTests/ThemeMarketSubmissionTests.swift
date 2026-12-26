@@ -129,6 +129,50 @@ final class ThemeMarketSubmissionTests: XCTestCase {
             packageSlug: nil, fileName: "My Theme-2.ntm"), "my_theme_2")
         XCTAssertEqual(ThemeMarketSubmission.derivedSlug(
             packageSlug: "明日香", fileName: "明日香.ntm"), "community_theme")
+        // 投稿 slug 上限收紧到包头 19：超长拒绝、派生截断 19。
+        submission.slug = String(repeating: "a", count: 20)
+        XCTAssertNotNil(submission.validationMessage)
+        submission.slug = String(repeating: "a", count: 19)
+        XCTAssertNil(submission.validationMessage)
+        XCTAssertEqual(ThemeMarketSubmission.derivedSlug(
+            packageSlug: nil, fileName: "EVA-normal-very-long-name.ntm"),
+            "EVA-normal-very-lon")
+    }
+
+    /// 支持修改 slug：投稿副本改写包内 slug + 重算包头 CRC，
+    /// 大小/载荷不变，改写后仍通过完整校验。
+    func testRewritingPackageSlug() throws {
+        let payload = [UInt8](repeating: 0xAB, count: 64)
+        let total = NtmPackage.headerSize + payload.count
+        var data = [UInt8](repeating: 0, count: total)
+        func put(_ bytes: [UInt8], at offset: Int) {
+            for (index, byte) in bytes.enumerated() { data[offset + index] = byte }
+        }
+        put(LE.u32(Int(NtmPackage.magic)), at: 0)
+        put(LE.u16(NtmPackage.headerSize), at: 4)
+        put(LE.u16(NtmPackage.abiVersion), at: 6)
+        put(LE.u32(total), at: 8)
+        put(LE.u32(Int(CRC32.checksum(payload))), at: 12)
+        put(LE.u16(NtmPackage.canvasWidth), at: 20)
+        put(LE.u16(NtmPackage.canvasHeight), at: 22)
+        put(Array("asuka_eva02".utf8), at: 28)
+        put(Array("Asuka".utf8), at: 48)
+        put(LE.u32(Int(CRC32.checksum(Array(data[0..<NtmPackage.headerSize])))), at: 16)
+        put(payload, at: NtmPackage.headerSize)
+        XCTAssertEqual(try NtmPackage.validate(data).slug, "asuka_eva02")
+
+        let rewritten = try NtmPackage.rewritingSlug(data, to: "EVA-normal")
+        XCTAssertEqual(rewritten.count, data.count)
+        XCTAssertEqual(Array(rewritten[NtmPackage.headerSize...]), payload)
+        XCTAssertEqual(try NtmPackage.validate(rewritten).slug, "EVA-normal")
+        // 同 slug 原样返回；非法/超长拒绝；坏包拒绝。
+        XCTAssertEqual(try NtmPackage.rewritingSlug(data, to: "asuka_eva02"), data)
+        XCTAssertThrowsError(try NtmPackage.rewritingSlug(data, to: "Bad Slug"))
+        XCTAssertThrowsError(try NtmPackage.rewritingSlug(
+            data, to: String(repeating: "a", count: 20)))
+        var broken = data
+        broken[NtmPackage.headerSize] ^= 0xFF
+        XCTAssertThrowsError(try NtmPackage.rewritingSlug(broken, to: "EVA-normal"))
     }
 
     func testMultipartBody() {

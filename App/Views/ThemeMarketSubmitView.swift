@@ -50,7 +50,6 @@ struct ThemeMarketSubmitView: View {
     private var canSubmit: Bool {
         !submitting && themeData != nil && previewData != nil
             && (previewData?.count ?? 0) <= 1_048_576
-            && selectedEntry?.slugSubtitle == slug
             && submission.validationMessage == nil
             && CommunityMarketConfig.isConfigured
     }
@@ -188,8 +187,8 @@ struct ThemeMarketSubmitView: View {
             field("作者", text: $author, placeholder: "你的署名")
             field("简介", text: $description, placeholder: "一句话介绍这个主题")
             field("版本", text: $version, placeholder: "如 1.0")
-            field("slug（英文标识，须与包内 slug 一致）", text: $slug,
-                  placeholder: "小写字母/数字/下划线")
+            field("slug（英文标识，可修改，≤19）", text: $slug,
+                  placeholder: "大小写字母/数字/下划线/连字符")
             Toggle(isOn: $originalDeclared) {
                 Text("原创声明：这是我原创或已获授权的主题，同意在社区市场公开下载")
                     .font(.footnote)
@@ -302,15 +301,15 @@ struct ThemeMarketSubmitView: View {
     private var submitHint: String? {
         if submitting { return nil }
         if selectedEntry == nil { return "先选择一个本地主题" }
-        if let packageSlug = selectedEntry?.slugSubtitle, packageSlug != slug {
-            return "包内 slug「\(packageSlug)」含大写/连字符等非法字符，投稿服务要求 slug 与包内一致，需改包内 slug 后再投"
-        }
         if let previewData, previewData.count > 1_048_576 {
             return "预览图超过 1 MiB 上限，无法投稿"
         }
         if renderingPreview { return "正在渲染预览图…" }
         if previewData == nil { return "预览图未就绪，重新选择主题重试" }
         if let message = submission.validationMessage { return message }
+        if let packageSlug = selectedEntry?.slugSubtitle, packageSlug != slug {
+            return "投稿时将同步改写包内 slug「\(packageSlug)」→「\(slug)」，本地文件不变"
+        }
         if !CommunityMarketConfig.isConfigured {
             return "投稿服务地址未配置，展开高级设置填写 Worker 地址"
         }

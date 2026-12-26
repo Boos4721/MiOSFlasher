@@ -13,7 +13,8 @@ import Foundation
 ///   `shareUrls`）数组，App 会与主链一起竞速下载、逐链校验。
 /// - `POST {base}/market/submit`：multipart/form-data，字段
 ///   `theme`（.ntm 文件）、`preview`（854×480 PNG）、`name`、`author`、
-///   `description`、`slug`（须与包内 slug 一致）、`version`、
+///   `description`、`slug`（投稿时 App 同步改写包内 slug 后
+///   与包内一致）、`version`、
 ///   `firmware`、`license`，更新已有 slug 时带 `ownerToken`
 ///   字段（或 `X-Owner-Token` 头）。sha256/crc32/size 服务端计算。
 ///   成功 201/200 返回 `{ok, created, entry, ownerToken（仅新建
@@ -85,8 +86,10 @@ public struct ThemeMarketSubmission: Equatable, Sendable {
         if description.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             return "请填写主题简介"
         }
-        if !ThemeMarketSlug.isValid(slug) {
-            return "slug 只能是大小写字母、数字、下划线与连字符（≤64），请修改"
+        // 投稿 slug 要写回包头 20 字节字段，上限 19（市场索引
+        // 解析仍接受 ≤64 的既有条目，见 ThemeMarketSlug）。
+        if !ThemeMarketSlug.isValid(slug) || slug.count > NtmPackage.maxSlugLength {
+            return "slug 只能是大小写字母、数字、下划线与连字符（≤\(NtmPackage.maxSlugLength)），请修改"
         }
         if name.count > 64 { return "主题名称不能超过 64 字" }
         if author.count > 64 { return "作者不能超过 64 字" }
@@ -104,14 +107,21 @@ public struct ThemeMarketSubmission: Equatable, Sendable {
         return nil
     }
 
-    /// 从包内 slug / 文件名派生合法 slug：包内 slug 已合法时原样保留
-    /// （含大写与连字符，须与包内一致）；否则小写、非法字符转下划线、
-    /// 合并连续下划线、去首尾下划线、截断 64；派生不出时用兜底名。
+    /// 从包内 slug / 文件名派生合法 slug（投稿页预填，用户可改）：
+    /// 包内 slug 已合法时原样保留（含大写与连字符）；合法但超
+    /// 包头上限 19 的（文件名派生）截断 19 并去尾部下划线/连字符；
+    /// 否则小写、非法字符转下划线、合并连续下划线、去首尾
+    /// 下划线、截断 19；派生不出时用兜底名。
     public static func derivedSlug(packageSlug: String?, fileName: String) -> String {
         let candidates = [packageSlug, fileName.replacingOccurrences(of: ".ntm", with: "")]
         for candidate in candidates {
             guard let candidate else { continue }
-            if ThemeMarketSlug.isValid(candidate) { return candidate }
+            if ThemeMarketSlug.isValid(candidate) {
+                var slug = String(candidate.prefix(NtmPackage.maxSlugLength))
+                while slug.hasSuffix("_") || slug.hasSuffix("-") { slug.removeLast() }
+                if ThemeMarketSlug.isValid(slug) { return slug }
+                continue
+            }
             var slug = ""
             for scalar in candidate.lowercased().unicodeScalars {
                 if (scalar >= "a" && scalar <= "z") || (scalar >= "0" && scalar <= "9") {
@@ -121,7 +131,9 @@ public struct ThemeMarketSubmission: Equatable, Sendable {
                 }
             }
             while slug.hasSuffix("_") { slug.removeLast() }
-            if slug.count > 64 { slug = String(slug.prefix(64)) }
+            if slug.count > NtmPackage.maxSlugLength {
+                slug = String(slug.prefix(NtmPackage.maxSlugLength))
+            }
             while slug.hasSuffix("_") { slug.removeLast() }
             if ThemeMarketSlug.isValid(slug) { return slug }
         }

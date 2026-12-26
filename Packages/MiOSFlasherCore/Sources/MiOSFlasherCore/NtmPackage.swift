@@ -76,6 +76,41 @@ public struct NtmPackage {
                           fullCrc32: CRC32.checksum(data))
     }
 
+    /// 包头 slug 字段偏移 28、共 20 字节（最长 19 字符 + NUL）。
+    public static let slugFieldOffset = 28
+    public static let slugFieldBytes = 20
+    public static let maxSlugLength = 19
+
+    /// 改写包内 slug（投稿时用户改 slug 用）：清零重写 slug 字段、
+    /// 重算包头 CRC32（偏移 16，计算时该字段置零），载荷与包
+    /// 大小不变。原包先完整校验，改写后再复验且 slug 必须一致；
+    /// 本地原文件不动，调用方只上传改写后的副本。
+    public static func rewritingSlug(_ data: [UInt8], to newSlug: String) throws -> [UInt8] {
+        let original = try validate(data)
+        guard ThemeMarketSlug.isValid(newSlug), newSlug.count <= maxSlugLength else {
+            throw NinebotError.validation(
+                "slug 只能是大小写字母、数字、下划线与连字符（≤\(maxSlugLength)），请修改")
+        }
+        if original.slug == newSlug { return data }
+        var rewritten = data
+        for index in slugFieldOffset..<(slugFieldOffset + slugFieldBytes) {
+            rewritten[index] = 0
+        }
+        for (index, byte) in newSlug.utf8.enumerated() {
+            rewritten[slugFieldOffset + index] = byte
+        }
+        for index in 16..<20 { rewritten[index] = 0 }
+        let headerCrc = CRC32.checksum(Array(rewritten[0..<headerSize]))
+        for index in 0..<4 {
+            rewritten[16 + index] = UInt8((headerCrc >> UInt32(index * 8)) & 0xFF)
+        }
+        let checked = try validate(rewritten)
+        guard checked.slug == newSlug, rewritten.count == data.count else {
+            throw NinebotError.validation("改写包内 slug 后校验不一致，已取消")
+        }
+        return rewritten
+    }
+
     private static func boundedCString(_ bytes: [UInt8], requireNonEmpty: Bool) -> String? {
         guard let end = bytes.firstIndex(of: 0) else { return nil }
         let text = String(decoding: bytes[0..<end], as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)

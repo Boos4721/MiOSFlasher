@@ -114,7 +114,22 @@ extension AppModel {
         if let message = submission.validationMessage {
             return .failure(FailureMessage(message: message))
         }
-        let sha256 = ThemeShareDigest.sha256Hex(of: [UInt8](themeData))
+        // 用户改了 slug：上传副本同步改写包内 slug 并重算包头
+        // CRC，服务端「slug 须与包内一致」校验原样通过；本地
+        // 原文件不动。sha256/大小都按改写后的包算。
+        let uploadData: Data
+        let uploadFileName: String
+        do {
+            let rewritten = try NtmPackage.rewritingSlug(
+                [UInt8](themeData), to: submission.slug)
+            uploadData = Data(rewritten)
+            uploadFileName = rewritten == [UInt8](themeData)
+                ? themeFileName : "\(submission.slug).ntm"
+        } catch {
+            return .failure(FailureMessage(
+                message: "改写包内 slug 失败：\(error.localizedDescription)"))
+        }
+        let sha256 = ThemeShareDigest.sha256Hex(of: [UInt8](uploadData))
         let boundary = "MiOSFlasher-\(UUID().uuidString)"
         var request = URLRequest(url: CommunityMarketEndpoint.submitURL(base: base))
         request.httpMethod = "POST"
@@ -131,10 +146,10 @@ extension AppModel {
             request.setValue(token, forHTTPHeaderField: "X-Admin-Token")
         }
         request.httpBody = ThemeMarketSubmissionMultipart.body(
-            submission: submission, themeFileName: themeFileName,
-            themeData: themeData, previewData: previewData,
+            submission: submission, themeFileName: uploadFileName,
+            themeData: uploadData, previewData: previewData,
             sha256: sha256, ownerToken: token, boundary: boundary)
-        log("主题市场投稿：\(submission.name)（\(themeData.count) B · slug \(submission.slug)）→ \(base.host ?? "")")
+        log("主题市场投稿：\(submission.name)（\(uploadData.count) B · slug \(submission.slug)）→ \(base.host ?? "")")
         do {
             let (data, response) = try await URLSession.shared.data(for: request)
             let status = (response as? HTTPURLResponse)?.statusCode ?? 0
