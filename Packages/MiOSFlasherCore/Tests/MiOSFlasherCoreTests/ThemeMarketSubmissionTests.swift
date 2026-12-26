@@ -135,6 +135,10 @@ final class ThemeMarketSubmissionTests: XCTestCase {
         XCTAssertEqual(ThemeMarketSubmission.derivedSlug(
             packageSlug: nil, fileName: "EVA-normal-very-long-name.ntm"),
             "EVA-normal-very-lon")
+        // 批量投稿同批 slug 去重（不分大小写）。
+        XCTAssertEqual(ThemeMarketSubmission.duplicateSlugs(
+            in: ["eva", "EVA", "duke", "duke", "solo"]), ["eva", "duke"])
+        XCTAssertTrue(ThemeMarketSubmission.duplicateSlugs(in: ["a", "b"]).isEmpty)
     }
 
     /// 支持修改 slug：投稿副本改写包内 slug + 重算包头 CRC，大小/载荷不变，改写后仍通过完整校验。

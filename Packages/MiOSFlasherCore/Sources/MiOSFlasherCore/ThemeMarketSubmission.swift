@@ -93,6 +93,18 @@ public struct ThemeMarketSubmission: Equatable, Sendable {
         return nil
     }
 
+    /// 批量投稿预检：同批 slug 重复（不分大小写）时服务端只会收第一个，其余吃 409；
+    /// 返回重复的 slug 小写集合，调用方应在渲染预览/上传前就把重复项标失败。
+    public static func duplicateSlugs(in slugs: [String]) -> Set<String> {
+        var seen: Set<String> = []
+        var duplicates: Set<String> = []
+        for slug in slugs {
+            let key = slug.lowercased()
+            if !seen.insert(key).inserted { duplicates.insert(key) }
+        }
+        return duplicates
+    }
+
     /// 从包内 slug / 文件名派生合法 slug（投稿页预填，用户可改）：包内 slug 已合法时原样保留（含大写与连字符）；合法但超包头上限 19 的（文件名派生）截断 19 并去尾部下划线/连字符；否则小写、非法字符转…
     public static func derivedSlug(packageSlug: String?, fileName: String) -> String {
         let candidates = [packageSlug, fileName.replacingOccurrences(of: ".ntm", with: "")]

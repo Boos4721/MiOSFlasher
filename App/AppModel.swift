@@ -344,6 +344,8 @@ final class AppModel: ObservableObject {
     /// App 沙盒 Documents（含 Inbox）里的 .ntm 主题文件（后台校验后发布）。
     @Published var localThemeFiles: [ThemeFileEntry] = []
     @Published var localThemeFilesLoading = false
+    /// 批量导入/删除进行中的进度文案；非 nil 时拒绝新的批量操作，避免并发改同一批文件。
+    @Published private(set) var batchThemeOperation: String?
     /// 离线主题模拟器请求：非 nil 时弹出全屏模拟器（不触碰车辆/网络）。
     @Published var simulatorRequest: ThemeSimulatorRequest?
     /// F5 主题体检请求：非 nil 时弹出体检报告页。
@@ -2641,23 +2643,47 @@ final class AppModel: ObservableObject {
         }
     }
 
-    /// 批量导入 .ntm：逐个校验复制，汇总成功/失败，不因单个坏包中断。
+    /// 批量结果汇总：日志记全量，弹窗只列前 5 条失败，避免几十个文件把提示撑爆。
+    private func batchSummary(_ headline: String, failures: [String]) -> String {
+        guard !failures.isEmpty else { return headline }
+        let shown = failures.prefix(5).joined(separator: "；")
+        let rest = failures.count > 5 ? "；等共 \(failures.count) 个失败，详情见日志" : ""
+        return "\(headline)，失败 \(failures.count) 个（\(shown)\(rest)）"
+    }
+
+    /// 批量导入 .ntm：去重后逐个校验复制，汇总成功/失败，不因单个坏包中断；进行中拒绝重入。
     func pickThemeFiles(urls: [URL]) {
-        guard !urls.isEmpty else { return }
-        if urls.count == 1, let first = urls.first { pickThemeFile(url: first); return }
+        guard batchThemeOperation == nil else {
+            notice = "批量操作进行中（\(batchThemeOperation ?? "")），请等它完成"
+            return
+        }
+        var seen: Set<String> = []
+        let unique = urls.filter { seen.insert($0.standardizedFileURL.path).inserted }
+        guard !unique.isEmpty else { return }
+        if unique.count == 1, let first = unique.first { pickThemeFile(url: first); return }
+        batchThemeOperation = "批量导入 0/\(unique.count)"
         Task {
+            defer { self.batchThemeOperation = nil }
             var ok: [String] = []
             var bad: [String] = []
-            for url in urls {
+            for (index, url) in unique.enumerated() {
+                self.batchThemeOperation = "批量导入 \(index + 1)/\(unique.count)：\(url.lastPathComponent)"
                 if url.hasDirectoryPath { bad.append("\(url.lastPathComponent)：是文件夹"); continue }
+                guard url.pathExtension.lowercased() == "ntm" else {
+                    bad.append("\(url.lastPathComponent)：不是 .ntm 主题包"); continue
+                }
                 let outcome = await Task.detached(priority: .userInitiated) {
                     AppModel.importThemeFile(from: url)
                 }.value
                 switch outcome {
                 case .success(let result):
                     if let entry = result.entry { self.replaceLocalThemeFile(entry) }
-                    if result.validation.packageInfo != nil { ok.append(result.name) }
-                    else { bad.append("\(result.name)：校验无效") }
+                    if result.validation.packageInfo != nil {
+                        ok.append(result.renamedFrom == nil ? result.name
+                                  : "\(result.name)（重名改名）")
+                    } else {
+                        bad.append("\(result.name)：校验无效（\(result.validation.failureReason ?? "未知原因")，已保留在列表）")
+                    }
                 case .tooLarge(let size):
                     bad.append("\(url.lastPathComponent)：过大 \(size) B")
                 case .failure(let detail):
@@ -2665,34 +2691,54 @@ final class AppModel: ObservableObject {
                 }
             }
             self.refreshLocalThemeFiles()
-            var message = "批量导入完成：成功 \(ok.count) 个"
-            if !bad.isEmpty { message += "，失败 \(bad.count) 个（\(bad.joined(separator: "；"))）" }
-            self.log(message)
-            self.notice = message
+            let detail = "批量导入完成：成功 \(ok.count) 个"
+                + (bad.isEmpty ? "" : "，失败 \(bad.count) 个（\(bad.joined(separator: "；"))）")
+            self.log(detail)
+            self.notice = self.batchSummary("批量导入完成：成功 \(ok.count) 个", failures: bad)
         }
     }
 
-    /// 批量删除本机主题文件。
+    /// 批量删除本机主题文件：按路径结构化回收结果（不解析文案猜成败），进行中拒绝重入。
     func deleteThemeFiles(_ entries: [ThemeFileEntry]) {
-        guard !entries.isEmpty else { return }
+        guard batchThemeOperation == nil else {
+            notice = "批量操作进行中（\(batchThemeOperation ?? "")），请等它完成"
+            return
+        }
+        var seen: Set<String> = []
+        let unique = entries.filter { seen.insert($0.path).inserted }
+        guard !unique.isEmpty else { return }
+        batchThemeOperation = "批量删除 \(unique.count) 个文件…"
         Task {
-            let paths = entries.map(\.path)
-            let failures: [String] = await Task.detached(priority: .userInitiated) {
-                paths.compactMap { path in
-                    do { try FileManager.default.removeItem(atPath: path); return nil }
-                    catch { return "\(URL(fileURLWithPath: path).lastPathComponent)：\(error.localizedDescription)" }
+            defer { self.batchThemeOperation = nil }
+            let paths = unique.map(\.path)
+            // path -> 失败原因；已不存在视为已删除，不算失败。
+            let failureByPath: [String: String] = await Task.detached(priority: .userInitiated) {
+                var failures: [String: String] = [:]
+                for path in paths {
+                    do { try FileManager.default.removeItem(atPath: path) }
+                    catch {
+                        if FileManager.default.fileExists(atPath: path) {
+                            failures[path] = error.localizedDescription
+                        }
+                    }
                 }
+                return failures
             }.value
-            let failedPaths = Set(failures.map { String($0.split(separator: "：").first ?? "") })
-            let removed = entries.filter { !failedPaths.contains($0.fileName) }
-            if let imported = self.importedThemePath, removed.contains(where: { $0.path == imported }) {
+            let removedPaths = Set(paths).subtracting(failureByPath.keys)
+            let failures = paths.compactMap { path in
+                failureByPath[path].map {
+                    "\(URL(fileURLWithPath: path).lastPathComponent)：\($0)"
+                }
+            }
+            if let imported = self.importedThemePath, removedPaths.contains(imported) {
                 self.importedThemeData = nil; self.importedThemeName = nil; self.importedThemePath = nil
             }
-            let removedPaths = Set(removed.map(\.path))
             self.localThemeFiles.removeAll { removedPaths.contains($0.path) }
-            var message = "已批量删除 \(removed.count) 个本机主题文件"
-            if !failures.isEmpty { message += "，失败 \(failures.count) 个（\(failures.joined(separator: "；"))）" }
-            self.log(message); self.notice = message
+            let detail = "已批量删除 \(removedPaths.count) 个本机主题文件"
+                + (failures.isEmpty ? "" : "，失败 \(failures.count) 个（\(failures.joined(separator: "；"))）")
+            self.log(detail)
+            self.notice = self.batchSummary("已批量删除 \(removedPaths.count) 个本机主题文件",
+                                             failures: failures)
         }
     }
 

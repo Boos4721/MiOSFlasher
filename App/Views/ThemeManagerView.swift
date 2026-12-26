@@ -84,6 +84,15 @@ struct ThemeManagerView: View {
         }
     }
 
+    /// 批量已选且仍存在的条目（文件被删/刷新后选择集不留幽灵路径）。
+    private var batchSelectedEntries: [ThemeFileEntry] {
+        model.localThemeFiles.filter { batchSelectedPaths.contains($0.path) }
+    }
+    private var allFilteredBatchSelected: Bool {
+        !filteredLocalThemeFiles.isEmpty
+            && filteredLocalThemeFiles.allSatisfy { batchSelectedPaths.contains($0.path) }
+    }
+
     private var filteredLocalThemeFiles: [ThemeFileEntry] {
         let filtered = ThemeFileList.filter(model.localThemeFiles, query: localSearchText)
         return ThemeFileList.sort(filtered, by: localSortOrder)
@@ -168,11 +177,10 @@ struct ThemeManagerView: View {
                 Text("将回收未被主题槽位引用的旧 A/B 主题与 stage.tmp 残留。已安装和正在使用的主题不受影响。")
             }
         }
-        .confirmationDialog("批量删除 \(batchSelectedPaths.count) 个本机主题文件？",
+        .confirmationDialog("批量删除 \(batchSelectedEntries.count) 个本机主题文件？",
                             isPresented: $showBatchDeleteConfirm, titleVisibility: .visible) {
             Button("批量删除", role: .destructive) {
-                let entries = model.localThemeFiles.filter { batchSelectedPaths.contains($0.path) }
-                model.deleteThemeFiles(entries)
+                model.deleteThemeFiles(batchSelectedEntries)
                 batchSelectedPaths.removeAll(); batchSelecting = false
             }
             Button("取消", role: .cancel) {}
@@ -188,6 +196,9 @@ struct ThemeManagerView: View {
         .sheet(isPresented: $showThemeMarket) {
             ThemeMarketView()
                 .appSheetPresentation()
+        }
+        .onChange(of: model.localThemeFiles) { files in
+            batchSelectedPaths.formIntersection(Set(files.map(\.path)))
         }
         .sheet(isPresented: $showThemePicker) {
             DocumentPicker(
@@ -209,23 +220,44 @@ struct ThemeManagerView: View {
     }
 
     private var batchBar: some View {
-        HStack(spacing: 8) {
-            AppButton(title: batchSelecting ? "完成" : "批量选择", icon: "checklist",
-                      tone: .neutral, compact: true) {
-                batchSelecting.toggle()
-                if !batchSelecting { batchSelectedPaths.removeAll() }
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 8) {
+                AppButton(title: batchSelecting ? "完成" : "批量选择", icon: "checklist",
+                          tone: .neutral, compact: true,
+                          disabled: model.batchThemeOperation != nil) {
+                    batchSelecting.toggle()
+                    if !batchSelecting { batchSelectedPaths.removeAll() }
+                }
+                if batchSelecting {
+                    AppButton(title: allFilteredBatchSelected ? "取消全选" : "全选当前列表",
+                              icon: "checkmark.circle", tone: .secondary, compact: true) {
+                        let filtered = Set(filteredLocalThemeFiles.map(\.path))
+                        if allFilteredBatchSelected { batchSelectedPaths.subtract(filtered) }
+                        else { batchSelectedPaths.formUnion(filtered) }
+                    }
+                    AppButton(title: "批量删除（\(batchSelectedEntries.count)）", icon: "trash",
+                              tone: .warning, compact: true,
+                              disabled: batchSelectedEntries.isEmpty
+                                  || model.batchThemeOperation != nil) {
+                        showBatchDeleteConfirm = true
+                    }
+                }
+                Spacer(minLength: 0)
             }
             if batchSelecting {
-                AppButton(title: "全选", icon: "checkmark.circle", tone: .secondary, compact: true) {
-                    batchSelectedPaths = Set(filteredLocalThemeFiles.map(\.path))
-                }
-                AppButton(title: "批量删除（\(batchSelectedPaths.count)）", icon: "trash",
-                          tone: .warning, compact: true,
-                          disabled: batchSelectedPaths.isEmpty) {
-                    showBatchDeleteConfirm = true
+                Text(batchSelectedEntries.isEmpty
+                     ? "点任意主题卡片即可勾选/取消（批量模式下卡片按钮不触发）"
+                     : "已选 \(batchSelectedEntries.count) 个 · 共 \(FileSizeText.format(batchSelectedEntries.reduce(0) { $0 + $1.size }))")
+                    .font(.caption2)
+                    .foregroundColor(Palette.textSecondary)
+            }
+            if let operation = model.batchThemeOperation {
+                HStack(spacing: 6) {
+                    ProgressView().scaleEffect(0.7)
+                    Text(operation).font(.caption2).foregroundColor(Palette.textSecondary)
+                        .lineLimit(1).truncationMode(.middle)
                 }
             }
-            Spacer(minLength: 0)
         }
     }
 
@@ -456,19 +488,7 @@ struct ThemeManagerView: View {
                         .cardStackRow()
                 } else {
                     ForEach(filteredLocalThemeFiles) { entry in
-                      VStack(alignment: .leading, spacing: 6) {
-                        if batchSelecting {
-                            Button {
-                                if batchSelectedPaths.contains(entry.path) { batchSelectedPaths.remove(entry.path) }
-                                else { batchSelectedPaths.insert(entry.path) }
-                            } label: {
-                                Label(batchSelectedPaths.contains(entry.path) ? "已选" : "选择",
-                                      systemImage: batchSelectedPaths.contains(entry.path) ? "checkmark.circle.fill" : "circle")
-                                    .font(.caption.weight(.semibold))
-                                    .foregroundColor(Palette.toneB)
-                            }
-                            .accessibilityLabel("批量选择 \(entry.fileName)")
-                        }
+                      ZStack(alignment: .topTrailing) {
                         LocalThemeFileCard(entry: entry,
                                            thumbnailStore: thumbnailStore,
                                            busy: model.themeBusy,
@@ -486,6 +506,34 @@ struct ThemeManagerView: View {
                                            onRename: { renameTarget = entry },
                                            onShare: { fileSheet = .share(entry) },
                                            onDelete: { pendingDeletion = .file(entry) })
+                        if batchSelecting {
+                            // 整卡点选：覆盖层拦截卡片内按钮，批量模式下不会误触上传/删除。
+                            Color.clear
+                                .contentShape(RoundedRectangle(cornerRadius: Layout.slotRadius,
+                                                               style: .continuous))
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: Layout.slotRadius,
+                                                     style: .continuous)
+                                        .stroke(batchSelectedPaths.contains(entry.path)
+                                                ? Palette.toneB : Color.clear, lineWidth: 2))
+                                .onTapGesture {
+                                    if batchSelectedPaths.contains(entry.path) {
+                                        batchSelectedPaths.remove(entry.path)
+                                    } else {
+                                        batchSelectedPaths.insert(entry.path)
+                                    }
+                                }
+                                .accessibilityLabel("批量选择 \(entry.fileName)")
+                                .accessibilityValue(batchSelectedPaths.contains(entry.path)
+                                                    ? "已选" : "未选")
+                            Image(systemName: batchSelectedPaths.contains(entry.path)
+                                  ? "checkmark.circle.fill" : "circle")
+                                .font(.title3)
+                                .foregroundColor(batchSelectedPaths.contains(entry.path)
+                                                 ? Palette.toneB : Palette.muted)
+                                .padding(10)
+                                .allowsHitTesting(false)
+                        }
                       }
                             .cardStackRow()
                     }

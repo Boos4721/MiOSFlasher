@@ -27,6 +27,8 @@ struct ThemeMarketSubmitView: View {
     @State private var submitting = false
     @State private var selectedPaths: Set<String> = []
     @State private var batchProgress = ""
+    @State private var batchProgressFraction: Double = 0
+    @State private var batchTask: Task<Void, Never>?
     @State private var resultMessage: String?
     @State private var errorMessage: String?
     private let renderer = ThemeThumbnailRenderer(
@@ -49,10 +51,26 @@ struct ThemeMarketSubmitView: View {
         validLocalThemes.filter { selectedPaths.contains($0.path) }
     }
     private var isBatch: Bool { batchEntries.count > 1 }
+    /// 同批 slug 重复项（投稿前就提示，不等服务端 409）。
+    private var batchDuplicateSlugs: Set<String> {
+        ThemeMarketSubmission.duplicateSlugs(in: batchEntries.map {
+            ThemeMarketSubmission.derivedSlug(packageSlug: $0.slugSubtitle, fileName: $0.fileName)
+        })
+    }
+    /// 批量共用字段校验（名称/slug 逐个主题各自校验）。
+    private var batchValidationMessage: String? {
+        if author.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return "请填写作者" }
+        if author.count > 64 { return "作者不能超过 64 字" }
+        if description.count > 500 { return "简介不能超过 500 字" }
+        if version.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return "请填写版本号" }
+        if version.count > 32 { return "版本号不能超过 32 字" }
+        if !originalDeclared { return "请先勾选原创声明" }
+        return nil
+    }
     private var canSubmit: Bool {
         if isBatch {
-            return !submitting && originalDeclared && CommunityMarketConfig.isConfigured
-                && !author.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            return !submitting && batchValidationMessage == nil
+                && CommunityMarketConfig.isConfigured
         }
         return !submitting && themeData != nil && previewData != nil
             && (previewData?.count ?? 0) <= 1_048_576
@@ -116,15 +134,25 @@ struct ThemeMarketSubmitView: View {
                                 ? "主题库里还没有校验通过的主题，可从文件选择"
                                 : "主题库中校验通过的主题",
                              icon: "doc.on.doc")
+            if validLocalThemes.count > 1 {
+                HStack(spacing: 8) {
+                    Text("已选 \(batchEntries.count)/\(validLocalThemes.count) 个")
+                        .font(.caption2).foregroundColor(Palette.textSecondary)
+                    Spacer(minLength: 0)
+                    Button("全选") { selectedPaths = Set(validLocalThemes.map(\.path)) }
+                        .font(.caption.weight(.semibold))
+                    Button("清空") {
+                        selectedPaths.removeAll()
+                        selectedEntry = nil; themeData = nil; previewData = nil; previewImage = nil
+                    }
+                    .font(.caption.weight(.semibold))
+                    .disabled(selectedPaths.isEmpty)
+                }
+                .foregroundColor(Palette.toneB)
+            }
             ForEach(validLocalThemes) { entry in
                 Button {
-                    if selectedPaths.contains(entry.path) {
-                        selectedPaths.remove(entry.path)
-                        if selectedEntry?.path == entry.path { selectedEntry = nil; themeData = nil; previewData = nil; previewImage = nil }
-                    } else {
-                        selectedPaths.insert(entry.path)
-                        select(entry)
-                    }
+                    toggleSelection(entry)
                 } label: {
                     HStack(spacing: 8) {
                         Image(systemName: selectedPaths.contains(entry.path)
@@ -198,8 +226,18 @@ struct ThemeMarketSubmitView: View {
             if !isBatch {
                 field("主题名称", text: $name, placeholder: "如：极简橙蓝")
             } else {
-                Text("已选 \(batchEntries.count) 个主题，将逐个渲染预览并投稿（名称/slug 用各主题自己的）")
-                    .font(.caption).foregroundColor(Palette.textSecondary)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("已选 \(batchEntries.count) 个主题，将逐个渲染预览并投稿（名称/slug 用各主题自己的）")
+                        .font(.caption).foregroundColor(Palette.textSecondary)
+                    if !batchDuplicateSlugs.isEmpty {
+                        Text("同批 slug 重复：\(batchDuplicateSlugs.sorted().joined(separator: "、"))，重复项会被跳过，单个投稿可改 slug")
+                            .font(.caption2).foregroundColor(Palette.amber)
+                    }
+                    if batchEntries.count > 5 {
+                        Text("每日投稿上限 5 个，超出的大概率被服务端拒绝，失败项会保留勾选可次日重试")
+                            .font(.caption2).foregroundColor(Palette.amber)
+                    }
+                }
             }
             field("作者", text: $author, placeholder: "你的署名")
             field("简介（可选）", text: $description, placeholder: "可不填")
@@ -308,6 +346,14 @@ struct ThemeMarketSubmitView: View {
                       disabled: !canSubmit, showsProgress: submitting) {
                 submit()
             }
+            if submitting, batchTask != nil {
+                ProgressView(value: batchProgressFraction)
+                    .tint(Palette.toneB)
+                AppButton(title: "取消剩余投稿", icon: "xmark.circle",
+                          tone: .neutral, compact: true) {
+                    batchTask?.cancel()
+                }
+            }
             if let hint = submitHint {
                 Text(hint)
                     .font(.caption2)
@@ -319,9 +365,8 @@ struct ThemeMarketSubmitView: View {
     private var submitHint: String? {
         if submitting { return nil }
         if isBatch {
-            if author.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return "请填写作者" }
-            if !originalDeclared { return "请先勾选原创声明" }
-            return "每日投稿上限以服务端为准，失败的会逐个列出"
+            if let message = batchValidationMessage { return message }
+            return "失败项保留勾选可直接重试；成功项自动取消勾选"
         }
         if selectedEntry == nil { return "先选择一个本地主题" }
         if let previewData, previewData.count > 1_048_576 {
@@ -366,8 +411,26 @@ struct ThemeMarketSubmitView: View {
             errorMessage = "所选文件不是有效的 .ntm 主题包：\(entry.failureReason ?? "校验未通过")"
             return
         }
-        selectedPaths.insert(entry.path)
+        // 文件选择器选的外部文件不在本机列表里，按单个投稿处理，不混进批量勾选集。
+        selectedPaths = validLocalThemes.contains { $0.path == entry.path }
+            ? selectedPaths.union([entry.path]) : [entry.path]
         select(entry)
+    }
+
+    /// 勾选/取消：只有落到单个时才走 select() 刷表单与预览；
+    /// 批量增减不重置原创声明/作者/简介/版本，也不逐个渲染预览。
+    private func toggleSelection(_ entry: ThemeFileEntry) {
+        if selectedPaths.contains(entry.path) {
+            selectedPaths.remove(entry.path)
+            if batchEntries.count == 1, let remaining = batchEntries.first {
+                select(remaining)
+            } else if selectedEntry?.path == entry.path {
+                selectedEntry = nil; themeData = nil; previewData = nil; previewImage = nil
+            }
+        } else {
+            selectedPaths.insert(entry.path)
+            if batchEntries.count == 1 { select(entry) }
+        }
     }
 
     private func select(_ entry: ThemeFileEntry) {
@@ -384,9 +447,11 @@ struct ThemeMarketSubmitView: View {
                 forKey: "themeMarket.submitAuthor") ?? "")
         name = prefill.name
         author = prefill.author
-        if selectedPaths.count <= 1 { description = prefill.description; version = prefill.version }
-        // 原创声明针对单个主题，切换后必须重新勾选；ownerToken 字段跟随新主题 slug 的令牌，不残留旧的。
-        originalDeclared = false
+        if selectedPaths.count <= 1 {
+            description = prefill.description; version = prefill.version
+            // 原创声明针对单个主题，切换后必须重新勾选；批量勾选不走这里，不会误清声明。
+            originalDeclared = false
+        }
         manageTokenText = CommunityMarketTokenStore.load(
             slug: ThemeMarketSubmission.derivedSlug(
                 packageSlug: entry.slugSubtitle, fileName: entry.fileName))
@@ -466,35 +531,80 @@ struct ThemeMarketSubmitView: View {
         }
         CommunityMarketConfig.storedBaseURLString = workerURLText
         submitting = true; errorMessage = nil; resultMessage = nil
-        UserDefaults.standard.set(author, forKey: "themeMarket.submitAuthor")
+        batchProgressFraction = 0
+        let trimmedAuthor = author.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedDescription = description.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedVersion = version.trimmingCharacters(in: .whitespacesAndNewlines)
+        UserDefaults.standard.set(trimmedAuthor, forKey: "themeMarket.submitAuthor")
         let entries = batchEntries
-        Task { @MainActor in
-            var ok: [String] = []; var bad: [String] = []
+        let duplicates = batchDuplicateSlugs
+        batchTask = Task { @MainActor in
+            var okPaths: Set<String> = []
+            var okNames: [String] = []
+            var bad: [String] = []
+            var attemptedSlugs: Set<String> = []
+            var cancelledAt: Int?
             for (index, entry) in entries.enumerated() {
+                if Task.isCancelled { cancelledAt = index; break }
                 batchProgress = "批量投稿 \(index + 1)/\(entries.count)：\(entry.displayName)"
-                let data = await Task.detached(priority: .userInitiated) { try? Data(contentsOf: entry.url) }.value
-                guard let data, !data.isEmpty else { bad.append("\(entry.displayName)：读取失败"); continue }
-                guard let preview = await renderPreview(data: data), preview.count <= 1_048_576 else {
-                    bad.append("\(entry.displayName)：预览渲染失败"); continue
+                batchProgressFraction = Double(index) / Double(entries.count)
+                // 先校验/去重再读文件渲染预览，注定失败的项不白渲染。
+                let itemSlug = ThemeMarketSubmission.derivedSlug(
+                    packageSlug: entry.slugSubtitle, fileName: entry.fileName)
+                if duplicates.contains(itemSlug.lowercased()),
+                   attemptedSlugs.contains(itemSlug.lowercased()) {
+                    bad.append("\(entry.displayName)：同批 slug「\(itemSlug)」重复，已跳过")
+                    continue
                 }
-                let itemSlug = ThemeMarketSubmission.derivedSlug(packageSlug: entry.slugSubtitle, fileName: entry.fileName)
+                attemptedSlugs.insert(itemSlug.lowercased())
                 let item = ThemeMarketSubmission(
-                    name: entry.displayName, author: author, description: description,
-                    slug: itemSlug, version: version,
+                    name: entry.displayName, author: trimmedAuthor,
+                    description: trimmedDescription, slug: itemSlug,
+                    version: trimmedVersion,
                     firmware: AppModel.bundledAssetsManifest?.firmwareVersion ?? "",
                     originalDeclared: originalDeclared)
-                if let message = item.validationMessage { bad.append("\(entry.displayName)：\(message)"); continue }
+                if let message = item.validationMessage {
+                    bad.append("\(entry.displayName)：\(message)"); continue
+                }
+                let data = await Task.detached(priority: .userInitiated) {
+                    try? Data(contentsOf: entry.url)
+                }.value
+                guard let data, !data.isEmpty else {
+                    bad.append("\(entry.displayName)：读取失败"); continue
+                }
+                guard let preview = await renderPreview(data: data),
+                      preview.count <= 1_048_576 else {
+                    bad.append("\(entry.displayName)：预览渲染失败或超过 1 MiB"); continue
+                }
+                if Task.isCancelled { cancelledAt = index; break }
                 let outcome = await model.submitCommunityTheme(
                     submission: item, themeFileName: entry.fileName,
                     themeData: data, previewData: preview)
                 switch outcome {
-                case .success: ok.append(entry.displayName)
-                case .failure(let failure): bad.append("\(entry.displayName)：\(failure.message)")
+                case .success:
+                    okPaths.insert(entry.path); okNames.append(entry.displayName)
+                case .failure(let failure):
+                    bad.append("\(entry.displayName)：\(failure.message)")
                 }
             }
-            submitting = false; batchProgress = ""
-            resultMessage = "批量投稿完成：成功 \(ok.count) 个" + (ok.isEmpty ? "" : "（\(ok.joined(separator: "、"))）")
-            if !bad.isEmpty { errorMessage = "失败 \(bad.count) 个：\(bad.joined(separator: "；"))" }
+            submitting = false; batchProgress = ""; batchProgressFraction = 0; batchTask = nil
+            // 成功项取消勾选防重复投稿，失败/未投项保留勾选可直接重试。
+            selectedPaths.subtract(okPaths)
+            if batchEntries.count == 1, let remaining = batchEntries.first {
+                select(remaining)
+            } else if let current = selectedEntry, okPaths.contains(current.path) {
+                selectedEntry = nil; themeData = nil; previewData = nil; previewImage = nil
+            }
+            var result = "批量投稿完成：成功 \(okNames.count) 个"
+            if !okNames.isEmpty { result += "（\(okNames.joined(separator: "、"))）" }
+            if let cancelledAt {
+                result += "；已取消，剩余 \(entries.count - cancelledAt) 个未投稿"
+            }
+            resultMessage = result
+            if !bad.isEmpty {
+                errorMessage = "失败 \(bad.count) 个：\(bad.joined(separator: "；"))"
+            }
         }
     }
+
 }
