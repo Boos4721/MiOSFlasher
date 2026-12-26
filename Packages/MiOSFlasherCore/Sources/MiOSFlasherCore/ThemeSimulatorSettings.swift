@@ -1,12 +1,6 @@
 import Foundation
 
-/// Bottom-dock pages of the dashboard simulator.
-///
-/// `navigation`/`music`/`settings`/`battery`/`phone` keep the legacy Pure
-/// mapping (`dockIndex` / `modalProgram`) for health-matrix vectors and
-/// legacy states. Live simulator dock pages are probed from the loaded
-/// theme package (`ThemeSimulatorDockProbe`) and carried in
-/// `ThemeSimulatorState.dockEntries`.
+/// Bottom-dock pages of the dashboard simulator.`navigation`/`music`/`settings`/`battery`/`phone` keep the legacy…
 public enum ThemeSimulatorDockPage: String, CaseIterable, Equatable, Sendable, Codable {
     case home
     case navigation
@@ -47,9 +41,7 @@ public enum ThemeSimulatorDockPage: String, CaseIterable, Equatable, Sendable, C
         }
     }
 
-    /// Modal program launched by `opts.modal`; nil for cockpit and the
-    /// call-popup based phone page. Unknown/custom programs resolve their
-    /// modal ID through the probed dock entry instead.
+    /// Modal program launched by `opts.modal`; nil for cockpit and the call-popup based phone page.
     public var modalProgram: Int? {
         switch self {
         case .home, .phone, .custom: return nil
@@ -62,8 +54,7 @@ public enum ThemeSimulatorDockPage: String, CaseIterable, Equatable, Sendable, C
         }
     }
 
-    /// The phone page is rendered by `PROG_POPUP` with `POPUP_SRC=6`
-    /// (EXT285 call state) instead of a modal program.
+    /// The phone page is rendered by `PROG_POPUP` with `POPUP_SRC=6` (EXT285 call state) instead of a modal program.
     public var usesCallPopup: Bool { self == .phone }
 }
 
@@ -123,9 +114,7 @@ public struct ThemeSimulatorSettingsCatalogData: Equatable, Sendable {
     public let definitions: [ThemeSimulatorSettingDefinition]
 }
 
-/// Host-side mirror of the VM `SET_DEFS` settings table, loaded from the
-/// shared `settings_defs.json` resource (single source of truth for the
-/// simulator settings panel and the health matrix).
+/// Host-side mirror of the VM `SET_DEFS` settings table, loaded from the shared `settings_defs.json` resource (si…
 public enum ThemeSimulatorSettingsCatalog {
     public static let resourceName = "settings_defs"
 
@@ -156,7 +145,6 @@ public enum ThemeSimulatorSettingsCatalog {
             Bundle.main.url(forResource: resourceName, withExtension: "json", subdirectory: "Simulator"),
             Bundle.main.url(forResource: resourceName, withExtension: "json"),
         ].compactMap { $0 })
-        // Repo checkout fallback for `swift test` / previews where Bundle.main is the test runner.
         let sourceRoot = URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent()
             .deletingLastPathComponent()
@@ -258,8 +246,7 @@ public enum ThemeSimulatorSettingsCatalog {
         return def.options[value]
     }
 
-    /// Cycle a row value modulo its option count (matches the parity host
-    /// behaviour: rows with a single option stay put).
+    /// Cycle a row value modulo its option count (matches the parity host behaviour: rows with a single option stay p…
     public static func cycledValue(row: Int, current: Int, by delta: Int) -> Int {
         let count = optionCount(row: row)
         guard count > 1 else { return 0 }

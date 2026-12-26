@@ -2,9 +2,7 @@ import Foundation
 import Security
 import MiOSFlasherCore
 
-/// Keychain-backed store for the per-vehicle 16-byte Encryption2 pairing key.
-/// Mirrors the Android `PairingKeyStore` (SharedPreferences) but keeps the
-/// secret out of plain-text app storage.
+/// Keychain-backed store for the per-vehicle 16-byte Encryption2 pairing key.Mirrors the Android `PairingKeyStore…
 final class PairingKeyStore {
     private let service = "com.mios.flasher.pairing"
     private let account = "saved-keys"

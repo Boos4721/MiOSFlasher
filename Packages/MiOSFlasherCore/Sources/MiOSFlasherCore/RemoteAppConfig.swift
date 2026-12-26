@@ -1,10 +1,6 @@
 import Foundation
 
-/// 热更新配置（build70）：启动弹窗文案、主题市场域名列表、投稿开关
-/// 与市场横幅都从服务端 `GET {market}/config.json` 拉取，改配置不用
-/// 发新 IPA。App 内置种子域名（kto 为主）只负责第一次找到服务端；
-/// 之后以服务端下发的 endpoints 为准并缓存，离线用上次缓存，
-/// 无缓存用内置默认值（公告文案与旧版一致，不软化）。
+/// 热更新配置（build70）：启动弹窗文案、主题市场域名列表、投稿开关与市场横幅都从服务端 `GET {market}/config.json` 拉取，改配置不用发新 IPA。
 public struct RemoteAppConfig: Equatable, Sendable {
     public struct Announcement: Equatable, Sendable {
         public var id: String
@@ -17,8 +13,7 @@ public struct RemoteAppConfig: Equatable, Sendable {
     }
 
     public struct Market: Equatable, Sendable {
-        /// 市场 Worker 基地址列表（https），第一个为主域名，
-        /// 其余依次自动切换。
+        /// 市场 Worker 基地址列表（https），第一个为主域名，其余依次自动切换。
         public var endpoints: [String]
         public var submitEnabled: Bool
         /// 市场页横幅，空 = 不显示。
@@ -52,7 +47,6 @@ public struct RemoteAppConfig: Equatable, Sendable {
     }
 
     /// 解析服务端 config.json（`{ok, config:{...}}` 或裸 config 对象）。
-    /// 字段缺失/不合法逐项回退默认值；整体不是 JSON 对象返回 nil。
     public static func parse(_ data: Data) -> RemoteAppConfig? {
         guard let object = try? JSONSerialization.jsonObject(with: data),
               let root = object as? [String: Any] else { return nil }

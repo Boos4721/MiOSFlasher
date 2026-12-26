@@ -1,8 +1,6 @@
 import Foundation
 
-/// AES-128, encryption-only, single block (ECB). The Ninebot "Encryption2"
-/// scheme only ever encrypts one 16-byte block at a time, so no CBC/GCM or
-/// decryption path is required.
+/// AES-128, encryption-only, single block (ECB).
 public struct AES128 {
     private static let sBox: [UInt8] = [
         0x63, 0x7c, 0x77, 0x7b, 0xf2, 0x6b, 0x6f, 0xc5, 0x30, 0x01, 0x67, 0x2b, 0xfe, 0xd7, 0xab, 0x76,
@@ -80,7 +78,6 @@ public struct AES128 {
     }
 
     private func shiftRows(_ state: inout [UInt8]) {
-        // State is column-major: byte i = row (i % 4), column (i / 4).
         var copy = state
         for row in 1..<4 {
             for column in 0..<4 {

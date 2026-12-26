@@ -2,10 +2,7 @@ import Photos
 import SwiftUI
 import UIKit
 
-/// 保存到相册（仅写入权限 `.addOnly`）：
-/// - 演示 MP4 导出完成页「保存到相册」
-/// - 主题分享二维码卡片「保存到相册」
-/// 不读取用户相册内容，仅请求添加权限。
+/// 保存到相册（仅写入权限 `.addOnly`）：- 演示 MP4 导出完成页「保存到相册」- 主题分享二维码卡片「保存到相册」不读取用户相册内容，仅请求添加权限。
 enum PhotoLibrarySaveError: Error, Equatable {
     case permissionDenied
     case failed(String)

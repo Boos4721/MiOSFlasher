@@ -1,12 +1,6 @@
 import Foundation
 
 /// 匿名公共直链上传线路（无需账号）。
-///
-/// 诚实说明：这些主机均由第三方运营，可能随时删除或清理文件；
-/// catbox 官方标注永久保存，litterbox 72 小时过期，filebin 6 天过期，uguu.se 约 3 小时过期。
-/// build39：catbox/litterbox 的 WAF 会对非浏览器 UA 做 TLS 重置（表现为 SSL 错误），
-/// 上传改用浏览器兼容 UA 后两条线路均恢复（2026-12-21 实测）；litterbox 重新加入。
-/// uguu.se 从数据中心 IP 连不上、手机可达性未验证，仅作短时效末位兜底。
 public enum ShareRoute: String, CaseIterable, Identifiable, Codable, Sendable {
     case catbox
     case litterbox
@@ -15,8 +9,7 @@ public enum ShareRoute: String, CaseIterable, Identifiable, Codable, Sendable {
 
     public static let autoOrder: [ShareRoute] = [.catbox, .litterbox, .filebin, .uguu]
 
-    /// 冗余上传的双线路（自动模式默认同时上传，互为备用链；
-    /// 不足两条成功时继续尝试其余线路补齐）。
+    /// 冗余上传的双线路（自动模式默认同时上传，互为备用链；不足两条成功时继续尝试其余线路补齐）。
     public static let redundantPair: [ShareRoute] = [.catbox, .litterbox]
 
     public var id: String { rawValue }
@@ -39,8 +32,7 @@ public enum ShareRoute: String, CaseIterable, Identifiable, Codable, Sendable {
         }
     }
 
-    /// 上传端点。filebin 的真实端点按文件构造（`/{bin}/{filename}`），
-    /// 这里仅给出站点根，实际 URL 见 `FilebinUpload.uploadURL(fileName:)`。
+    /// 上传端点。
     public var endpointURL: URL {
         switch self {
         case .catbox:
@@ -109,20 +101,13 @@ public enum ShareRoute: String, CaseIterable, Identifiable, Codable, Sendable {
         }
     }
 
-    /// 每次上传生成随机 multipart boundary（固定 boundary + 自家 UA 是 WAF
-    /// 指纹特征之一，随机化后与浏览器/curl 的请求形态一致）。
+    /// 每次上传生成随机 multipart boundary（固定 boundary + 自家 UA 是 WAF指纹特征之一，随机化后与浏览器/curl 的请求形态一致）。
     public static func makeMultipartBoundary() -> String {
         "----MiOSFlasherBoundary" + UUID().uuidString.replacingOccurrences(of: "-", with: "")
     }
 }
 
 /// 上传请求头策略（与下载请求严格分离）。
-///
-/// catbox / litterbox 的 WAF 会对非浏览器 User-Agent 直接重置 TLS 连接
-/// （iOS 表现为「发生了 SSL 错误，无法建立与该服务器的安全连接」）；
-/// 2026-12-21 实测：自家 UA 上传 catbox 被重置，浏览器 UA 立即成功。
-/// 因此上传统一使用浏览器兼容 UA；下载则继续使用下载器 UA
-/// （见 ThemeShareDownloadPolicy，filebin 对浏览器 UA 返回 HTML 落地页）。
 public enum ThemeShareUploadPolicy {
     public static let userAgent =
         "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1"
@@ -136,16 +121,13 @@ public enum ThemeShareUploadPolicy {
     }
 }
 
-/// 上传重试策略：服务端临时错误（507 存储不足 / 5xx）与传输层错误
-/// （TLS 重置、连接中断、超时）自动重试一次（间隔数秒），仍失败再换线。
+/// 上传重试策略：服务端临时错误（507 存储不足 / 5xx）与传输层错误（TLS 重置、连接中断、超时）自动重试一次（间隔数秒），仍失败再换线。
 public enum ShareUploadRetryPolicy {
     public static let maxAttempts = 2
     public static let delaySeconds: UInt64 = 3
 }
 
 /// filebin.net 上传：POST https://filebin.net/{bin}/{filename}，body 为文件原始字节。
-/// bin 由上传文件名确定性派生（`miosflasher-{slug}-{hash8}`），同主题重复分享落同一 bin。
-/// 直链即上传 URL（下载时 302 跳 storage.filebin.net，接收端跟随重定向并校验 SHA-256）。
 public enum FilebinUpload {
     public static let host = "filebin.net"
     public static let redirectHost = "storage.filebin.net"
@@ -199,8 +181,6 @@ public enum FilebinUpload {
 }
 
 /// uguu.se 上传：multipart POST 到 https://uguu.se/upload，文件字段 `files[]`。
-/// 响应 JSON：`{"success":true,"files":[{"url":"https://h.uguu.se/…","size":N}]}`。
-/// 文件约 3 小时后自动删除；国内可达性未验证，仅作短时效兜底。
 public enum UguuUpload {
     public static func isUguuHost(_ host: String?) -> Bool {
         guard let host = host?.lowercased() else { return false }
@@ -273,8 +253,7 @@ public enum ShareUploadRequestBuilder {
     }
 }
 
-/// 接收端下载主机策略：已知分享主机（含 filebin 重定向主机）显式放行；
-/// 粘贴直链仍允许任意 HTTPS 主机（GitHub/jsDelivr 等），完整性由 SHA-256 硬校验兜底。
+/// 接收端下载主机策略：已知分享主机（含 filebin 重定向主机）显式放行；粘贴直链仍允许任意 HTTPS 主机（GitHub/jsDelivr 等），完整性由 SHA-256 硬校验兜底。
 public enum ShareDownloadHostPolicy {
     public static let knownShareHosts: Set<String> = [
         "files.catbox.moe",
@@ -370,8 +349,7 @@ public enum ShareUploadError: Error, Equatable, Sendable {
         }
     }
 
-    /// 是否值得在同一线路自动重试一次：服务端临时错误与传输层错误重试，
-    /// 响应校验类错误（链接域名/格式不对）重试无意义，直接换线。
+    /// 是否值得在同一线路自动重试一次：服务端临时错误与传输层错误重试，响应校验类错误（链接域名/格式不对）重试无意义，直接换线。
     public var isRetryable: Bool {
         switch self {
         case .httpStatus(let status):
@@ -401,7 +379,6 @@ public enum ShareUploadError: Error, Equatable, Sendable {
 }
 
 /// 上传响应校验：必须 HTTP 200，且正文是匹配线路域名的 HTTPS 直链。
-/// HTML / 错误提示 / 多行文本一律视为失败。
 public enum ShareUploadResponse {
     /// 线路感知校验：filebin 解析 JSON 并核对字节数；catbox 校验单行 HTTPS 直链。
     public static func validate(route: ShareRoute,

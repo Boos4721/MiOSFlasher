@@ -16,8 +16,7 @@ public enum NinebotFrame {
         return (~sum) & 0xFFFF
     }
 
-    /// BLE plain frame: `5A A5 len src dst cmd index payload` (no checksum, the
-    /// Encryption2 MAC covers integrity).
+    /// BLE plain frame: `5A A5 len src dst cmd index payload` (no checksum, the Encryption2 MAC covers integrity).
     public static func buildPlain(dst: UInt8, cmd: UInt8, index: UInt8, payload: [UInt8]) throws -> [UInt8] {
         guard payload.count <= 255 else {
             throw NinebotError.validation("BLE 单包负载超过 255 字节")
@@ -48,8 +47,7 @@ public enum NinebotFrame {
         public let payload: [UInt8]
     }
 
-    /// Scans a receive buffer for one complete, checksum-valid IAP frame.
-    /// Returns the frame plus how many bytes of the buffer it consumed.
+    /// Scans a receive buffer for one complete, checksum-valid IAP frame.Returns the frame plus how many bytes of the…
     public static func popIapFrame(_ buffer: [UInt8]) -> (frame: IapFrame, consumed: Int)? {
         var position = 0
         let count = buffer.count
@@ -75,8 +73,7 @@ public enum NinebotFrame {
         return nil
     }
 
-    /// Scans a raw BLE notification buffer for one complete wire frame
-    /// (`5A A5 len ...`, total length = len + 13).
+    /// Scans a raw BLE notification buffer for one complete wire frame (`5A A5 len ...`, total length = len + 13).
     public static func popWireFrame(_ buffer: [UInt8]) -> (frame: [UInt8], consumed: Int)? {
         var position = 0
         let count = buffer.count

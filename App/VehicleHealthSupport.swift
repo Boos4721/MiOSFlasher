@@ -20,8 +20,7 @@ struct VehicleHealthCheckRequest: Identifiable {
 @MainActor
 extension AppModel {
 
-    /// 手动刷机入口（build49）：先校验固件包，非标准头先强警告二次确认，
-    /// 再体检，确认后再 startFlash()。标准头/回滚包路径不变。
+    /// 手动刷机入口（build49）：先校验固件包，非标准头先强警告二次确认，再体检，确认后再 startFlash()。
     func requestPreFlashHealthCheck() {
         // build62 强制刷入：跳过包头校验，先免责倒计时，再体检。
         if forceFlashActive {
@@ -155,7 +154,7 @@ extension AppModel {
         let authenticatedNow = authenticated
         if authenticatedNow {
             // TFT 版本：沿用已认证链路的只读版本寄存器探测 (TFT reg 1 / 26)。
-            let versions = await telemetryVehicleSession.probeVersions()
+            let versions = await registerProbeSession.probeVersions()
             if let fresh = versions.tft {
                 tftVersion = fresh
                 tftVersionRaw = fresh
@@ -164,14 +163,11 @@ extension AppModel {
                 disVersionRaw = dis
             }
             // F6 probe 管线：仅探测并解码应答的充电候选寄存器，绝不写入。
-            // 电量寄存器不再读取（build46 起体检不查电量）。
-            charging = await AppModel.probeHealthCharging(session: telemetryVehicleSession)
+            charging = await AppModel.probeHealthCharging(session: registerProbeSession)
         }
 
-        // BLE 链路 RSSI（只读）。
-        let rssi = await telemetryVehicleSession.readRSSI()
+        let rssi = await registerProbeSession.readRSSI()
 
-        // 当前激活槽位：只读主题目录（已有缓存优先；Wi-Fi 已就绪时尝试读取一次）。
         let slot = await resolveActiveSlotForHealthCheck()
 
         return VehicleHealthInput(purpose: purpose,
@@ -184,10 +180,7 @@ extension AppModel {
                                   charging: charging)
     }
 
-    /// F6 probe pipeline subset for charging state only. Uses the shared
-    /// candidate table and `TelemetryRegisterProbe` so only verified registers
-    /// are decoded; a missing answer becomes nil (未验证), never a failure.
-    /// Battery charge is intentionally not probed (build46).
+    /// F6 probe pipeline subset for charging state only.
     private nonisolated static func probeHealthCharging(session: VehicleSession) async -> Bool? {
         let candidates = TelemetryRegisterTable.candidates(for: .charging)
         var responses: [String: [UInt8]?] = [:]

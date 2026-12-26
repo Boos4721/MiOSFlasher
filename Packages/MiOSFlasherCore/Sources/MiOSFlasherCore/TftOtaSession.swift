@@ -119,10 +119,7 @@ public final class TftOtaSession {
                         throw NinebotError.rejected("车机连续请求重传超过上限（\(limits.maxConsecutiveRetransmits) 次），已中止刷机；请检查 Wi-Fi 与仪表状态后重试")
                     }
                     retryCount += 1
-                    // status=5 包序不连续；3/4 为车机写入失败/未就绪（issue #5：
-                    // 新版固件在 packet=31615 被 status=3 拒绝后整包中止）。
-                    // 三者都按断点回退有界重试，而不是直接失败：优先用 ack
-                    // 载荷里的已确认包号，无载荷时回退到当前批量起点。
+                    // status=5 包序不连续；3/4 为车机写入失败/未就绪（issue #5：新版固件在 packet=31615 被 status=3 拒绝后整包中止）。
                     let reported = ack.payload.count >= 4 ? Int(ack.payload.i32le(at: 0)) : Int.min
                     let batchStart = Swift.max(0, packetIndex - Swift.max(1, responsePackCount) + 1)
                     let acked = (reported >= -1 && reported < packetIndex) ? reported : batchStart - 1
@@ -206,8 +203,7 @@ public final class TftOtaSession {
             if isCancelled() { throw NinebotError.transport("用户取消了刷机") }
             if let popped = NinebotFrame.popIapFrame(rxBuffer) {
                 rxBuffer.removeFirst(popped.consumed)
-                // 只认 ack(11)：begin/write/crc/reset 是请求命令，车机回声或
-                // 串扰帧的 index 是包序而非状态，误认会把正常传输判成被拒绝。
+                // 只认 ack(11)：begin/write/crc/reset 是请求命令，车机回声或串扰帧的 index 是包序而非状态，误认会把正常传输判成被拒绝。
                 if popped.frame.cmd == NinebotFrame.IapCmd.ack.rawValue {
                     return popped.frame
                 }

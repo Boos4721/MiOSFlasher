@@ -76,9 +76,7 @@ private final class FirmwareDownloadDelegate: NSObject, URLSessionDownloadDelega
 }
 
 extension AppModel {
-    /// 经代理线路下载指定版本固件（首选线路与应用更新相同，失败依次回退），
-    /// 回报进度/速度，校验大小与 D2X5 结构后载入为自定义固件，
-    /// 刷写走现有校验/强警告流程。下载前由 UI 二次确认（防误触），此处不弹窗。
+    /// 经代理线路下载指定版本固件（首选线路与应用更新相同，失败依次回退），回报进度/速度，校验大小与 D2X5 结构后载入为自定义固件，刷写走现有校验/强警告流程。
     func downloadFirmware(_ entry: FirmwareCatalogEntry) {
         guard firmwareDownloadTask == nil, !flashing else { return }
         let preferred = appUpdateRoute

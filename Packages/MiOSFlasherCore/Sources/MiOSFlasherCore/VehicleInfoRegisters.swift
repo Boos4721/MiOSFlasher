@@ -1,9 +1,6 @@
 import Foundation
 
-/// 乐干面协议研究报告（2026-12-21）第六节的只读寄存器集：容量、电池电压、
-/// 仪表电量、版本与骑行模式。全部只读（cmd=0x01），绝不写入。
-/// 寄存器语义来自脱壳代码证据、未经真机验证，解码带合理性守卫：
-/// 不合理读数一律为 nil（展示「未读取」），不推算、不补假值。
+/// 乐干面协议研究报告（2026-12-21）第六节的只读寄存器集：容量、电池电压、仪表电量、版本与骑行模式。
 public enum VehicleInfoField: String, CaseIterable, Equatable, Sendable {
     case totalCapacity
     case remainingCapacity
@@ -92,9 +89,7 @@ public struct VehicleInfoReadings: Equatable, Sendable {
 }
 
 public enum VehicleInfoRegisterDecoder {
-    /// 容量寄存器读长 2（两个寄存器字）：应答 ≥4 字节按 u32 小端，
-    /// 只有 2 字节按 u16 小端；原始值单位 mAh，÷1000 得 Ah。
-    /// 0 或 >1000 Ah 视为不合理读数。
+    /// 容量寄存器读长 2（两个寄存器字）：应答 ≥4 字节按 u32 小端，只有 2 字节按 u16 小端；原始值单位 mAh，÷1000 得 Ah。
     public static func capacityAh(bytes: [UInt8]) -> Double? {
         let milliAh: Double
         if bytes.count >= 4 {
@@ -141,9 +136,7 @@ public enum VehicleInfoRegisterDecoder {
         return Int(first)
     }
 
-    /// 把一组寄存器应答组装成读数。剩余容量与总容量交叉守卫：
-    /// 剩余 > 总容量 ×1.05 时判定该寄存器语义不符（如返回状态位），
-    /// 剩余容量作废为未读取，避免把状态位误报成容量。
+    /// 把一组寄存器应答组装成读数。
     public static func assemble(responses: [VehicleInfoField: [UInt8]?]) -> VehicleInfoReadings {
         var readings = VehicleInfoReadings()
         var answered: [VehicleInfoField] = []
@@ -159,7 +152,6 @@ public enum VehicleInfoRegisterDecoder {
         }
         if let raw = bytes(.remainingCapacity), let value = capacityAh(bytes: raw) {
             if let total = readings.totalCapacityAh, value > total * 1.05 {
-                // 语义不符：不计入应答，剩余容量保持未读取。
             } else {
                 readings.remainingCapacityAh = value
                 answered.append(.remainingCapacity)

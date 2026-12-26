@@ -2,10 +2,7 @@ import SwiftUI
 import UIKit
 import MiOSFlasherCore
 
-/// build31 应用内更新检查 UI：
-/// - `AppUpdatePromptView`：发现新版本提示（下载更新 / 稍后 / 忽略此版本；强制更新不可关闭，只能下载或打开 Release 页）
-/// - `AppUpdateDownloadView`：线路选择、进度条、取消、SHA-256 校验结果与自签说明
-/// - `AppUpdateCard`：日志页「关于与更新」卡片（自动检查开关、线路、手动检查、状态）
+/// build31 应用内更新检查 UI：- `AppUpdatePromptView`：发现新版本提示（下载更新 / 稍后 / 忽略此版本；强制更新不可关闭，只能下载或打开 Release 页）- `AppUpdateDo…
 struct AppUpdateSheet: View {
     @EnvironmentObject private var model: AppModel
     let prompt: AppUpdatePromptRequest
@@ -27,7 +24,6 @@ struct AppUpdateSheet: View {
         }
         .interactiveDismissDisabled(prompt.forced)
         .onDisappear {
-            // 滑动关闭 = 稍后；强制更新不可关闭（dismiss 内部拦截）。
             if model.appUpdatePrompt?.id == prompt.id {
                 model.dismissAppUpdatePrompt(ignore: false)
             }

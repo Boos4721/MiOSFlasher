@@ -1,10 +1,7 @@
 import Foundation
 import MiOSFlasherCore
 
-/// 热更新配置（build70）：启动弹窗、市场域名、投稿开关、市场横幅
-/// 从服务端 /config.json 拉取并缓存。改文案/换域名在管理页保存即
-/// 生效（App 下次启动拉到），不用发新 IPA。拉取按当前生效域名
-/// 列表依次尝试（手动填写地址优先），短超时，失败静默用缓存/默认。
+/// 热更新配置（build70）：启动弹窗、市场域名、投稿开关、市场横幅从服务端 /config.json 拉取并缓存。
 enum RemoteConfigStore {
     private static let cacheKey = "remoteConfig.cache.v1"
     private static let shownAnnouncementKey = "remoteConfig.shownAnnouncementID"
@@ -31,8 +28,7 @@ enum RemoteConfigStore {
 
 @MainActor
 extension AppModel {
-    /// 启动时拉热配置（每次启动，静默失败）。拉到后更新弹窗文案与
-    /// 市场域名；已打开的市场列表下次刷新自动走新域名。
+    /// 启动时拉热配置（每次启动，静默失败）。
     func refreshRemoteConfig() {
         let bases = CommunityMarketConfig.baseURLs(config: remoteConfig)
         Task { @MainActor in

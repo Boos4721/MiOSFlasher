@@ -1,8 +1,6 @@
 import Foundation
 
 /// 上游 mios-tft 固件版本目录（降级回退用）。
-/// 数据来自 ampm801031-ux/ninebot-tft-miui-firmware GitHub Releases（2026-12-26 核对）；
-/// 下载走 AppDownloadRoute 代理线路加速，下载后按 size + D2X5 结构校验。
 public struct FirmwareCatalogEntry: Identifiable, Equatable, Sendable {
     public let tag: String          // 如 v1.6.2
     public let version: String      // 如 1.6.2

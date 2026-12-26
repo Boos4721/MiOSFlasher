@@ -27,7 +27,6 @@ final class FlashGuardTests: XCTestCase {
         let copy = guardState.backConfirmationMessage ?? ""
         XCTAssertTrue(copy.contains("固件刷写"))
         XCTAssertTrue(copy.contains("iOS 无法阻止锁屏"))
-        // A second begin while active is rejected.
         XCTAssertFalse(guardState.begin(.themeUpload, at: start))
         XCTAssertEqual(guardState.activeOperation, .firmwareFlash)
     }
@@ -40,7 +39,6 @@ final class FlashGuardTests: XCTestCase {
         XCTAssertTrue(warning?.message.contains("进入后台或锁屏") ?? false)
         XCTAssertTrue(guardState.isInBackground)
         XCTAssertEqual(guardState.warnings.count, 1)
-        // Duplicate transitions (inactive -> background) do not spam warnings.
         XCTAssertNil(guardState.noteLeftForeground(at: Date(timeIntervalSince1970: 106)))
         XCTAssertEqual(guardState.warnings.count, 1)
 
@@ -48,7 +46,6 @@ final class FlashGuardTests: XCTestCase {
         XCTAssertEqual(resume, .stillActive(.firmwareFlash))
         XCTAssertFalse(guardState.isInBackground)
         XCTAssertTrue(resume.message?.contains("仍在进行") ?? false)
-        // After returning, another background transition warns again.
         XCTAssertNotNil(guardState.noteLeftForeground(at: Date(timeIntervalSince1970: 125)))
         XCTAssertEqual(guardState.warnings.count, 2)
     }
@@ -67,7 +64,6 @@ final class FlashGuardTests: XCTestCase {
         XCTAssertNil(guardState.batteryLevelChanged(15), "duplicate low battery warning suppressed")
         XCTAssertEqual(guardState.warnings.filter { $0.kind == .lowBattery }.count, 1)
 
-        // Recharged above threshold -> a later drop warns again.
         XCTAssertNil(guardState.batteryLevelChanged(30))
         XCTAssertFalse(guardState.lowBatteryWarned)
         XCTAssertNotNil(guardState.batteryLevelChanged(12))
@@ -112,7 +108,6 @@ final class FlashGuardTests: XCTestCase {
         XCTAssertTrue(resume.message?.contains("主题上传已失败") ?? false)
         XCTAssertTrue(resume.message?.contains("TCP 连接车机超时") ?? false)
 
-        // Starting a fresh operation clears prior failure/completion state.
         XCTAssertTrue(guardState.begin(.firmwareFlash, at: Date()))
         XCTAssertNil(guardState.lastFailureReason)
         XCTAssertNil(guardState.lastCompletedOperation)

@@ -30,7 +30,7 @@ struct ThemeComparePickerView: View {
                             }
                         }
                     }
-                    Text("对比模式完全离线运行：两侧主题共享同一遥测状态，拖动中间分隔线查看差异，不会连接车辆或修改主题。")
+                    Text("对比模式完全离线运行：两侧主题共享同一模拟状态，拖动中间分隔线查看差异，不会连接车辆或修改主题。")
                         .font(.caption2)
                         .foregroundColor(Palette.muted)
                         .fixedSize(horizontal: false, vertical: true)

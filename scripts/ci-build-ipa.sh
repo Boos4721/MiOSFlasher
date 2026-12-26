@@ -35,15 +35,27 @@ for APPEX in "$APP"/PlugIns/*.appex; do
 done
 codesign --force --sign - --timestamp=none \
   --entitlements Support/MiOSFlasher.entitlements "$APP"
-codesign -d --entitlements :- "$APP" 2>/dev/null | grep -q HotspotConfiguration
+codesign -d --entitlements :- "$APP" > /tmp/entitlements.xml 2>/dev/null
+grep -q HotspotConfiguration /tmp/entitlements.xml
 ( cd out && zip -X -9 -qry "MiOSFlasher-${APP_VERSION}-build${BUILD_NUMBER}-unsigned.ipa" Payload )
 ( cd adhoc-hotspot && zip -X -9 -qry "MiOSFlasher-${APP_VERSION}-build${BUILD_NUMBER}-adhoc-hotspot.ipa" Payload )
 mkdir -p ci-artifacts
 cp "out/MiOSFlasher-${APP_VERSION}-build${BUILD_NUMBER}-unsigned.ipa" \
    "adhoc-hotspot/MiOSFlasher-${APP_VERSION}-build${BUILD_NUMBER}-adhoc-hotspot.ipa" ci-artifacts/
 for IPA in ci-artifacts/*.ipa; do
-  unzip -l "$IPA" | grep -q 'MiOSFlasherWidgets.appex/' 
-  ! unzip -l "$IPA" | grep -q '__MACOSX'
+  unzip -l "$IPA" > /tmp/ipa-list.txt
+  grep -q 'MiOSFlasherWidgets.appex/' /tmp/ipa-list.txt
+  ! grep -q '__MACOSX' /tmp/ipa-list.txt
   ls -lh "$IPA"; shasum -a 256 "$IPA"
 done
+python3 .github/scripts/upstream_assets.py release-notes --manifest assets.json > /tmp/release-notes.md
+python3 .github/scripts/update_manifest.py generate \
+  --tag "v${APP_VERSION}-build${BUILD_NUMBER}" \
+  --version "${APP_VERSION}" \
+  --build "${BUILD_NUMBER}" \
+  --notes-file /tmp/release-notes.md \
+  --out ci-artifacts/update.json \
+  --asset "ci-artifacts/MiOSFlasher-${APP_VERSION}-build${BUILD_NUMBER}-unsigned.ipa" \
+  --asset "ci-artifacts/MiOSFlasher-${APP_VERSION}-build${BUILD_NUMBER}-adhoc-hotspot.ipa"
+cat ci-artifacts/update.json
 echo "OK ${APP_VERSION} build${BUILD_NUMBER}"

@@ -14,8 +14,7 @@ public enum AutoLoginPolicy {
         if let ninebot = error as? NinebotError {
             switch ninebot {
             case .crypto(let message):
-                // 仅 MAC 不匹配/密钥过期可证明密钥无效；其他加密错误（会话未建立、
-                // 计数器耗尽等）不代表密钥错误，必须保留密钥。
+                // 仅 MAC 不匹配/密钥过期可证明密钥无效；其他加密错误（会话未建立、计数器耗尽等）不代表密钥错误，必须保留密钥。
                 if message.contains("MAC") || message.contains("密钥已过期") || message.contains("不匹配") {
                     return .keyInvalid
                 }

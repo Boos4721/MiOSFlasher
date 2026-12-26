@@ -1,36 +1,27 @@
 import Foundation
 
-/// Byte-stream link used by the TFT Wi-Fi firmware OTA (TCP 16868).
-/// Implementations may buffer internally: `flush()` must push everything out.
+/// Byte-stream link used by the TFT Wi-Fi firmware OTA (TCP 16868).Implementations may buffer internally: `flush(…
 public protocol OtaLink: AnyObject {
     var label: String { get }
     func write(_ bytes: [UInt8]) throws
     func flush() throws
-    /// Returns whatever bytes arrived, or `nil` when the timeout elapsed with
-    /// no data. Returning an empty array is treated like `nil`.
+    /// Returns whatever bytes arrived, or `nil` when the timeout elapsed with no data.
     func read(timeout: TimeInterval) throws -> [UInt8]?
     func close()
 }
 
-/// Transport kind of an MTH1 channel. Branching must use this value, never
-/// the human-readable `label` (which is for logging only).
+/// Transport kind of an MTH1 channel.
 public enum RpcTransportKind: String, Equatable, Sendable {
     case tcp
     case udp
 }
 
-/// Request/response channel used by the theme service (MTH1 over TCP or UDP
-/// port 16869). Each `exchange` sends one complete MTH1 packet and returns one
-/// validated response packet of at least 24 bytes.
+/// Request/response channel used by the theme service (MTH1 over TCP or UDP port 16869).
 public protocol RpcChannel: AnyObject {
     var label: String { get }
     var transport: RpcTransportKind { get }
     func exchange(_ packet: [UInt8], timeout: TimeInterval) throws -> [UInt8]
-    /// Sends `packet` and returns the first response whose MTH1 header matches
-    /// `expectingOp | 0x80` **and** `reqId`. Packets that do not match are
-    /// discarded and reading continues until `timeout` elapses — the Android
-    /// UDP receive loop does exactly this, and it is what keeps a stale or
-    /// injected dashboard packet from failing an otherwise healthy exchange.
+    /// Sends `packet` and returns the first response whose MTH1 header matches `expectingOp | 0x80` **and** `reqId`.
     func exchange(_ packet: [UInt8], timeout: TimeInterval, expectingOp: UInt8, reqId: UInt32) throws -> [UInt8]
     func close()
 }
@@ -63,9 +54,7 @@ public enum MthHeader {
     }
 }
 
-/// Thrown when the link dies during COMMIT and reconnecting still cannot
-/// read the catalog: the dashboard may already have written the slot, so the
-/// client must not blindly ABORT it.
+/// Thrown when the link dies during COMMIT and reconnecting still cannot read the catalog: the dashboard may alre…
 public struct MthIndeterminateCommitError: LocalizedError {
     public let slot: Int
     public init(slot: Int) { self.slot = slot }
@@ -74,8 +63,7 @@ public struct MthIndeterminateCommitError: LocalizedError {
     }
 }
 
-/// Definitive commit outcome after the link died mid-COMMIT and the client
-/// reconnected to reconcile against the slot catalog.
+/// Definitive commit outcome after the link died mid-COMMIT and the client reconnected to reconcile against the s…
 public enum MthCommitOutcome: Equatable, Sendable {
     /// Slot content verified in the catalog, but activation did not complete.
     case writtenPendingActivate

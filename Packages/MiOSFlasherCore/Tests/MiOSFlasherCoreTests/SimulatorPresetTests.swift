@@ -105,7 +105,6 @@ final class SimulatorPresetTests: XCTestCase {
         XCTAssertEqual(decoded.state.rearTireTempC, 34)
         XCTAssertEqual(decoded.summary, preset.summary)
 
-        // Settings values are encoded as a JSON object keyed by row index.
         let json = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
         let snapshot = try XCTUnwrap(json["state"] as? [String: Any])
         let values = try XCTUnwrap(snapshot["settingsValues"] as? [String: Any])
@@ -161,7 +160,6 @@ final class SimulatorPresetTests: XCTestCase {
         let (store, dir) = makeTempStore()
         defer { try? FileManager.default.removeItem(at: dir) }
 
-        // A tampered file: one built-in id/flag, one valid user preset, one invalid name, duplicate id.
         let builtIn = SimulatorPresetStore.builtInPresets[0]
         let forged = SimulatorPreset(id: builtIn.id, name: "伪造内置", isBuiltIn: true,
                                      simulatorState: .cockpitDefault)
@@ -182,8 +180,7 @@ final class SimulatorPresetTests: XCTestCase {
 
     // MARK: Custom preset (build65)
 
-    /// build65：新建自定义预设走 addCustom / saveCurrent 后，落盘的文件里
-    /// 读回来是非内置（isBuiltIn=false）的用户预设，字段完整。
+    /// build65：新建自定义预设走 addCustom / saveCurrent 后，落盘的文件里读回来是非内置（isBuiltIn=false）的用户预设，字段完整。
     func testAddCustomPresetPersistsAsNonBuiltInAndReloads() throws {
         let (store, dir) = makeTempStore()
         defer { try? FileManager.default.removeItem(at: dir) }
@@ -199,7 +196,6 @@ final class SimulatorPresetTests: XCTestCase {
         XCTAssertEqual(saved.name, "我的夜班通勤")
         XCTAssertFalse(saved.isBuiltIn, "自定义预设必须是非内置用户预设")
 
-        // 快照字段真正进了存档（不是只存了个名字）。
         XCTAssertEqual(saved.state.batteryPercent, 38, accuracy: 0.001)
         XCTAssertEqual(saved.state.weatherType, 11)
         XCTAssertEqual(saved.state.weatherName, "小雨")
@@ -208,7 +204,6 @@ final class SimulatorPresetTests: XCTestCase {
         XCTAssertEqual(try XCTUnwrap(saved.state.regenLevel), 0.75, accuracy: 0.001)
         XCTAssertFalse(saved.state.musicPlaying)
 
-        // 换一个 store 实例从磁盘读回：内置 5 个 + 这 1 个自定义。
         let reloaded = SimulatorPresetStore(directory: dir)
         let loaded = reloaded.load()
         XCTAssertEqual(loaded.count, 6)
@@ -226,7 +221,6 @@ final class SimulatorPresetTests: XCTestCase {
         XCTAssertFalse(custom.state.musicPlaying)
         XCTAssertEqual(reloaded.preset(id: custom.id)?.name, "我的夜班通勤")
 
-        // 快照能当演示基底用：套到驾驶舱默认上，字段保留。
         let base = custom.applied(to: .cockpitDefault)
         XCTAssertEqual(base.batteryPercent, 38, accuracy: 0.001)
         XCTAssertEqual(base.weatherFlag, 0)
@@ -245,8 +239,7 @@ final class SimulatorPresetTests: XCTestCase {
         XCTAssertEqual(SimulatorPresetStore(directory: dir).load().count, 6)
     }
 
-    /// build65：saveCurrent 保存的当前场景同样是可读回的非内置预设，
-    /// 与 addCustom 走同一条用户预设存储路径。
+    /// build65：saveCurrent 保存的当前场景同样是可读回的非内置预设，与 addCustom 走同一条用户预设存储路径。
     func testSaveCurrentReloadsAsNonBuiltInPreset() throws {
         let (store, dir) = makeTempStore()
         defer { try? FileManager.default.removeItem(at: dir) }
@@ -319,7 +312,6 @@ final class SimulatorPresetTests: XCTestCase {
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         try Data("{ not json".utf8).write(to: store.storageURL)
         XCTAssertEqual(store.load().map(\.name), ["夜间通勤", "高速巡航", "充电中", "来电响铃", "动能回收"])
-        // Saving after corruption recovers cleanly.
         let saved = try store.saveCurrent(name: "恢复", from: .cockpitDefault)
         XCTAssertEqual(store.load().last?.id, saved.id)
     }
@@ -539,7 +531,6 @@ final class SimulatorPresetTests: XCTestCase {
         XCTAssertEqual(loaded.count, 6)
         XCTAssertEqual(loaded.filter(\.isBuiltIn).count, 5)
 
-        // Export → import round-trip preserves state and metadata for user presets.
         let saved = try store.saveCurrent(name: "导出测试", from: dirtyState())
         let data = try store.exportData(for: saved)
         let decoded = try SimulatorPresetCodec.decode(data)
@@ -573,9 +564,7 @@ final class SimulatorPresetTests: XCTestCase {
 
     // MARK: Full custom preset draft (build66)
 
-    /// build66：草稿覆盖快照全部可编辑字段，makeState 后逐字段 round-trip 一致，
-    /// 且表单未暴露的高级字段（settingsValues / dockCursor / activeDockEntryID /
-    /// menuPopT / volumeTrigger / volumeDirection）从 base 保留而非清零。
+    /// build66：草稿覆盖快照全部可编辑字段，makeState 后逐字段 round-trip 一致，且表单未暴露的高级字段（settingsValues / dockCursor / activeDockEntryID…
     func testCustomDraftFullFieldRoundTripAndPreservesAdvancedFields() throws {
         let base = dirtyState()
         let draft = SimulatorCustomPresetDraft(name: "全字段场景",
@@ -619,7 +608,6 @@ final class SimulatorPresetTests: XCTestCase {
 
         let state = draft.makeState(base: base)
 
-        // 行驶
         XCTAssertEqual(state.speedKmh, 77, accuracy: 0.001)
         XCTAssertEqual(state.gear, .f)
         XCTAssertEqual(state.batteryPercent, 41, accuracy: 0.001)
@@ -629,37 +617,30 @@ final class SimulatorPresetTests: XCTestCase {
         XCTAssertEqual(state.clockHour, 22)
         XCTAssertEqual(state.clockMinute, 5)
         XCTAssertEqual(state.readyOverride, true)
-        // 电源 / 回收
         XCTAssertEqual(state.powerState, .standbyCharge)
         XCTAssertTrue(state.charging)
         XCTAssertTrue(state.regenActive)
         XCTAssertEqual(state.regenLevel, 0.35, accuracy: 0.001)
-        // 灯光信号
         XCTAssertTrue(state.turnLeft)
         XCTAssertTrue(state.turnRight)
         XCTAssertTrue(state.hazard)
         XCTAssertEqual(state.lightMode, .auto)
         XCTAssertTrue(state.beamOn)
-        // 天气日夜
         XCTAssertEqual(state.weatherType, 14)
         XCTAssertEqual(state.weatherValid, false)
         XCTAssertEqual(state.weatherFlag, 0)
-        // 来电
         XCTAssertEqual(state.callState, 2)
         XCTAssertTrue(state.incomingCall)
         XCTAssertEqual(state.callContact, "夜班联系人")
         XCTAssertEqual(state.callElapsedSeconds, 125, accuracy: 0.001)
-        // 页面 / 设置定位
         XCTAssertEqual(state.dockPage, .music)
         XCTAssertTrue(state.naviMode)
         XCTAssertEqual(state.settings.category, 3)
         XCTAssertEqual(state.settings.rowInCategory, 1)
         XCTAssertTrue(state.settings.editing)
-        // 音乐音量
         XCTAssertFalse(state.musicPlaying)
         XCTAssertEqual(state.musicProgressSeconds, 150, accuracy: 0.001)
         XCTAssertEqual(state.volumePercent, 84, accuracy: 0.001)
-        // 动画 / 胎压
         XCTAssertFalse(state.animationPlaying)
         XCTAssertFalse(state.tpmsHasData)
         XCTAssertEqual(state.frontTirePressureBar, 1.7, accuracy: 0.001)
@@ -676,7 +657,6 @@ final class SimulatorPresetTests: XCTestCase {
         XCTAssertEqual(state.volumeDirection, base.volumeDirection)
         XCTAssertEqual(state.dockEntries, base.dockEntries)
 
-        // 回填：init(state:) / init(snapshot:) / init(preset:) 与原字段一致。
         let fromState = SimulatorCustomPresetDraft(name: "回填", state: state)
         XCTAssertEqual(fromState.name, "回填")
         XCTAssertEqual(fromState.speedKmh, draft.speedKmh)
@@ -716,7 +696,6 @@ final class SimulatorPresetTests: XCTestCase {
         XCTAssertEqual(fromSnapshot.isDay, draft.isDay)
         XCTAssertEqual(fromSnapshot.dockPage, draft.dockPage)
 
-        // 默认 base = cockpitDefault 时也能得到全部字段。
         let standalone = draft.makeState()
         XCTAssertEqual(standalone.speedKmh, 77, accuracy: 0.001)
         XCTAssertEqual(standalone.gear, .f)
@@ -791,15 +770,12 @@ final class SimulatorPresetTests: XCTestCase {
         XCTAssertEqual(clamped.frontTirePressureBar, 4.0, accuracy: 0.001)
         XCTAssertEqual(clamped.frontTireTempC, -10, accuracy: 0.001)
 
-        // 无来电时不留下联系人/时长。
         XCTAssertEqual(clamped.callContact, "")
         XCTAssertFalse(clamped.incomingCall)
-        // batVoltV 无数据时保持 nil。
         XCTAssertNil(clamped.batVoltV)
     }
 
-    /// build66：update 原地更新——保留 id 与 createdAt，isBuiltIn=false，
-    /// 换 store 实例 load() 能读回新值。
+    /// build66：update 原地更新——保留 id 与 createdAt，isBuiltIn=false，换 store 实例 load() 能读回新值。
     func testUpdateCustomPresetInPlaceKeepsIDAndCreatedAtAndReloadsNewValues() throws {
         let (store, dir) = makeTempStore()
         defer { try? FileManager.default.removeItem(at: dir) }
@@ -840,7 +816,6 @@ final class SimulatorPresetTests: XCTestCase {
         XCTAssertEqual(updated.state.frontTirePressureBar, 1.8, accuracy: 0.001)
         XCTAssertFalse(updated.state.animationPlaying)
 
-        // 换实例读回：仍是 6 个（内置 5 + 这 1 个自定义），不是多出一条。
         let loaded = SimulatorPresetStore(directory: dir).load()
         XCTAssertEqual(loaded.count, 6)
         let stored = try XCTUnwrap(loaded.first { !$0.isBuiltIn })
@@ -852,14 +827,12 @@ final class SimulatorPresetTests: XCTestCase {
         XCTAssertEqual(stored.state.volumePercent, 77, accuracy: 0.001)
         XCTAssertEqual(stored.state.callContact, "更新联系人")
 
-        // 空名/超长名拒绝，且不改动已存内容。
         XCTAssertThrowsError(try store.update(id: saved.id,
                                              draft: SimulatorCustomPresetDraft(name: "  "))) { error in
             XCTAssertEqual(error as? SimulatorPresetError, .invalidName)
         }
         XCTAssertEqual(SimulatorPresetStore(directory: dir).load().first { !$0.isBuiltIn }?.name, "改后的名称")
 
-        // 不存在的 id -> notFound。
         XCTAssertThrowsError(try store.update(id: UUID(),
                                              draft: SimulatorCustomPresetDraft(name: "无主"))) { error in
             XCTAssertEqual(error as? SimulatorPresetError, .notFound)
@@ -891,8 +864,7 @@ final class SimulatorPresetTests: XCTestCase {
                        "内置预设被拒时不应写出用户预设文件")
     }
 
-    /// build66：编辑回填——init(preset:) 得到的草稿再把 makeState 套回原状态，
-    /// 与原预设快照逐字段一致（除表单未暴露/由 base 保留的字段）。
+    /// build66：编辑回填——init(preset:) 得到的草稿再把 makeState 套回原状态，与原预设快照逐字段一致（除表单未暴露/由 base 保留的字段）。
     func testDraftFromPresetRoundTripsSnapshot() throws {
         let source = SimulatorPresetStore.builtInPresets[0]
         let draft = SimulatorCustomPresetDraft(preset: source)
@@ -935,7 +907,6 @@ final class SimulatorPresetTests: XCTestCase {
         XCTAssertEqual(draft.frontTireTempC, source.state.frontTireTempC)
         XCTAssertEqual(draft.rearTireTempC, source.state.rearTireTempC)
 
-        // 套回原状态：完整快照一致（含高级字段）。
         let base = source.state.applied(to: .cockpitDefault)
         let state = draft.makeState(base: base)
         let snapshot = SimulatorSceneSnapshot(state: state)
@@ -951,7 +922,6 @@ final class SimulatorPresetTests: XCTestCase {
         XCTAssertEqual(snapshot.tpmsHasData, source.state.tpmsHasData)
         XCTAssertEqual(snapshot.frontTirePressureBar, source.state.frontTirePressureBar, accuracy: 0.001)
 
-        // 自定义预设编辑回填同样一致。
         let (store, dir) = makeTempStore()
         defer { try? FileManager.default.removeItem(at: dir) }
         let saved = try store.addCustom(SimulatorCustomPresetDraft(name: "回填验证",
@@ -993,7 +963,6 @@ final class SimulatorPresetTests: XCTestCase {
         XCTAssertEqual(Set(store.load().map(\.name)).count, store.load().count, "名称不重复")
         XCTAssertEqual(store.load().count, 7)
 
-        // 自定义预设也可复制。
         let customCopy = try store.duplicate(id: copy.id)
         XCTAssertNotEqual(customCopy.id, copy.id)
         XCTAssertFalse(customCopy.isBuiltIn)

@@ -1,11 +1,6 @@
 import Foundation
 
 /// W3 主题分享深链：`miosflasher://theme?url=<https-url>`（也接受 `?url=` 百分号编码值）。
-///
-/// 安全边界：
-/// - 只接受 HTTPS URL（拒绝 http / file / data 等 scheme）；
-/// - 下载后必须通过 NTM1 包校验，才展示 SHA-256 / 大小 / 主题名；
-/// - 导入/预演前必须由用户显式确认，**永不自动启用或自动刷写**。
 public enum ThemeShareLink {
     public static let scheme = "miosflasher"
     public static let host = "theme"
@@ -36,7 +31,6 @@ public enum ThemeShareLink {
     }
 
     /// 解析后的深链载荷：`miosflasher://theme?url=<enc>&alt=<enc>&sha256=<hex>&name=<enc>`。
-    /// `alt`（备用链，可多条）、`sha256` 与 `name` 均为可选（向后兼容旧版仅含 url 的深链）。
     public struct Payload: Equatable, Sendable {
         public let url: URL
         public let altURLs: [URL]
@@ -131,8 +125,7 @@ public enum ThemeShareLink {
         return .success(Payload(url: target, altURLs: altURLs, sha256: sha256, name: name))
     }
 
-    /// Build a share link for an HTTPS theme URL (nil when the URL is not HTTPS
-    /// or a provided sha256 is malformed).
+    /// Build a share link for an HTTPS theme URL (nil when the URL is not HTTPS or a provided sha256 is malformed).
     public static func make(url: URL, sha256: String? = nil, name: String? = nil, altURLs: [URL] = []) -> String? {
         guard url.scheme?.lowercased() == "https", let host = url.host, !host.isEmpty else { return nil }
         var components = URLComponents()
@@ -194,13 +187,6 @@ public enum ThemeShareDownloadPolicy {
     public static let maxBytes = 1_048_576 + 65_536
 
     /// 下载请求头（所有分享线路统一使用）。
-    ///
-    /// filebin 等分享主机会按 User-Agent 区分浏览器与下载器：浏览器型 UA
-    /// （含 iOS URLSession 默认 CFNetwork UA）返回 200 HTML 落地页，只有
-    /// 含 curl 标识的下载器 UA 才返回 302 直链（2026-12-21 实测：Accept
-    /// 头不改变该判定，UA 含 "curl" 子串才放行）。因此下载请求必须带
-    /// 下载器 UA + Accept: application/octet-stream，否则会把 HTML 当主题包
-    /// 下载下来并误报 SHA-256 不匹配。
     public static let userAgent = "MiOSFlasher (iOS; curl-compatible theme downloader)"
     /// HTML 响应时的兜底 UA（部分主机只认 curl 前缀）。
     public static let fallbackUserAgent = "curl/8.7.1"
@@ -294,9 +280,7 @@ public enum ThemeShareImportPolicy {
         case `import`(ThemeSharePreview)
     }
 
-    /// Build a preview from downloaded bytes. Invalid packages are rejected
-    /// with the real validation reason; valid ones require explicit confirm.
-    /// When `expectedSHA256` is provided, a mismatch is a hard reject before import.
+    /// Build a preview from downloaded bytes.
     public static func evaluate(sourceURL: URL,
                                 fileName: String,
                                 data: [UInt8],
@@ -307,7 +291,6 @@ public enum ThemeShareImportPolicy {
         }
         if data.isEmpty { return .failure(.empty) }
         if data.count > ThemeShareDownloadPolicy.maxBytes { return .failure(.tooLarge(data.count)) }
-        // 先识别「主机返回网页」与「非 NTM 包」，避免把 HTML 误报成 SHA-256 不匹配。
         if ThemeShareContentSniff.looksLikeHTML(data: data, contentType: contentType) {
             return .failure(.htmlResponse)
         }
@@ -334,8 +317,7 @@ public enum ThemeShareImportPolicy {
                                           validation: validation))
     }
 
-    /// Final gate before saving into Documents: ONLY an explicit user confirm
-    /// proceeds, and only for a valid preview. Never auto-enables or auto-flashes.
+    /// Final gate before saving into Documents: ONLY an explicit user confirm proceeds, and only for a valid preview.
     public static func importDecision(preview: ThemeSharePreview,
                                        userConfirmed: Bool) -> Decision {
         guard preview.isValid else {
@@ -349,9 +331,6 @@ public enum ThemeShareImportPolicy {
 }
 
 /// GitHub 直链 → jsDelivr 镜像转换（国内经代理更易达；原链保留作备用）。
-/// 支持 `raw.githubusercontent.com/{user}/{repo}/{branch}/{path}` 与
-/// `github.com/{user}/{repo}/blob|raw/{branch}/{path}`；release 资产等不可转换返回 nil。
-/// 分支名取路径首段（含斜杠的分支名不在支持范围，镜像失败时自动回退原链）。
 public enum JsDelivrMirror {
     public static func convert(_ url: URL) -> URL? {
         guard url.scheme?.lowercased() == "https", let host = url.host?.lowercased() else { return nil }
@@ -377,7 +356,6 @@ public enum JsDelivrMirror {
 }
 
 /// 接收端多链下载计划：主链 → 备用链，每条链的 jsDelivr 镜像排在原链之前；去重保序。
-/// 任一链下载成功且 SHA-256/NTM1 校验通过即导入；全部失败才报错并逐条列明原因。
 public enum ShareDownloadChain {
     public static func plan(primary: URL, altURLs: [URL]) -> [URL] {
         var ordered: [URL] = []

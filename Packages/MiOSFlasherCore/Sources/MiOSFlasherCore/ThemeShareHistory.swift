@@ -36,8 +36,7 @@ public struct ShareHistoryEntry: Codable, Equatable, Identifiable, Sendable {
         case id, themeName, route, url, altURLs, sha256, createdAt, expiryNote
     }
 
-    /// 容忍历史线路 rawValue（build35 已移除 litterbox/0x0.st）：未知线路解码为 nil，
-    /// 条目本身（直链/SHA/有效期说明）保留，不因旧线路让整表历史丢失。
+    /// 容忍历史线路 rawValue（build35 已移除 litterbox/0x0.st）：未知线路解码为 nil，条目本身（直链/SHA/有效期说明）保留，不因旧线路让整表历史丢失。
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         id = try container.decode(UUID.self, forKey: .id)

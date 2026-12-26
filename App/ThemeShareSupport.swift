@@ -1,22 +1,13 @@
 import Foundation
-import UIKit
-import CoreImage
 import MiOSFlasherCore
 
-/// W3 主题分享：二维码生成、HTTPS 下载校验、显式确认后导入。永不自动启用/刷写。
-/// build32 扩展：匿名直链上传（catbox / filebin）、深链 sha256/name 校验、
-/// 下载 1088 KB 上限与「最近分享」历史。
+/// W3 主题分享：二维码生成、HTTPS 下载校验、显式确认后导入。
 struct ShareImportFailure: Error, Sendable {
     let message: String
 }
 
 @MainActor
 extension AppModel {
-
-    /// 生成深链二维码（内容为 `miosflasher://theme?url=<https-url>&sha256=…&name=…`）。
-    static func qrCodeImage(for text: String) -> UIImage? {
-        ThemeShareCardRenderer.qrImage(for: text)
-    }
 
     /// Handle an incoming deep link (app URL or scanned QR).
     func handleIncomingThemeLink(_ raw: String) {
@@ -37,9 +28,7 @@ extension AppModel {
         }
     }
 
-    /// Download a shared .ntm over HTTPS, validate it and surface a preview.
-    /// 多链回退：主链 → 备用链（jsDelivr 镜像优先），任一链成功且校验通过即出预览；
-    /// 全部失败才报错并逐条列明原因。Nothing is imported until the user confirms.
+    /// Download a shared .ntm over HTTPS, validate it and surface a preview.多链回退：主链 → 备用链（jsDelivr 镜像优先），任一链成功且校验通过即出…
     func downloadSharedTheme(from url: URL, expectedSHA256: String? = nil) {
         downloadSharedTheme(payload: ThemeShareLink.Payload(url: url, sha256: expectedSHA256))
     }
@@ -84,19 +73,13 @@ extension AppModel {
         }
     }
 
-    /// 单链下载尝试：状态码/大小/HTML 嗅探/魔数/SHA-256/NTM1 任一不过即返回
-    /// 失败原因（供多链回退）。下载请求统一带下载器 UA（见
-    /// ThemeShareDownloadPolicy）：filebin 等主机对浏览器型 UA 返回 HTML
-    /// 落地页；若仍收到 HTML，同链再用兜底 UA 重试一次后才放弃本链。
-    /// 市场下载复用同一单链尝试（UA 链 + HTML 嗅探 + SHA-256），故为 internal。
+    /// 单链下载尝试：状态码/大小/HTML 嗅探/魔数/SHA-256/NTM1 任一不过即返回失败原因（供多链回退）。
     func attemptSharedDownload(url: URL,
                                expectedSHA256: String?) async -> Result<(preview: ThemeSharePreview, data: Data), ShareImportFailure> {
         guard url.scheme?.lowercased() == "https" else {
             return .failure(ShareImportFailure(message: ThemeShareDownloadError.insecureScheme(url.scheme ?? "unknown").message))
         }
-        // UA 链：下载器 UA → curl 兜底 UA → 浏览器 UA。catbox 系 CDN 对
-        // 部分 UA 做 TLS 重置（传输失败），filebin 对浏览器 UA 返回 HTML，
-        // 两种失败都换下一个 UA 重试，三种 UA 覆盖两类主机行为。
+        // UA 链：下载器 UA → curl 兜底 UA → 浏览器 UA。
         let userAgents = [ThemeShareDownloadPolicy.userAgent,
                           ThemeShareDownloadPolicy.fallbackUserAgent,
                           ThemeShareUploadPolicy.userAgent]
@@ -161,8 +144,7 @@ extension AppModel {
         }
     }
 
-    /// Explicit user confirmation to import a verified preview into Documents.
-    /// Never enables or flashes automatically.
+    /// Explicit user confirmation to import a verified preview into Documents.Never enables or flashes automatically.
     func confirmImportSharedTheme(_ preview: ThemeSharePreview) {
         guard case .import(let approved) = ThemeShareImportPolicy.importDecision(preview: preview, userConfirmed: true) else {
             log("[WARN] 用户未确认导入或主题包无效")
@@ -304,8 +286,7 @@ extension AppModel {
         shareUploaders = []
     }
 
-    /// 开始上传：`route == nil` 表示自动。自动模式默认冗余上传
-    /// （catbox+filebin 同时上传互为备用链，双失败再回退 uguu）；关闭冗余则顺序回退。
+    /// 开始上传：`route == nil` 表示自动。
     func startShareUpload(asset: ThemeShareAsset, route: ShareRoute?) {
         resetShareUploadState()
         let generation = shareUploadGeneration
@@ -381,7 +362,6 @@ extension AppModel {
             }
 
             if redundant {
-                // catbox + filebin 并发；双失败再顺序回退 uguu
                 let pairResults = await withTaskGroup(of: (ShareRoute, Result<URL, ShareUploadError>).self) { group in
                     for candidate in ShareRoute.redundantPair {
                         group.addTask { @MainActor in
@@ -395,7 +375,6 @@ extension AppModel {
                 for (candidate, result) in pairResults {
                     record(candidate, result, willFallback: true)
                 }
-                // 双链未凑满两条成功时，继续顺序尝试其余线路补齐备用链。
                 for candidate in ShareRoute.autoOrder where !ShareRoute.redundantPair.contains(candidate) {
                     if successes.count >= 2 || cancelled { break }
                     record(candidate, await runRoute(candidate, willFallback: true), willFallback: true)

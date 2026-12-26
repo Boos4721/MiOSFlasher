@@ -3,8 +3,7 @@ import AVFoundation
 import UIKit
 import MiOSFlasherCore
 
-/// F7 演示视频 MP4 导出：固定 dt 步进（与 captureFrame 同一确定性路径），
-/// AVAssetWriter H.264 854×480 @ 所选帧率（30/60，默认 60），可选烧录场景字幕，支持取消与临时文件清理。
+/// F7 演示视频 MP4 导出：固定 dt 步进（与 captureFrame 同一确定性路径），AVAssetWriter H.264 854×480 @ 所选帧率（30/60，默认 60），可选烧录场景字幕，支持取消与…
 @MainActor
 final class TourVideoExporter: ObservableObject {
     @Published private(set) var progress: TourExportProgress?
@@ -19,8 +18,7 @@ final class TourVideoExporter: ObservableObject {
     private var dashboardContext: CGContext?
     private var lastDashboard: CGImage?
     private var captionCache: [String: CGImage] = [:]
-    /// 批量渲染帧数（build59）：一次 JS 往返 30 帧，差分区域回传，
-    /// 未变帧复用；下一批预取与当前批编码并行。
+    /// 批量渲染帧数（build59）：一次 JS 往返 30 帧，差分区域回传，未变帧复用；下一批预取与当前批编码并行。
     static let batchSize = 30
 
     private var engine: ThemeSimulatorEngine?
@@ -44,9 +42,7 @@ final class TourVideoExporter: ObservableObject {
         progress?.cancel()
     }
 
-    /// Export the scripted preview tour from the already-loaded theme data.
-    /// `fps` 贯穿全程：VM 固定步长 dt = 1/fps，AVAssetWriter 时间刻度 = fps。
-    /// `maxFrames` 仅用于 DEBUG 读回验证（导出短片段）。
+    /// Export the scripted preview tour from the already-loaded theme data.`fps` 贯穿全程：VM 固定步长 dt = 1/fps，AVAssetWrite…
     func export(themeData: Data,
                 themeTitle: String,
                 includeCaptions: Bool,
@@ -80,8 +76,7 @@ final class TourVideoExporter: ObservableObject {
                 }
                 let layout = engine.themeInfo?.dockLayout
                     ?? ThemeSimulatorDockProbe.probe(programs: [], flags: 0)
-                // 自定义预设演示：预设决定电量/天气日夜/里程/胎压/音乐等基底，
-                // 演示脚本仍控制档位/车速/页面时序；无预设时用默认驾驶舱。
+                // 自定义预设演示：预设决定电量/天气日夜/里程/胎压/音乐等基底，演示脚本仍控制档位/车速/页面时序；无预设时用默认驾驶舱。
                 var base = baseState ?? ThemeSimulatorState.cockpitDefault
                 base.applyDockLayout(layout)
                 let plan = TourVideoPlan(steps: PreviewTour.buildSteps(baseState: base),
@@ -174,8 +169,7 @@ final class TourVideoExporter: ObservableObject {
         let caption: String?
     }
 
-    /// build59 流水线：30 帧/批 JS 差分渲染，下一批预取与当前批
-    /// 解码/编码并行；未变帧复用上一帧像素，像素缓冲走 adaptor 池。
+    /// build59 流水线：30 帧/批 JS 差分渲染，下一批预取与当前批解码/编码并行；未变帧复用上一帧像素，像素缓冲走 adaptor 池。
     private func batchLoop(plan: TourVideoPlan, tour: PreviewTour,
                            engine: ThemeSimulatorEngine, maxFrames: Int?) async {
         let lastFrame = maxFrames.map { min(plan.frameCount, max(1, $0)) } ?? plan.frameCount
@@ -221,7 +215,6 @@ final class TourVideoExporter: ObservableObject {
                 }
                 while !(writerInput?.isReadyForMoreMediaData ?? false) {
                     if cancelled { finishCancelled(); return }
-                    // writer 已失败（磁盘满/编码器错误）不再空转（build61）。
                     if let writer, writer.status == .failed || writer.status == .cancelled {
                         fail(writer.error?.localizedDescription ?? "视频写入失败"); return
                     }
@@ -251,7 +244,7 @@ final class TourVideoExporter: ObservableObject {
             detail: "\(progress.completedFrames)/\(plan.frameCount)帧 \(eta)")
     }
 
-    /// JS 差分区域 "x,y,w,h,base64png" 应用到持久仪表缓冲（同路测合成）。
+    /// JS 差分区域 "x,y,w,h,base64png" 应用到持久仪表缓冲。
     private func applyDashboardDiff(_ payload: String) -> CGImage? {
         let parts = payload.split(separator: ",", maxSplits: 4, omittingEmptySubsequences: false)
         guard parts.count == 5, let x = Int(parts[0]), let y = Int(parts[1]),
@@ -388,9 +381,7 @@ final class TourVideoExporter: ObservableObject {
 }
 
 #if DEBUG
-/// DEBUG 读回验证：环境变量 `MIOS_TOUR_EXPORT_PROBE=30|60|both` 时，
-/// 用真实 TourVideoExporter（WKWebView VM 固定步进 + AVAssetWriter）导出 1 秒短片，
-/// 再用 `TourVideoFileProbe` 读回 AVAsset 轨道帧率与帧数，写入 Documents/tour_probe_<fps>.json。
+/// DEBUG 读回验证：环境变量 `MIOS_TOUR_EXPORT_PROBE=30|60|both` 时，用真实 TourVideoExporter（WKWebView VM 固定步进 + AVAssetWriter）…
 @MainActor
 enum TourVideoExportProbe {
     private static var running = false
@@ -418,7 +409,6 @@ enum TourVideoExportProbe {
     private static func runOne(fps: Int) async {
         let fm = FileManager.default
         guard let docs = fm.urls(for: .documentDirectory, in: .userDomainMask).first else { return }
-        // 默认 1 秒短片（30fps => 30 帧，60fps => 60 帧）；`MIOS_TOUR_EXPORT_PROBE_SECONDS` 可导出更长片段测耗时。
         let seconds = max(1, Int(ProcessInfo.processInfo.environment["MIOS_TOUR_EXPORT_PROBE_SECONDS"] ?? "1") ?? 1)
         let frames = fps * seconds
         guard let themeURL = AppModel.effectiveBuiltinThemeURL(for: .eva),
@@ -465,7 +455,6 @@ enum TourVideoExportProbe {
                 "passed": fpsMatched && countMatched && durationMatched,
             ]
             writeResult(result, docs: docs)
-            // 留存验证文件到 Documents 便于事后检查
             let kept = docs.appendingPathComponent("tour_probe_\(fps).mp4")
             try? fm.removeItem(at: kept)
             try? fm.copyItem(at: url, to: kept)

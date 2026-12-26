@@ -34,6 +34,8 @@ targets:
           - "Resources/**"
       - path: App/Resources
         buildPhase: resources
+        excludes:
+          - "README.md"
       - path: assets.json
         buildPhase: resources
     dependencies:

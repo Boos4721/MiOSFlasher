@@ -243,7 +243,6 @@ final class MthClientTests: XCTestCase {
     }
 
     func testIndeterminateCommitDoesNotSendAbort() throws {
-        // 提交断链且目录也读不到：恢复核对无果 -> 不确定错误，且绝不 ABORT 可能已写入的槽位。
         let channel = FakeRpcChannel()
         channel.commitError = NinebotError.transport("link lost during commit")
         channel.listError = NinebotError.transport("link still down")

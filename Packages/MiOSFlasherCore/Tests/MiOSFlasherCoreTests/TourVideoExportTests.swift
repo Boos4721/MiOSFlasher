@@ -5,8 +5,7 @@ import CoreVideo
 
 final class TourVideoExportTests: XCTestCase {
     func testFrameCountAndDurationMath() {
-        // 23 scenes: boot 3.4 + reverse 4 + 9×2.5 + 12×3 = 65.4 s.
-        // Default is 60 fps => 65.4 × 60 = 3924 frames.
+        // 23 scenes: boot 3.4 + reverse 4 + 9×2.5 + 12×3 = 65.4 s.Default is 60 fps => 65.4 × 60 = 3924 frames.
         let plan = TourVideoPlan()
         XCTAssertEqual(plan.sceneCount, PreviewTourScene.allCases.count)
         XCTAssertEqual(plan.sceneCount, 23)
@@ -19,7 +18,6 @@ final class TourVideoExportTests: XCTestCase {
         XCTAssertEqual(plan.frameInterval, 1.0 / 60.0, accuracy: 0.000001)
         XCTAssertEqual(plan.duration, Double(plan.frameCount) / Double(plan.fps), accuracy: 0.000001)
 
-        // 30 fps option: same 65.4 s => 1962 frames.
         let plan30 = TourVideoPlan(fps: 30)
         XCTAssertEqual(plan30.fps, 30)
         XCTAssertEqual(plan30.frameCount, 1962)
@@ -29,7 +27,6 @@ final class TourVideoExportTests: XCTestCase {
         XCTAssertEqual(plan.time(forFrame: 60), 1.0, accuracy: 0.000001,
                        "60 fps 的 dt=1/60：第 60 帧恰好 1 秒")
 
-        // Odd durations round to nearest frame and stay consistent.
         let short = TourVideoPlan(sceneCount: 4, sceneDuration: 2.55, fps: 30)
         XCTAssertEqual(short.frameCount, 306, "4 × 2.55 × 30 = 306")
         XCTAssertEqual(short.duration, 306.0 / 30.0, accuracy: 0.000001)
@@ -37,7 +34,6 @@ final class TourVideoExportTests: XCTestCase {
         XCTAssertEqual(odd.frameCount, 24)
         XCTAssertEqual(odd.duration, 1.0, accuracy: 0.000001)
 
-        // frameCount == round(duration × fps) for both selectable fps values.
         for fps in TourVideoFPS.allCases {
             for duration in [1.0, 4.0, 10.0, 24.0, 52.0] {
                 let p = TourVideoPlan(sceneCount: 1, sceneDuration: duration, fps: fps.rawValue)
@@ -69,7 +65,6 @@ final class TourVideoExportTests: XCTestCase {
         XCTAssertEqual(pref.fps, .fps60, "未设置时默认 60")
         pref.fps = .fps30
         XCTAssertEqual(pref.fps, .fps30)
-        // 重新打开仍保留选择
         let reopened = VideoExportFPSPreference(defaults: defaults)
         XCTAssertEqual(reopened.fps, .fps30)
         reopened.fps = .fps60
@@ -111,7 +106,6 @@ final class TourVideoExportTests: XCTestCase {
     func testCaptionsFollowSceneTitleAndToggle() {
         let plan = TourVideoPlan(includeCaptions: true)
         XCTAssertEqual(plan.caption(forFrame: 0), "开机动画")
-        // 60fps 帧界：boot 3.4s=204f，其后 3s 幕 180f、倒车 4s=240f、2.5s 幕 150f。
         XCTAssertEqual(plan.caption(forFrame: 204), "驾驶舱巡航")
         XCTAssertEqual(plan.caption(forFrame: 384), "全屏加速")
         XCTAssertEqual(plan.caption(forFrame: 564), "换挡")
@@ -159,7 +153,6 @@ final class TourVideoExportTests: XCTestCase {
         XCTAssertEqual(progress.currentSceneTitle, "驾驶舱巡航")
         XCTAssertFalse(progress.isFinished)
 
-        // Cancel freezes further progress.
         progress.cancel()
         progress.advanceFrame()
         XCTAssertEqual(progress.completedFrames, 10)
@@ -183,9 +176,7 @@ final class TourVideoExportTests: XCTestCase {
 
     // MARK: - Exported file read-back (AVAssetWriter -> AVAsset track)
 
-    /// Writes a short synthetic clip at the chosen fps using plan timestamps,
-    /// then reads it back with TourVideoFileProbe: nominalFrameRate ≈ chosen fps
-    /// and decoded frame count == duration × fps.
+    /// Writes a short synthetic clip at the chosen fps using plan timestamps,then reads it back with TourVideoFilePro…
     func testExportedFileReadBackMatchesChosenFPS() throws {
         let fm = FileManager.default
         let dir = fm.temporaryDirectory.appendingPathComponent("TourVideoReadBack-\(UUID().uuidString)")

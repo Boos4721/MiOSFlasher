@@ -2,7 +2,6 @@ import SwiftUI
 import MiOSFlasherCore
 
 /// 只读车况页（build47）：连接、版本、电量、里程、档位与当前主题汇总。
-/// 只读取车辆状态，不写入任何寄存器；未应答字段显示「未读取」。
 struct VehicleStatusView: View {
     @EnvironmentObject private var model: AppModel
     @Environment(\.dismiss) private var dismiss
@@ -20,7 +19,7 @@ struct VehicleStatusView: View {
                     }
                     if model.vehicleStatusRefreshing && model.vehicleStatusSnapshot == nil {
                         LoadingStateCard(title: "正在只读刷新车况…",
-                                         message: "读取版本、BLE 信号与已验证遥测寄存器（不写入任何寄存器）。")
+                                         message: "读取版本、BLE 信号与已验证寄存器（不写入任何寄存器）。")
                     } else if let snapshot = model.vehicleStatusSnapshot {
                         summaryCard(snapshot)
                         ForEach(snapshot.sections) { section in
@@ -62,7 +61,6 @@ struct VehicleStatusView: View {
             }
             .onAppear {
                 #if DEBUG
-                // 截图用：MIOS_UI_DEMO_VEHICLE_ANCHOR=battery/history 时滚到对应分区。
                 if let anchor = ProcessInfo.processInfo.environment["MIOS_UI_DEMO_VEHICLE_ANCHOR"], !anchor.isEmpty {
                     DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
                         withAnimation(.none) { proxy.scrollTo(anchor, anchor: .top) }
@@ -312,7 +310,7 @@ struct VehicleStatusView: View {
     }
 
     private var footerNote: some View {
-        Text("说明：电量只用 BMS/BFG 只读寄存器（哨兵值显示未读取）；总容量/剩余容量/电池电压/仪表电量/表盘·彩屏·中控版本/骑行模式来自乐干面协议只读寄存器，读数不合理时显示未读取。录制或实时副仪表进行中时直接使用当前采样，不额外抢占 BLE 请求。当前主题只读目录，Wi-Fi 未就绪时显示未读取。")
+        Text("说明：电量只用 BMS/BFG 只读寄存器（哨兵值显示未读取）；总容量/剩余容量/电池电压/仪表电量/表盘·彩屏·中控版本/骑行模式来自乐干面协议只读寄存器，读数不合理时显示未读取。当前主题只读目录，Wi-Fi 未就绪时显示未读取。")
             .font(.caption2)
             .foregroundColor(Palette.muted)
             .fixedSize(horizontal: false, vertical: true)
@@ -330,7 +328,6 @@ struct VehicleStatusView: View {
 
     private func timeText(_ date: Date) -> String {
         let formatter = DateFormatter()
-        // 缓存快照可能是昨天捕获的，跨天时带上日期，避免误读为今天。
         formatter.dateFormat = Calendar.current.isDateInToday(date) ? "HH:mm:ss" : "MM-dd HH:mm"
         return formatter.string(from: date)
     }

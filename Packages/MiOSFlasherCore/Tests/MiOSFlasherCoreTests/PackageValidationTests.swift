@@ -50,7 +50,6 @@ final class PackageValidationTests: XCTestCase {
     }
 
     func testForcedPackageInfoSkipsHeaderCheck() throws {
-        // build62：任意非 D2X5 bin 强制模式只算整包 MD5，不查包头。
         let raw: [UInt8] = Array("not-a-d2x5-firmware".utf8) + [UInt8](repeating: 0xA5, count: 2048)
         XCTAssertThrowsError(try FirmwareValidator.validate(raw))
         let info = try FirmwareValidator.forcedPackageInfo(raw)

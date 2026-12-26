@@ -15,7 +15,6 @@ final class SimulatorBootTests: XCTestCase {
         XCTAssertTrue(boot.isBooting, "still in PROG_BOOT at 1.4s")
         XCTAssertEqual(boot.progress, 0.5, accuracy: 0.0001)
 
-        // Crosses the 2.80s firmware boot window → automatic handoff to cockpit.
         boot.tick(dt: 1.4)
         XCTAssertFalse(boot.isBooting)
         XCTAssertEqual(boot.phase, .cockpit)
@@ -25,7 +24,6 @@ final class SimulatorBootTests: XCTestCase {
         boot.tick(dt: 5)
         XCTAssertEqual(boot.elapsed, SimulatorBootState.maxDuration, accuracy: 0.0001)
 
-        // Replay increments the request token and restarts timing.
         let second = boot.replay()
         XCTAssertEqual(second, 2)
         XCTAssertTrue(boot.isBooting)
@@ -42,9 +40,7 @@ final class SimulatorBootTests: XCTestCase {
         XCTAssertFalse(boot.isBooting)
         XCTAssertTrue(boot.wasSkipped)
         XCTAssertEqual(boot.progress, 1, accuracy: 0.0001)
-        // Skipping while already in cockpit is a no-op.
         XCTAssertEqual(boot.skip(), 1)
-        // Replay after skip starts clean.
         boot.replay()
         XCTAssertTrue(boot.isBooting)
         XCTAssertFalse(boot.wasSkipped)
@@ -69,7 +65,6 @@ final class SimulatorBootTests: XCTestCase {
         boot.markCompleted()
         XCTAssertFalse(boot.isBooting)
         XCTAssertEqual(boot.progress, 1, accuracy: 0.0001)
-        // A stale VM completion after a replay must not finish the new boot.
         boot.replay()
         boot.markCompleted()
         XCTAssertFalse(boot.isBooting)

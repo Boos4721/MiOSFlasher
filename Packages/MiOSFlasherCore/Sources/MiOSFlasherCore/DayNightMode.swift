@@ -1,7 +1,6 @@
 import Foundation
 
 /// N1 EXT281 日夜默认值：跟随手机本地时间，19:00–07:00 视为夜间 (0)，其余白天 (1)。
-/// 用户手动切换后保持用户选择，直到模拟器重新打开（新会话）才会再次跟随时间。
 public enum DayNightMode {
     public static let nightStartHour = 19
     public static let dayStartHour = 7
@@ -14,11 +13,6 @@ public enum DayNightMode {
     /// EXT281 flag: 1 = daytime, 0 = night (matches existing simulator polarity).
     public static func defaultFlag(date: Date, calendar: Calendar = .current) -> Int {
         isNight(date: date, calendar: calendar) ? 0 : 1
-    }
-
-    /// Default weather flag for a fresh simulator session.
-    public static func defaultWeatherFlag(date: Date = Date(), calendar: Calendar = .current) -> Int {
-        defaultFlag(date: date, calendar: calendar)
     }
 
     /// Human label shown next to the day/night toggle.

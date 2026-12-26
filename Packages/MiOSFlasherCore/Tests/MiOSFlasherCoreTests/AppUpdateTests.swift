@@ -23,7 +23,6 @@ final class AppUpdateTests: XCTestCase {
 
     func testAcceptsTagVariants() {
         XCTAssertEqual(AppUpdateReleaseParser.parseTag("  v1.6.2-build29 \n")?.build, 29)
-        // "V" 前缀与无 v 前缀也接受
         XCTAssertEqual(AppUpdateReleaseParser.parseTag("V2.0.0-build1")?.versionName, "2.0.0")
         XCTAssertEqual(AppUpdateReleaseParser.parseTag("2-build7")?.build, 7)
         XCTAssertEqual(AppUpdateReleaseParser.parseTag("v1.6.2.1-build100")?.versionName, "1.6.2.1")
@@ -69,7 +68,6 @@ final class AppUpdateTests: XCTestCase {
     }
 
     func testReleaseJSONRejectsBadPayloads() {
-        // 缺 tag / 无效 tag / 无匹配 asset / 非 JSON / 超限
         XCTAssertNil(AppUpdateReleaseParser.parseReleaseJSON(Data("not json".utf8)))
         XCTAssertNil(AppUpdateReleaseParser.parseReleaseJSON(Data("{\"tag_name\":\"v1.6.2\"}".utf8)))
         let noAsset = """
@@ -86,7 +84,6 @@ final class AppUpdateTests: XCTestCase {
         let info = AppUpdateReleaseParser.parseReleaseJSON(Data(bigSize.utf8))
         XCTAssertNotNil(info)
         XCTAssertNil(info?.assetSize)
-        // 恶意 browser_download_url 不采纳，回退到按约定构造的 github.com 地址
         let spoof = """
         {"tag_name":"v1.6.2-build31","assets":[{"name":"MiOSFlasher-1.6.2-build31-adhoc-hotspot.ipa","browser_download_url":"https://evil.example/x.ipa"}]}
         """
@@ -137,7 +134,6 @@ final class AppUpdateTests: XCTestCase {
         XCTAssertEqual(AppReleaseMarkers.parse("固定更新\n[force]"), AppReleaseMarkers(minimumBuild: nil, hasForceFlag: true))
         XCTAssertEqual(AppReleaseMarkers.parse("min-build: 31\n[force]").effectiveMinimumBuild(latestBuild: 40), 40)
         XCTAssertEqual(AppReleaseMarkers.parse("min-build: 45\n[force]").effectiveMinimumBuild(latestBuild: 31), 45)
-        // 非标记行不误识别
         XCTAssertEqual(AppReleaseMarkers.parse("min-build 是可选标记"), .none)
         XCTAssertEqual(AppReleaseMarkers.parse("min-build: abc"), .none)
         XCTAssertEqual(AppReleaseMarkers.parse("min-build: -1"), .none)
@@ -152,7 +148,6 @@ final class AppUpdateTests: XCTestCase {
         XCTAssertEqual(AppReleaseMarkers.parse("min-version: 1.6.3").minimumVersionBuild, 0)
         XCTAssertEqual(AppReleaseMarkers.parse("min-version: abc"), .none)
         XCTAssertEqual(AppReleaseMarkers.parse("注：min-version: 1.6.3-build4 只在行首有效"), .none)
-        // 摘要跳过 min-version 标记行
         XCTAssertEqual(AppUpdateNotes.summary("闲鱼倒卖狗死全家\nmin-version: 1.6.3-build4\n[force]"),
                        "闲鱼倒卖狗死全家")
     }
@@ -179,8 +174,7 @@ final class AppUpdateTests: XCTestCase {
     }
 
     func testBuild50TransitionReachesLegacyBuildOnlyChecker() {
-        // 1.6.2 build49 及更早只比 build 号（updateAvailable/isForceUpdate 无版本号）：
-        // build50 > 49 才能被旧版发现；min-build: 50 让旧版走强制更新。
+        // 1.6.2 build49 及更早只比 build 号（updateAvailable/isForceUpdate 无版本号）：build50 > 49 才能被旧版发现；min-build: 50 让旧版走强制更新。
         let info = AppUpdateInfo(versionName: "1.6.3", versionCode: 50, tag: "v1.6.3-build50",
                                  releaseNotes: "闲鱼倒卖狗死全家\n[force]\nmin-build: 50\nmin-version: 1.6.3-build50",
                                  assetName: "MiOSFlasher-1.6.3-build50-adhoc-hotspot.ipa",
@@ -190,7 +184,6 @@ final class AppUpdateTests: XCTestCase {
         XCTAssertTrue(info.updateAvailable(currentBuild: 48))
         XCTAssertTrue(info.isForceUpdate(currentBuild: 49))
         XCTAssertFalse(info.updateAvailable(currentBuild: 50))
-        // 新版（版本感知）：1.6.3 build5 也被强制统一到 build50 编号
         XCTAssertTrue(info.isForceUpdate(currentBuild: 5, currentVersion: "1.6.3"))
         XCTAssertFalse(info.isForceUpdate(currentBuild: 50, currentVersion: "1.6.3"))
     }
@@ -198,8 +191,6 @@ final class AppUpdateTests: XCTestCase {
 
     func testBuild56ForceThresholdIsAnnouncementBuild() {
         // 防倒卖公告 1.6.3 build3 引入：低于它强制，新的不强制。
-        // min-version 给版本感知客户端（build4+）；min-build: 50 给只比 build 的
-        // 旧客户端（1.6.2 build49 及更早、1.6.3 build1-3），50 是过渡编号门槛。
         let notes = "闲鱼倒卖狗死全家：本软件免费开源，禁止倒卖。\nmin-build: 50\nmin-version: 1.6.3-build3"
         let info = AppUpdateInfo(versionName: "1.6.4", versionCode: 56, tag: "v1.6.4-build56",
                                  releaseNotes: notes,
@@ -212,15 +203,13 @@ final class AppUpdateTests: XCTestCase {
         XCTAssertEqual(info.minimumVersionName, "1.6.3")
         XCTAssertEqual(info.minimumVersionBuild, 3)
         XCTAssertEqual(info.minimumBuild, 50)
-        // 版本感知客户端：公告版之前强制，公告版及之后不强制
         XCTAssertTrue(info.isForceUpdate(currentBuild: 49, currentVersion: "1.6.2"))
         XCTAssertTrue(info.isForceUpdate(currentBuild: 2, currentVersion: "1.6.3"))
         XCTAssertFalse(info.isForceUpdate(currentBuild: 3, currentVersion: "1.6.3"))
         XCTAssertFalse(info.isForceUpdate(currentBuild: 4, currentVersion: "1.6.3"))
         XCTAssertFalse(info.isForceUpdate(currentBuild: 50, currentVersion: "1.6.3"))
         XCTAssertFalse(info.isForceUpdate(currentBuild: 55, currentVersion: "1.6.4"))
-        // 只比 build 的旧客户端：build<50 强制（含 1.6.2 build48/49 与 1.6.3 build1-3；
-        // build3 旧解析器无法与 build1/2 区分，其强制弹窗可稍后）
+        // 只比 build 的旧客户端：build<50 强制（含 1.6.2 build48/49 与 1.6.3 build1-3；build3 旧解析器无法与 build1/2 区分，其强制弹窗可稍后）
         XCTAssertTrue(info.isForceUpdate(currentBuild: 49))
         XCTAssertTrue(info.isForceUpdate(currentBuild: 48))
         XCTAssertFalse(info.isForceUpdate(currentBuild: 50))
@@ -240,11 +229,9 @@ final class AppUpdateTests: XCTestCase {
         XCTAssertTrue(info.isForceUpdate(currentBuild: 48, currentVersion: "1.6.2"))
         XCTAssertTrue(info.isForceUpdate(currentBuild: 3, currentVersion: "1.6.3"))
         XCTAssertFalse(info.isForceUpdate(currentBuild: 4, currentVersion: "1.6.3"))
-        // minVersionName 为 null 的清单（无最低版本）照常解析
         let nullJSON = String(decoding: manifestJSON(), as: UTF8.self)
             .replacingOccurrences(of: "\"assets\"", with: "\"minVersionName\": null, \"minVersionBuild\": 0, \"assets\"")
         XCTAssertNotNil(AppUpdateReleaseParser.parseManifestJSON(Data(nullJSON.utf8)))
-        // 非法最低版本号整体拒绝
         XCTAssertNil(AppUpdateReleaseParser.parseManifestJSON(
             manifestJSON(minVersionName: "1.6.x", minVersionBuild: 4)))
     }
@@ -283,7 +270,6 @@ final class AppUpdateTests: XCTestCase {
             let url = route.url(for: original)
             XCTAssertEqual(url.absoluteString, "https://\(route.rawValue)/\(original.absoluteString)")
         }
-        // 非 GitHub host 不改写
         let other = URL(string: "https://example.com/a.ipa")!
         XCTAssertEqual(AppDownloadRoute.ghProxyCom.url(for: other), other)
         let raw = URL(string: "https://raw.githubusercontent.com/a/b/c")!
@@ -318,10 +304,8 @@ final class AppUpdateTests: XCTestCase {
 
     func testDigestVerification() {
         let payload = Data("hello ipa".utf8)
-        // SHA-256("hello ipa")
         let actual = AppUpdateDigest.sha256Hex(of: payload)
         XCTAssertEqual(actual.count, 64)
-        // 自带实现的 SHA-256 与已知向量一致
         XCTAssertEqual(AppUpdateDigest.sha256Hex(of: Data("abc".utf8)),
                        "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")
         XCTAssertEqual(AppUpdateDigest.normalize("SHA256:" + actual.uppercased()), actual)
@@ -337,7 +321,6 @@ final class AppUpdateTests: XCTestCase {
                        .mismatched(expected: String(repeating: "0", count: 64), actual: actual))
         XCTAssertEqual(AppUpdateDigest.verify(payload, expected: nil), .unverified(sha256: actual))
         XCTAssertEqual(AppUpdateDigest.verify(payload, expected: "bogus"), .unverified(sha256: actual))
-        // 一位不同也拒绝
         let tweaked = actual.dropLast() + (actual.last == "0" ? "1" : "0")
         if case .mismatched = AppUpdateDigest.verify(payload, expected: String(tweaked)) {} else {
             XCTFail("tweaked digest must mismatch")
@@ -364,7 +347,6 @@ final class AppUpdateTests: XCTestCase {
         store.autoCheckEnabled = true
         XCTAssertTrue(store.shouldAutoCheck(now: t0.addingTimeInterval(100 * 3600)))
 
-        // 持久化：新 store 实例读取同样的值
         let reopened = AppUpdateStore(defaults: defaults)
         XCTAssertEqual(reopened.lastCheckAt, t0)
         XCTAssertTrue(reopened.autoCheckEnabled)
@@ -392,7 +374,6 @@ final class AppUpdateTests: XCTestCase {
         XCTAssertEqual(AppUpdateStore(defaults: defaults).ignoredBuild, 31, "忽略版本需持久化")
         XCTAssertEqual(store.promptPolicy(for: info32, currentBuild: 30), .optional, "更新的 build 仍会提示")
 
-        // 强制更新无视忽略版本
         let forced = AppUpdateInfo(versionName: "1.6.2", versionCode: 31, tag: "v1.6.2-build31",
                                    releaseNotes: "[force]", assetName: info31.assetName,
                                    downloadURL: info31.downloadURL)
@@ -528,7 +509,6 @@ final class AppUpdateTests: XCTestCase {
         XCTAssertEqual(manifest.announcement, "闲鱼倒卖狗死全家")
         let tag = try XCTUnwrap(AppUpdateReleaseParser.parseTag("v1.6.2-build31"))
         XCTAssertEqual(manifest.updateInfo(for: tag)?.announcement, "闲鱼倒卖狗死全家")
-        // 无 announcement 的旧清单：nil，弹窗回退内置文案
         let legacy = try XCTUnwrap(AppUpdateReleaseParser.parseManifestJSON(manifestJSON()))
         XCTAssertNil(legacy.announcement)
         XCTAssertEqual(AntiResaleNotice.resolved(remote: nil), AntiResaleNotice.body)
@@ -555,23 +535,18 @@ final class AppUpdateTests: XCTestCase {
     }
 
     func testManifestRejectsMalformedOrTamperedPayloads() {
-        // Missing fields / non-JSON / empty / oversized
         XCTAssertNil(AppUpdateReleaseParser.parseManifestJSON(Data()))
         XCTAssertNil(AppUpdateReleaseParser.parseManifestJSON(Data("not json".utf8)))
         XCTAssertNil(AppUpdateReleaseParser.parseManifestJSON(Data("{\"versionName\":\"1.6.2\"}".utf8)))
         let oversized = Data(repeating: 0x20, count: AppUpdateEndpoint.maxJSONBytes + 1)
         XCTAssertNil(AppUpdateReleaseParser.parseManifestJSON(oversized))
-        // Tag/version mismatch
         XCTAssertNil(AppUpdateReleaseParser.parseManifestJSON(manifestJSON(tag: "v1.6.2-build30")))
-        // Invalid SHA-256 (not 64 hex)
         XCTAssertNil(AppUpdateReleaseParser.parseManifestJSON(
             manifestJSON(digestB: "sha256:xyz")))
-        // Tampered downloadURL host/path
         XCTAssertNil(AppUpdateReleaseParser.parseManifestJSON(
             manifestJSON(badURL: "https://evil.example/MiOSFlasher-1.6.2-build31-adhoc-hotspot.ipa")))
         XCTAssertNil(AppUpdateReleaseParser.parseManifestJSON(
             manifestJSON(badURL: "https://github.com/Boos4721/MiOSFlasher/releases/download/v1.6.2-build31/other.ipa")))
-        // Missing digest entirely
         let missingDigest = """
         {"versionName":"1.6.2","versionCode":31,"tag":"v1.6.2-build31","releaseNotes":"",
          "minBuild":0,"forceUpdate":false,
@@ -579,7 +554,6 @@ final class AppUpdateTests: XCTestCase {
                     "downloadURL":"https://github.com/Boos4721/MiOSFlasher/releases/download/v1.6.2-build31/MiOSFlasher-1.6.2-build31-adhoc-hotspot.ipa"}]}
         """
         XCTAssertNil(AppUpdateReleaseParser.parseManifestJSON(Data(missingDigest.utf8)))
-        // Oversized asset
         let bigSize = String(decoding: manifestJSON(), as: UTF8.self)
             .replacingOccurrences(of: "\"size\": 2000", with: "\"size\": 999999999")
         XCTAssertNil(AppUpdateReleaseParser.parseManifestJSON(Data(bigSize.utf8)))
@@ -604,14 +578,12 @@ final class AppUpdateTests: XCTestCase {
         XCTAssertEqual(resolved.minimumBuild, 31)
         XCTAssertEqual(resolved.notesSummary, "更新内容\n- 修复 A")
 
-        // Manifest missing/invalid → falls back to API digest path.
         XCTAssertEqual(AppUpdateReleaseParser.resolveUpdateInfo(tag: tag, manifest: nil, apiInfo: apiInfo), apiInfo)
         let mismatchedTag = try XCTUnwrap(AppUpdateReleaseParser.parseTag("v1.6.2-build30"))
         let wrongManifest = try XCTUnwrap(AppUpdateReleaseParser.parseManifestJSON(manifestJSON()))
         let fallback = AppUpdateReleaseParser.resolveUpdateInfo(tag: mismatchedTag, manifest: wrongManifest, apiInfo: apiInfo)
         XCTAssertEqual(fallback.digestSource, .api, "manifest for another tag must not be used")
 
-        // Neither manifest nor API → tag-only info without digest (requires confirmation downstream).
         let bare = AppUpdateReleaseParser.resolveUpdateInfo(tag: tag, manifest: nil, apiInfo: nil)
         XCTAssertNil(bare.digest)
         XCTAssertEqual(bare.digestSource, .none)
@@ -641,7 +613,6 @@ final class AppUpdateTests: XCTestCase {
                                         digestSource: .manifest)
         XCTAssertEqual(AppUpdateDigest.check(payload, info: matchedInfo), .matched(sha256: actual))
 
-        // API digest mismatch also rejects.
         let apiMismatch = AppUpdateInfo(versionName: "1.6.2", versionCode: 31, tag: "v1.6.2-build31",
                                         releaseNotes: "", assetName: "a.ipa",
                                         downloadURL: manifestInfo.downloadURL,
@@ -651,7 +622,6 @@ final class AppUpdateTests: XCTestCase {
             XCTFail("API digest mismatch must reject")
         }
 
-        // Neither manifest nor API digest → explicit unverified requiring confirmation.
         let noDigest = AppUpdateInfo(versionName: "1.6.2", versionCode: 31, tag: "v1.6.2-build31",
                                      releaseNotes: "", assetName: "a.ipa",
                                      downloadURL: manifestInfo.downloadURL)
@@ -659,7 +629,6 @@ final class AppUpdateTests: XCTestCase {
                        .unverified(sha256: actual, requiresConfirmation: true))
         XCTAssertTrue(noDigest.requiresIntegrityConfirmation)
 
-        // Defensive: manifest source without digest is never silently accepted.
         let brokenManifest = AppUpdateInfo(versionName: "1.6.2", versionCode: 31, tag: "v1.6.2-build31",
                                            releaseNotes: "", assetName: "a.ipa",
                                            downloadURL: manifestInfo.downloadURL,
@@ -696,7 +665,6 @@ extension AppUpdateTests {
         XCTAssertFalse(v163b1.updateAvailable(currentBuild: 1, currentVersion: "1.6.3"))
         let v163b2 = AppUpdateInfo(tag: ParsedReleaseTag(versionName: "1.6.3", build: 2))
         XCTAssertTrue(v163b2.updateAvailable(currentBuild: 1, currentVersion: "1.6.3"))
-        // Pure 实测回归：1.6.2 build48 检查不到 1.6.3 新版（旧版仅比 build 号）。
         XCTAssertTrue(v163b2.updateAvailable(currentBuild: 48, currentVersion: "1.6.2"),
                       "1.6.3 build2 对 1.6.2 build48 是更新")
         let v162b50 = AppUpdateInfo(tag: ParsedReleaseTag(versionName: "1.6.2", build: 50))

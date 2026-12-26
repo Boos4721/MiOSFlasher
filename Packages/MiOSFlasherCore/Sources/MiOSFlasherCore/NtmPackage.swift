@@ -81,10 +81,7 @@ public struct NtmPackage {
     public static let slugFieldBytes = 20
     public static let maxSlugLength = 19
 
-    /// 改写包内 slug（投稿时用户改 slug 用）：清零重写 slug 字段、
-    /// 重算包头 CRC32（偏移 16，计算时该字段置零），载荷与包
-    /// 大小不变。原包先完整校验，改写后再复验且 slug 必须一致；
-    /// 本地原文件不动，调用方只上传改写后的副本。
+    /// 改写包内 slug（投稿时用户改 slug 用）：清零重写 slug 字段、重算包头 CRC32（偏移 16，计算时该字段置零），载荷与包大小不变。
     public static func rewritingSlug(_ data: [UInt8], to newSlug: String) throws -> [UInt8] {
         let original = try validate(data)
         guard ThemeMarketSlug.isValid(newSlug), newSlug.count <= maxSlugLength else {

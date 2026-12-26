@@ -110,8 +110,7 @@ final class ThemeShareUploader: NSObject, URLSessionTaskDelegate, URLSessionData
                 fileName: String,
                 data: Data,
                 onProgress: @escaping (Double) -> Void) async -> Result<URL, ShareUploadError> {
-        // 重试复用同一 uploader（build61）：必须重置完成标志与
-        // 响应缓冲，否则二试回调被 guard !finished 吞掉挂死。
+        // 重试复用同一 uploader（build61）：必须重置完成标志与响应缓冲，否则二试回调被 guard !finished 吞掉挂死。
         finished = false
         responseData = Data()
         continuation = nil
@@ -127,8 +126,7 @@ final class ThemeShareUploader: NSObject, URLSessionTaskDelegate, URLSessionData
         request.httpMethod = "POST"
         request.timeoutInterval = 120
         request.setValue(spec.contentType, forHTTPHeaderField: "Content-Type")
-        // 上传头与下载头严格分离：catbox/litterbox 的 WAF 会对非浏览器 UA
-        // 重置 TLS 连接（SSL 错误），上传统一用浏览器兼容头（build39）。
+        // 上传头与下载头严格分离：catbox/litterbox 的 WAF 会对非浏览器 UA重置 TLS 连接（SSL 错误），上传统一用浏览器兼容头（build39）。
         for (field, value) in ThemeShareUploadPolicy.requestHeaders() {
             request.setValue(value, forHTTPHeaderField: field)
         }
@@ -187,8 +185,7 @@ final class ThemeShareUploader: NSObject, URLSessionTaskDelegate, URLSessionData
         self.task = nil
     }
 
-    /// 传输层错误的人话说明（区分 TLS 重置 / 连接中断 / 超时 / 无网络），
-    /// 便于用户判断是主机拦截还是本地网络问题。
+    /// 传输层错误的人话说明（区分 TLS 重置 / 连接中断 / 超时 / 无网络），便于用户判断是主机拦截还是本地网络问题。
     private static func transportReason(_ error: NSError) -> String {
         guard error.domain == NSURLErrorDomain else { return error.localizedDescription }
         switch error.code {
@@ -279,7 +276,6 @@ enum ThemeShareCardRenderer {
             bg.setFill()
             cg.fill(CGRect(origin: .zero, size: size))
 
-            // Dual-tone top rule (EVA orange + NERV cyan).
             evaOrange.setFill()
             cg.fill(CGRect(x: 0, y: 0, width: size.width / 2, height: 14))
             nervCyan.setFill()
@@ -315,7 +311,6 @@ enum ThemeShareCardRenderer {
                      font: .monospacedSystemFont(ofSize: 21, weight: .medium), color: secondary)
             }
 
-            // QR panel with orange/cyan split border.
             let panelRect = CGRect(x: 48, y: 302, width: 624, height: 624)
             let panelPath = UIBezierPath(roundedRect: panelRect, cornerRadius: 32)
             panel.setFill()
@@ -373,8 +368,7 @@ enum ThemeShareCardRenderer {
     }
 }
 
-/// 分享二维码卡片：渲染整张卡片（含二维码、主题名、大小、SHA-256 短值、线路/有效期说明），
-/// 提供保存到相册、系统分享、复制链接、复制直链。
+/// 分享二维码卡片：渲染整张卡片（含二维码、主题名、大小、SHA-256 短值、线路/有效期说明），提供保存到相册、系统分享、复制链接、复制直链。
 struct ThemeShareQRCard: View {
     let model: ThemeShareCardModel
     @Environment(\.colorScheme) private var colorScheme

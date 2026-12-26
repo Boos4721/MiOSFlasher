@@ -1,7 +1,6 @@
 import Foundation
 
-/// Decoded `assets.json` — the single source of truth for bundled upstream
-/// firmware/theme assets (used by the app and both CI workflows).
+/// Decoded `assets.json` — the single source of truth for bundled upstream firmware/theme assets (used by the app…
 public struct AssetsManifest: Decodable, Equatable, Sendable {
     public struct Upstream: Decodable, Equatable, Sendable {
         public let repository: String

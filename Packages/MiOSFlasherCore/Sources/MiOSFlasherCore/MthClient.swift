@@ -1,7 +1,6 @@
 import Foundation
 
-/// Theme service (MTH1) on TCP/UDP 16869: catalog listing, `.ntm` upload,
-/// slot activation and slot deletion.
+/// Theme service (MTH1) on TCP/UDP 16869: catalog listing, `.ntm` upload,slot activation and slot deletion.
 public final class MthClient {
     public static let magic: UInt32 = 0x3148_544D   // "MTH1"
     public static let maxSlots = 8
@@ -49,7 +48,6 @@ public final class MthClient {
         public let slug: String
         public let title: String
         public var id: Int { slot }
-        public var isBuiltin: Bool { slot == MthClient.builtinSlot }
     }
 
     public struct Catalog: Sendable {
@@ -102,8 +100,7 @@ public final class MthClient {
     private var channel: RpcChannel
     private var reqSeq: UInt32
 
-    /// Opens a fresh transport (UDP first, TCP fallback) when the link drops
-    /// mid-upload, so `upload` can resume instead of failing the whole theme.
+    /// Opens a fresh transport (UDP first, TCP fallback) when the link drops mid-upload, so `upload` can resume inste…
     public var channelFactory: (() throws -> RpcChannel)?
 
     public init(channel: RpcChannel) {
@@ -154,9 +151,7 @@ public final class MthClient {
         let reqId = nextReqId()
         let packet = buildPacket(op: op, slot: slot, reqId: reqId, offset: offset, length: length, crc32: crc32, payload: payload)
         let effectiveTimeout = timeout ?? (MthHeader.isFlashOp(op.rawValue) ? 14.0 : 3.0)
-        // 通道负责丢弃不匹配包并在截止时间内重试（UDP 5 次 / TCP 排空错位帧），
-        // 与 Android 的 udpExchangeWithReqId 行为一致；这里不再整体重发，
-        // 否则会在车机已处理请求时制造重复包并加剧流错位。
+        // 通道负责丢弃不匹配包并在截止时间内重试（UDP 5 次 / TCP 排空错位帧），与 Android 的 udpExchangeWithReqId 行为一致；这里不再整体重发，否则会在车机已处理请求时制造重复包并加剧流错…
         let response = try channel.exchange(packet, timeout: effectiveTimeout, expectingOp: op.rawValue, reqId: reqId)
         return try validate(response, op: op, reqId: reqId)
     }
@@ -189,9 +184,7 @@ public final class MthClient {
         public let abiVersion: Int
     }
 
-    /// `timeout` is the overall budget handed to the transport; the probe in
-    /// `openSession` passes a short value so an unreachable UDP port falls
-    /// back to TCP quickly.
+    /// `timeout` is the overall budget handed to the transport; the probe in `openSession` passes a short value so an…
     public func hello(timeout: TimeInterval? = nil) throws -> Hello {
         let response = try rpc(.hello, slot: 0, timeout: timeout)
         return Hello(maxThemeBytes: Int(response.u32le(at: 12)), abiVersion: Int(response.i32le(at: 16)))
@@ -221,8 +214,7 @@ public final class MthClient {
         return Catalog(activeSlot: activeSlot, activeState: activeState, seq: seq, maxThemeBytes: helloInfo.maxThemeBytes, slots: slots)
     }
 
-    /// UDP transports only carry 256-byte catalog pages, so mirror the Android
-    /// paging/merge behaviour (3 attempts, then a TCP session fallback).
+    /// UDP transports only carry 256-byte catalog pages, so mirror the Android paging/merge behaviour (3 attempts, th…
     private func listResponse() throws -> [UInt8] {
         if !channel.usesDatagram {
             return try rpc(.list, slot: 0)
@@ -268,12 +260,7 @@ public final class MthClient {
         return merged
     }
 
-    /// Uploads a validated `.ntm` package; returns the slot the dashboard
-    /// committed. Mirrors the Android BEGIN/DATA…/COMMIT sequence, including
-    /// its resilience budget: per-chunk CRC retries, link-drop resume from the
-    /// last acknowledged offset, session re-alignment, whole-package re-upload
-    /// when the dashboard rejects the final CRC, and an indeterminate-commit
-    /// error (instead of a blind ABORT) when the link dies during COMMIT.
+    /// Uploads a validated `.ntm` package; returns the slot the dashboard committed.
     public func upload(_ package: NtmPackage,
                        data: [UInt8],
                        autoActivate: Bool,
@@ -350,9 +337,7 @@ public final class MthClient {
                         guard crcRetries <= MthClient.maxChunkCrcRetries else { throw status }
                         progress?(offset, package.totalBytes, "分片校验重试 (\(crcRetries)/\(MthClient.maxChunkCrcRetries))...")
                     } catch let status as MthStatusError {
-                        // 车速未归零/槽位满/包非法/正在 OTA 等致命状态立即失败，不再重新 BEGIN
                         if status.mthStatus.isFatal { throw status }
-                        // 车机丢了上传会话（例如重连后槽位失效）：重新 BEGIN 并整包重来
                         guard reconcileAttempts < MthClient.maxReconcileAttempts else { throw status }
                         reconcileAttempts += 1
                         progress?(0, package.totalBytes, "重新对齐上传会话 (\(reconcileAttempts)/\(MthClient.maxReconcileAttempts))...")
@@ -360,14 +345,12 @@ public final class MthClient {
                         offset = 0
                         crcRetries = 0
                     } catch {
-                        // 传输层异常：重连后从已确认偏移继续
                         guard linkAttempts < MthClient.maxLinkAttempts else { throw error }
                         try reconnect(error.localizedDescription)
                     }
                 }
 
                 progress?(package.totalBytes, package.totalBytes, "写入 Flash 并执行整包 CRC32 校验...")
-                // 提交前先探活一次：链路若已半死，提前暴露而不是在 COMMIT 中途断。
                 _ = try? hello()
                 let commitResponse: [UInt8]
                 do {
@@ -387,7 +370,6 @@ public final class MthClient {
                     throw status
                 } catch {
                     // 链路在 COMMIT 期间断开：槽位可能已写入 Flash，不能再发 ABORT。
-                    // 自动重连并轮询目录核对（名称/体积/CRC），按核对结果收场。
                     switch recoverCommit(slot: slot, package: package, autoActivate: autoActivate, progress: progress) {
                     case .written:
                         return slot
@@ -411,7 +393,6 @@ public final class MthClient {
                     throw NinebotError.transport("车机提交槽位不一致 (期望=\(slot), installed=\(installed), active=\(active))")
                 }
                 if autoActivate && active != slot {
-                    // 已写入但未激活：补一次带恢复的启用，仍失败按「已写入待启用」收场（不 ABORT 已写入的槽位）。
                     do {
                         _ = try selectWithRecovery(slot: slot, expectedCrc: package.fullCrc32)
                     } catch {
@@ -423,7 +404,6 @@ public final class MthClient {
             } catch let error as MthIndeterminateCommitError {
                 throw error
             } catch let error as MthCommitOutcomeError {
-                // 槽位可能已写入（待启用）或状态已核对定性，同样不能 ABORT。
                 throw error
             } catch {
                 if slot >= 0 { sendAbort(slot: slot) }
@@ -487,8 +467,6 @@ public final class MthClient {
     }
 
     /// COMMIT 期间链路断开后的自动恢复：重连并轮询目录核对目标槽位。
-    /// 核对一致 -> 已写入（autoActivate 时顺带补启用）；预算内目录可读且
-    /// 末段仍不一致 -> 未写入；目录始终不可达 -> 无法确认。
     private func recoverCommit(slot: Int,
                                package: NtmPackage,
                                autoActivate: Bool,
@@ -518,7 +496,6 @@ public final class MthClient {
                     progress?(package.totalBytes, package.totalBytes, "已确认槽位 #\(slot) 写入 Flash")
                     return .written
                 }
-                // 目录可读但槽位暂未匹配：车机可能仍在写 Flash，继续轮询到预算结束。
             } catch {
                 if reconnects < MthClient.maxCommitRecoveryReconnects {
                     reconnects += 1
@@ -531,7 +508,6 @@ public final class MthClient {
             if now >= deadline { break }
             Thread.sleep(forTimeInterval: min(commitPollInterval, max(0, deadline.timeIntervalSince(now))))
         }
-        // 末段目录仍可读且槽位不一致，才敢定性「未写入」；否则是无法确认。
         if let last = lastCatalogAt, deadline.timeIntervalSince(last) <= max(2 * commitPollInterval, 2) {
             return .notWritten
         }
@@ -568,8 +544,7 @@ public final class MthClient {
         return path
     }
 
-    /// 查询 /data 容量；cleanOrphans=true 时车机先回收旧 A/B 主题与 stage.tmp 残留，
-    /// 回收量在 reclaimedBytes/reclaimedFiles。旧固件抛 MthStatusError（不支持）。
+    /// 查询 /data 容量；cleanOrphans=true 时车机先回收旧 A/B 主题与 stage.tmp 残留，回收量在 reclaimedBytes/reclaimedFiles。
     public func fsStat(cleanOrphans: Bool = false) throws -> FsStat {
         let response = try rpc(.fsStat, slot: cleanOrphans ? 1 : 0)
         return try MthClient.parseFsStat(response, cleaned: cleanOrphans)
@@ -642,8 +617,7 @@ public final class MthClient {
         return (entries, count, hasMore)
     }
 
-    /// 删除 /data 下文件/空目录，返回释放字节。禁止删除 /data 与 /data/mios 根目录；
-    /// allowSystemDanger=true 才带系统令牌（上游同款防呆），默认不带。
+    /// 删除 /data 下文件/空目录，返回释放字节。
     @discardableResult
     public func fsDelete(path rawPath: String, allowSystemDanger: Bool = false) throws -> Int {
         guard let path = MthClient.normalizeDataPath(rawPath) else {

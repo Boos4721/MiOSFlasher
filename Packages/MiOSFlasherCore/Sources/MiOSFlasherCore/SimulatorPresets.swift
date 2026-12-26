@@ -1,18 +1,12 @@
 import Foundation
 
 /// 模拟器场景快照：捕获控制面板可设置的全部遥测/页面/设置状态。
-///
-/// 主题探测得到的 `dockEntries` / `hasCallPopupPage` 属于当前主题而非场景，
-/// 开机/编辑脉冲等单调令牌（`bootRequest` / `bootSkip` / `settingsEditPulse`）
-/// 与一次性输入事件（`inputEvent*`）也不写入快照，应用预设时保留当前值，
-/// 避免回放开机动画或伪造按键事件。
 public struct SimulatorSceneSnapshot: Codable, Equatable, Sendable {
     public static let weatherNames = [
         "关闭", "晴", "多云", "阴", "阵雪", "雾", "扬沙", "霾", "雷阵雨",
         "冰雹", "雨夹雪", "小雨", "中雨", "大雨", "暴雨", "小雪", "大雪", "冻雨"
     ]
 
-    // 行驶
     public var speedKmh: Double
     public var gear: ThemeSimulatorGear
     public var batteryPercent: Double
@@ -22,13 +16,11 @@ public struct SimulatorSceneSnapshot: Codable, Equatable, Sendable {
     public var clockHour: Int
     public var clockMinute: Int
     public var readyOverride: Bool?
-    // 电源 / 充电
     public var powerState: ThemeSimulatorPowerState
     public var charging: Bool
     /// 动能回收（build64）；可选以兼容旧预设存档，nil = 关 / 默认强度。
     public var regenActive: Bool?
     public var regenLevel: Double?
-    // 灯光与信号
     public var turnLeft: Bool
     public var turnRight: Bool
     public var hazard: Bool
@@ -44,26 +36,21 @@ public struct SimulatorSceneSnapshot: Codable, Equatable, Sendable {
     public var callState: Int
     public var callElapsedSeconds: Double
     public var callContact: String
-    // 底栏页面
     public var dockPage: ThemeSimulatorDockPage
     public var dockCursor: Int
     public var activeDockEntryID: String?
     public var naviMode: Bool
     public var menuPopT: Double
-    // 设置页（类目 / 行 / 编辑态 / 全局行数值）
     public var settingsCategory: Int
     public var settingsRowInCategory: Int
     public var settingsEditing: Bool
     public var settingsValues: [Int: Int]
-    // 音乐与音量
     public var musicPlaying: Bool
     public var musicProgressSeconds: Double
     public var volumePercent: Double
     public var volumeTrigger: Int
     public var volumeDirection: Int
-    // 动画
     public var animationPlaying: Bool
-    // 胎压 / 胎温（NR_F_TP_* / NR_R_TP_*）
     public var frontTirePressureBar: Double
     public var rearTirePressureBar: Double
     public var frontTireTempC: Double
@@ -120,7 +107,6 @@ public struct SimulatorSceneSnapshot: Codable, Equatable, Sendable {
     }
 
     /// 应用到当前状态：只替换快照内的字段，保留当前主题的底栏布局与单调令牌。
-    /// 调用方应一次性赋值（`state = preset.applied(to: state)`）以保证单帧原子渲染。
     public func applied(to current: ThemeSimulatorState) -> ThemeSimulatorState {
         var next = current
         next.speedKmh = Swift.max(0, speedKmh)
@@ -286,14 +272,9 @@ public enum SimulatorPresetError: Error, Equatable, LocalizedError, Sendable {
     }
 }
 
-/// 新建/编辑自定义预设的表单草稿（build66）：覆盖模拟器面板可调的完整场景字段，
-/// UI 层只摆弄这些扁平属性，由 `makeState(base:)` 统一钳制并落成 ThemeSimulatorState。
-/// 未在表单暴露的高级字段（settingsValues、dockCursor、activeDockEntryID、menuPopT、
-/// volumeTrigger/Direction 等）一律从 `base` 保留，不会被清零。
+/// 新建/编辑自定义预设的表单草稿（build66）：覆盖模拟器面板可调的完整场景字段，UI 层只摆弄这些扁平属性，由 `makeState(base:)` 统一钳制并落成 ThemeSimulatorState。
 public struct SimulatorCustomPresetDraft: Equatable, Sendable {
-    // 名称
     public var name: String
-    // 行驶
     public var speedKmh: Double
     public var gear: ThemeSimulatorGear
     public var batteryPercent: Double
@@ -305,38 +286,30 @@ public struct SimulatorCustomPresetDraft: Equatable, Sendable {
     public var clockMinute: Int
     /// READY：nil = 自动（随档位），true = 开，false = 关。
     public var readyOverride: Bool?
-    // 电源 / 充电 / 回收
     public var powerState: ThemeSimulatorPowerState
     public var charging: Bool
     public var regenActive: Bool
     public var regenLevel: Double
-    // 灯光与信号
     public var turnLeft: Bool
     public var turnRight: Bool
     public var hazard: Bool
     public var lightMode: ThemeSimulatorLightMode
-    // 天气与日夜
     public var weatherType: Int
     /// 天气数据有效（EXT280 是否上报）。
     public var weatherValid: Bool
     public var isDay: Bool
-    // 来电 / 通话
     public var callState: Int
     public var callContact: String
     public var callElapsedSeconds: Double
-    // 页面
     public var dockPage: ThemeSimulatorDockPage
     public var naviMode: Bool
     public var settingsCategory: Int
     public var settingsRowInCategory: Int
     public var settingsEditing: Bool
-    // 音乐与音量
     public var musicPlaying: Bool
     public var musicProgressSeconds: Double
     public var volumePercent: Double
-    // 动画
     public var animationPlaying: Bool
-    // 胎压 / 胎温
     public var tpmsHasData: Bool
     public var frontTirePressureBar: Double
     public var rearTirePressureBar: Double
@@ -568,8 +541,6 @@ public struct SimulatorCustomPresetDraft: Equatable, Sendable {
     // MARK: 套用
 
     /// 以 `base` 为基底套用表单全部字段，得到可保存的场景状态。
-    /// 表单未暴露的高级字段（settingsValues、dockCursor、activeDockEntryID、
-    /// menuPopT、volumeTrigger/volumeDirection 等）保持 `base` 原值。
     public func makeState(base: ThemeSimulatorState = .cockpitDefault) -> ThemeSimulatorState {
         var state = base
         state.speedKmh = Self.clampSpeed(speedKmh)
@@ -601,8 +572,7 @@ public struct SimulatorCustomPresetDraft: Equatable, Sendable {
         state.callElapsedSeconds = callStateValue == 2 ? Self.clampCallElapsed(callElapsedSeconds) : 0
         state.dockPage = dockPage
         state.naviMode = naviMode
-        // settings.values / dockCursor / activeDockEntryID / menuPopT /
-        // volumeTrigger / volumeDirection / dockEntries 等均沿用 base。
+        // settings.values / dockCursor / activeDockEntryID / menuPopT /volumeTrigger / volumeDirection / dockEntries 等均沿…
         state.settings = ThemeSimulatorSettingsState(category: settingsCategory,
                                                     rowInCategory: settingsRowInCategory,
                                                     editing: settingsEditing,
@@ -656,8 +626,7 @@ public enum SimulatorPresetCodec {
     }
 }
 
-/// 预设持久化：内置预设始终存在且不可删除/重命名；用户预设保存到
-/// Application Support/MiOSFlasher/simulator-presets.json。
+/// 预设持久化：内置预设始终存在且不可删除/重命名；用户预设保存到Application Support/MiOSFlasher/simulator-presets.json。
 public struct SimulatorPresetStore {
     public static let fileName = "simulator-presets.json"
 
@@ -784,7 +753,6 @@ public struct SimulatorPresetStore {
             .appendingPathComponent(fileName)
     }
 
-    public static var builtIns: [SimulatorPreset] { builtInPresets }
 
     /// 内置预设（固定顺序）+ 已保存的用户预设；文件损坏/缺失时仍返回内置预设。
     public func load() -> [SimulatorPreset] {
@@ -812,8 +780,7 @@ public struct SimulatorPresetStore {
         return preset
     }
 
-    /// 新建自定义预设（build65）：名称必填，其余字段来自表单草稿；
-    /// 一律存为用户预设（isBuiltIn = false），返回落盘后的预设。
+    /// 新建自定义预设（build65）：名称必填，其余字段来自表单草稿；一律存为用户预设（isBuiltIn = false），返回落盘后的预设。
     @discardableResult
     public func addCustom(_ draft: SimulatorCustomPresetDraft,
                           at date: Date = Date()) throws -> SimulatorPreset {
@@ -845,8 +812,7 @@ public struct SimulatorPresetStore {
         return stored
     }
 
-    /// 原地更新自定义预设（build66）：名称与表单草稿全部字段写回用户预设，
-    /// 保留 id / createdAt，强制 isBuiltIn = false；内置预设拒绝并抛 builtInProtected。
+    /// 原地更新自定义预设（build66）：名称与表单草稿全部字段写回用户预设，保留 id / createdAt，强制 isBuiltIn = false；内置预设拒绝并抛 builtInProtected。
     @discardableResult
     public func update(id: UUID, draft: SimulatorCustomPresetDraft) throws -> SimulatorPreset {
         guard let normalized = SimulatorPreset.normalizedName(draft.name) else {
@@ -893,8 +859,7 @@ public struct SimulatorPresetStore {
         return next
     }
 
-    /// 复制为自定义预设（build66）：内置或自定义预设都可复制，新 id、新 createdAt，
-    /// 名称自动去重（「原名 副本」「原名 副本 2」…），isBuiltIn = false。
+    /// 复制为自定义预设（build66）：内置或自定义预设都可复制，新 id、新 createdAt，名称自动去重（「原名 副本」「原名 副本 2」…），isBuiltIn = false。
     @discardableResult
     public func duplicate(id: UUID, at date: Date = Date()) throws -> SimulatorPreset {
         guard let source = preset(id: id) else { throw SimulatorPresetError.notFound }
@@ -952,8 +917,7 @@ public struct SimulatorPresetStore {
         try SimulatorPresetCodec.encode(preset)
     }
 
-    /// 导入预设 JSON（单个对象或数组）；导入项一律作为用户预设保存，
-    /// 强制 `isBuiltIn = false` 并在 ID 冲突时重新生成 ID。
+    /// 导入预设 JSON（单个对象或数组）；导入项一律作为用户预设保存，强制 `isBuiltIn = false` 并在 ID 冲突时重新生成 ID。
     @discardableResult
     public func importData(_ data: Data) throws -> [SimulatorPreset] {
         let decoded = try SimulatorPresetCodec.decodeList(data)

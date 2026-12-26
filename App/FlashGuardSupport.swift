@@ -3,8 +3,7 @@ import UIKit
 import UserNotifications
 import MiOSFlasherCore
 
-/// Delivers FlashGuard completion / failure notifications. Best-effort:
-/// authorization may be denied, in which case the in-app banner still shows.
+/// Delivers FlashGuard completion / failure notifications.
 final class FlashGuardNotifier {
     static let shared = FlashGuardNotifier()
 
@@ -28,9 +27,7 @@ final class FlashGuardNotifier {
     }
 }
 
-/// Tracks battery level for FlashGuard and disables the idle timer while a
-/// guarded operation is active. iOS cannot block lock / calls; this only
-/// best-effort keeps the screen awake and reports battery state.
+/// Tracks battery level for FlashGuard and disables the idle timer while a guarded operation is active.
 @MainActor
 final class FlashGuardSystemObserver: ObservableObject {
     var onBatteryLevel: ((Double) -> Void)?
@@ -60,11 +57,6 @@ final class FlashGuardSystemObserver: ObservableObject {
     var currentBatteryPercent: Double {
         let level = UIDevice.current.batteryLevel
         return level < 0 ? -1 : Double(level) * 100.0
-    }
-
-    var isCharging: Bool {
-        let state = UIDevice.current.batteryState
-        return state == .charging || state == .full
     }
 
     private func emitBattery() {

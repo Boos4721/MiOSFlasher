@@ -19,8 +19,7 @@ public enum ThemeDockProgram {
     /// Programs that are not dock modal pages.
     public static let nonDockPrograms: Set<Int> = [boot, cockpit, leftMenu, charge, popup]
 
-    /// ABI canonical dock order documented by `NR_DOCK_CURSOR`
-    /// (0=MSG, 1=NAVI, 2=PWR, 3=MUSIC, 4=TRIP, 5=SET).
+    /// ABI canonical dock order documented by `NR_DOCK_CURSOR` (0=MSG, 1=NAVI, 2=PWR, 3=MUSIC, 4=TRIP, 5=SET).
     public static let canonicalModalOrder: [Int] = [
         modalMessage, modalNavigation, modalPower, modalMusic, modalTrip, modalSettings
     ]
@@ -79,9 +78,7 @@ public struct ThemeSimulatorDockEntry: Equatable, Sendable, Identifiable, Codabl
 
     public static let homeID = "home"
 
-    /// Home owns no NR_DOCK_CURSOR slot (-1 sentinel): selecting it only
-    /// closes the modal back to the cockpit and must never shift the
-    /// theme-reported cursor (build36 home-cursor fix).
+    /// Home owns no NR_DOCK_CURSOR slot (-1 sentinel): selecting it only closes the modal back to the cockpit and mus…
     public static func home(slot: Int = -1) -> ThemeSimulatorDockEntry {
         ThemeSimulatorDockEntry(id: homeID, kind: .home, title: "仪表", program: nil, slot: slot)
     }
@@ -115,19 +112,10 @@ public struct ThemeSimulatorDockProbeResult: Equatable, Sendable {
         self.hasCallPopupPage = hasCallPopupPage
     }
 
-    public var modalEntries: [ThemeSimulatorDockEntry] {
-        entries.filter { !$0.isHome }
-    }
 }
 
 public enum ThemeSimulatorDockProbe {
-    /// Build dock entries from a theme package probe.
-    ///
-    /// - `programs`: program IDs present in the NTM program table.
-    /// - `flags`: NTM header flags.
-    /// - `probedOrder`: modal program IDs in the theme's own dock slot order,
-    ///   optionally discovered from package dock label draws (`[]` = unknown).
-    /// - `labels`: optional Chinese dock labels discovered from the package.
+    /// Build dock entries from a theme package probe.- `programs`: program IDs present in the NTM program table.- `fl…
     public static func probe(programs: Set<Int>,
                              flags: UInt32,
                              probedOrder: [Int] = [],
@@ -211,17 +199,14 @@ extension ThemeSimulatorState {
         dockCursor = dockEntries.firstIndex { !$0.isHome } ?? 0
     }
 
-    /// NR_DOCK_CURSOR value reported to the theme: the open page slot,
-    /// else the modal cursor slot. The home entry never contributes a slot,
-    /// so returning to the cockpit cannot shift the cursor onto another page.
+    /// NR_DOCK_CURSOR value reported to the theme: the open page slot,else the modal cursor slot.
     public var reportedDockSlot: Int {
         if let active = activeDockEntry, !active.isHome { return active.slot }
         if let cursor = dockCursorEntry, !cursor.isHome { return cursor.slot }
         return dockEntries.first { !$0.isHome }?.slot ?? 0
     }
 
-    /// Move the dock cursor with wrap-around over modal entries only;
-    /// the wheel never lands on the home entry.
+    /// Move the dock cursor with wrap-around over modal entries only;the wheel never lands on the home entry.
     public mutating func moveDockCursor(by delta: Int) {
         let modalIndices = dockEntries.indices.filter { !dockEntries[$0].isHome }
         guard !modalIndices.isEmpty else { return }
@@ -251,9 +236,7 @@ extension ThemeSimulatorState {
         return true
     }
 
-    /// Return to the cockpit/home entry. The modal cursor is preserved:
-    /// home owns no cursor slot, so the theme cursor stays on the last
-    /// modal entry instead of jumping to another page.
+    /// Return to the cockpit/home entry.
     public mutating func returnToCockpit() {
         activeDockEntryID = nil
         dockPage = .home

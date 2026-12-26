@@ -2,12 +2,6 @@ import Foundation
 import MiOSFlasherCore
 
 /// 应用内更新检查与下载（build31，参照 NinebotDebug 的 RemoteConfigurationService / AssetDownload）。
-///
-/// 检查顺序：GitHub Releases API 直连 → API 经可代理线路（gh-proxy.com / cdn.gh-proxy.org）
-/// → `releases/latest` 重定向解析 tag（避开 API 限流，按命名约定构造资产地址）。
-/// 下载顺序：用户在设置中选择的线路优先，其余线路按定义顺序兜底，全部失败才报错。
-/// 下载完成后校验 SHA-256（发布带 digest 时必须一致；否则记录并展示实际哈希），
-/// 保存到 Documents/Updates，绝不自动安装（iOS 不允许）。
 @MainActor
 extension AppModel {
     nonisolated static let appUpdateTag = "[更新]"
@@ -35,15 +29,13 @@ extension AppModel {
 
     // MARK: - Check
 
-    /// 启动时自动检查：每次启动都检查（已移除 24 小时节流），
-    /// 仅受「自动检查更新」开关控制；手动检查不受限制。
+    /// 启动时自动检查：每次启动都检查（已移除 24 小时节流），仅受「自动检查更新」开关控制；手动检查不受限制。
     func autoCheckAppUpdateIfNeeded() {
         #if DEBUG
         if ProcessInfo.processInfo.environment["MIOS_UI_DEMO"] == "1" { return }
         #endif
         guard appUpdateState != .checking else { return }
         // 强制更新检查不受「自动检查更新」开关控制：关掉自动检查也不能绕过最低版本。
-        // 开关关闭时只弹强制更新，普通更新提示保持静默。
         log("\(Self.appUpdateTag) 启动自动检查更新（每次启动，含强制更新检查）")
         Task { await checkForAppUpdate(manual: false) }
     }
@@ -56,7 +48,6 @@ extension AppModel {
                                                         preferredRoute: appUpdateRoute)
         switch outcome {
         case .success(let info):
-            // 记录上次成功检查时间（用于界面展示）；每次启动仍会重新检查。
             appUpdateStore.markChecked()
             appUpdateLastCheckAt = appUpdateStore.lastCheckAt
             appUpdateStore.saveCache(info)
@@ -91,7 +82,6 @@ extension AppModel {
                 let forced = cached.isForceUpdate(currentBuild: AppModel.appBuild, currentVersion: AppModel.appVersion)
                 appUpdateState = .cached(cached, forced: forced)
                 log("[WARN] \(Self.appUpdateTag) 检查失败（\(message)），使用缓存版本 \(cached.displayVersion)")
-                // 缓存命中强制更新时离线也要弹（不可关闭），不走自动失败静默。
                 if forced || LaunchUpdatePolicy.shouldSurfaceFailure(manual: manual) {
                     presentAppUpdatePromptIfNeeded(info: cached,
                                                    policy: appUpdateStore.promptPolicy(for: cached, currentBuild: AppModel.appBuild, currentVersion: AppModel.appVersion),
@@ -143,7 +133,6 @@ extension AppModel {
 
     func dismissAppUpdatePrompt(ignore: Bool) {
         guard let prompt = appUpdatePrompt else { return }
-        // 强制更新弹窗不可关闭：只能下载更新或打开 Release 页，更新后自然消失。
         guard !prompt.forced else {
             log("\(Self.appUpdateTag) 强制更新弹窗不可关闭（最低版本 \(prompt.info.minimumVersionDisplay)）")
             return
@@ -293,7 +282,6 @@ extension AppModel {
             appUpdateState = .available(optionalInfo, forced: false)
             appUpdatePrompt = AppUpdatePromptRequest(info: optionalInfo, forced: false)
         case "launch_update_prompt":
-            // 启动自动检查命中新版本的演示状态（与 update_available 相同，但标注「启动自动检查」）。
             appUpdateState = .available(optionalInfo, forced: false)
             appUpdatePrompt = AppUpdatePromptRequest(info: optionalInfo, forced: false, automatic: true)
         case "update_force":
@@ -394,11 +382,7 @@ enum AppUpdateDownloadState: Equatable {
 // MARK: - Checker
 
 enum AppUpdateChecker {
-    /// 检查顺序：
-    /// 1. 解析最新 release tag：GitHub API 直连 → 代理 API → releases/latest 重定向；
-    /// 2. 优先通过下载线路（与 IPA 相同回退顺序）拉取 `<tag>/update.json` 清单，
-    ///    清单有效且匹配 tag 时优先于 API（提供两个 IPA 的 SHA-256）；
-    /// 3. 清单缺失/解析失败/不匹配 → 回退 GitHub API 结果（digest 可缺省）。
+    /// 检查顺序：GitHub API 直连 → 代理线路 → latest 重定向。
     static func fetchLatest(session: URLSession,
                             preferredRoute: AppDownloadRoute = .default,
                             timeout: TimeInterval = 10) async -> AppUpdateFetchOutcome {

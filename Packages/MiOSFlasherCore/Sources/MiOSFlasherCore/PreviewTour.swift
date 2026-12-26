@@ -54,8 +54,7 @@ public enum PreviewTourScene: Int, CaseIterable, Equatable, Sendable {
         }
     }
 
-    /// 每幕时长：倒车幕延长到 4s 以容纳 0.6s 静止 + 挂 R + 蠕行 + 刹停；
-    /// 其余场景 3s。
+    /// 每幕时长：倒车幕延长到 4s 以容纳 0.6s 静止 + 挂 R + 蠕行 + 刹停；其余场景 3s。
     public var duration: Double {
         switch self {
         case .boot: return 3.4        // 容纳完整开机动画（含 RACE 停顿）再交接
@@ -120,9 +119,7 @@ public enum PreviewTourStatus: Equatable, Sendable {
     public var isPaused: Bool { self == .paused || self == .pausedByInteraction }
 }
 
-/// Pure, timer-free state machine that emits telemetry snapshots for the
-/// scripted preview tour. The App layer drives `tick(dt:)` at ~10 Hz and
-/// applies the returned `ThemeSimulatorState` through `ThemeSimulatorBridge`.
+/// Pure, timer-free state machine that emits telemetry snapshots for the scripted preview tour.
 public struct PreviewTour: Equatable, Sendable {
     public static let tickInterval: Double = 0.1
     public static let callContact = "驾驶员 (138****8888)"
@@ -137,8 +134,7 @@ public struct PreviewTour: Equatable, Sendable {
     ]
 
     public let baseState: ThemeSimulatorState
-    /// Tour steps: legacy fixed 17 scenes without a probed dock, or fixed
-    /// scenes + the loaded theme's probed dock page sequence.
+    /// Tour steps: legacy fixed 17 scenes without a probed dock, or fixed scenes + the loaded theme's probed dock pag…
     public let steps: [PreviewTourStep]
     public private(set) var status: PreviewTourStatus
     public private(set) var sceneIndex: Int
@@ -167,17 +163,6 @@ public struct PreviewTour: Equatable, Sendable {
 
     public var currentScene: PreviewTourScene? {
         currentStep?.scene
-    }
-
-    public var currentStepTitle: String {
-        guard status.isActive, sceneIndex < steps.count else { return "" }
-        return steps[sceneIndex].title
-    }
-
-    public var sceneProgress: Double {
-        guard status.isActive, sceneIndex < steps.count else { return 0 }
-        let duration = steps[sceneIndex].duration
-        return Swift.min(1, Swift.max(0, sceneElapsed / duration))
     }
 
     /// Telemetry snapshot for the current scene/time, nil in manual mode.
@@ -290,10 +275,7 @@ public struct PreviewTour: Equatable, Sendable {
 
     public static func buildSteps(baseState: ThemeSimulatorState) -> [PreviewTourStep] {
         guard !baseState.dockEntries.isEmpty else {
-            // Legacy fixed sequence without a probed dock. The standalone
-            // phone page is intentionally absent: incoming-call + in-call
-            // scenes already cover the call UI, so a separate phone page
-            // would repeat the same content.
+            // Legacy fixed sequence without a probed dock.
             return PreviewTourScene.allCases.filter { $0 != .phonePage }.map {
                 PreviewTourStep(kind: .fixed($0), title: $0.title, duration: $0.duration)
             }
@@ -317,11 +299,7 @@ public struct PreviewTour: Equatable, Sendable {
         steps.append(fixed(.overheatAlert))
         steps.append(fixed(.faultAlert))
         steps.append(fixed(.noticeAlert))
-        // Dock pages come from the probed theme entries (navigation,
-        // messages, music, settings, battery, trip, custom) — each page
-        // appears exactly once here; the fixed narrative scenes above do
-        // not repeat them, and there is no separate phone page (the
-        // ringing + in-call scenes already cover the call UI).
+        // Dock pages come from the probed theme entries (navigation,messages, music, settings, battery, trip, custom)…
         for entry in baseState.dockEntries where !entry.isHome && entry.kind != .phone {
             steps.append(PreviewTourStep(kind: .dock(entry),
                                          title: dockStepTitle(entry),
@@ -349,8 +327,7 @@ public struct PreviewTour: Equatable, Sendable {
     private func snapshot() -> ThemeSimulatorState {
         var state = baseState
         state.charging = false
-        // 回收默认关，只在减速幕（换挡尾段 / 回驾驶舱）按脚本打开，
-        // 演示视频里能看到负功率与负电流，不污染其它幕。
+        // 回收默认关，只在减速幕（换挡尾段 / 回驾驶舱）按脚本打开，演示视频里能看到负功率与负电流，不污染其它幕。
         state.regenActive = false
         state.regenLevel = 0.6
         state.turnLeft = false
@@ -395,13 +372,11 @@ public struct PreviewTour: Equatable, Sendable {
         switch scene {
         case .boot:
             // 开机动画由 VM 的 PROG_BOOT 按真实 2.80s 时序播放，随后自动交接驾驶舱。
-            // 开机期间 READY 未点亮（P 档），巡航幕开头再点亮 READY 后起步。
             state.gear = .p
             state.readyOverride = false
             state.speedKmh = 0
         case .cruise:
-            // 开机 → READY 点亮 → 巡航：前 0.9s 停在 P 档 READY 熄灭，
-            // 随后 READY 点亮、挂 D 起步，车速曲线压缩到剩余时长（终点仍 88）。
+            // 开机 → READY 点亮 → 巡航：前 0.9s 停在 P 档 READY 熄灭，随后 READY 点亮、挂 D 起步，车速曲线压缩到剩余时长（终点仍 88）。
             if t < 0.9 {
                 state.gear = .p
                 state.readyOverride = false
@@ -419,8 +394,7 @@ public struct PreviewTour: Equatable, Sendable {
             state.gear = info.gear
             state.speedKmh = info.speed
             if t >= 2.0 {
-                // 换挡尾段 104→0 减速：动能回收渐入（0.25s 淡入避免功率跳变），
-                // 低速时桥接层自动衰减，刹停不残留负功率。
+                // 换挡尾段 104→0 减速：动能回收渐入（0.25s 淡入避免功率跳变），低速时桥接层自动衰减，刹停不残留负功率。
                 state.regenActive = true
                 state.regenLevel = (baseState.regenActive ? Swift.max(baseState.regenLevel, 0.85) : 0.85) * Swift.min(1, (t - 2.0) / 0.25)
             }
@@ -472,7 +446,6 @@ public struct PreviewTour: Equatable, Sendable {
             state.gear = .d
             state.speedKmh = 42
             if t >= 1.5 {
-                // 无 TPMS 数据：主题应自动隐藏胎压格（随后胎压报警幕再展示低压）。
                 state.tpmsHasData = false
             }
         case .tireAlert:
@@ -482,7 +455,6 @@ public struct PreviewTour: Equatable, Sendable {
         case .overheatAlert:
             state.gear = .d
             state.speedKmh = 42
-            // 前半电池高温、后半电机过热：两类高温弹窗各展示一次。
             state.activeNotifications = t < 1.25 ? [.batteryOverheat] : [.motorOverheat]
         case .faultAlert:
             state.gear = .d
@@ -527,7 +499,6 @@ public struct PreviewTour: Equatable, Sendable {
             state.musicProgressSeconds = Swift.min(duration,
                                                    baseState.musicProgressSeconds + 24 * (t / scene.duration))
         case .batteryPage:
-            // 电量页仅展示电量信息，不置 charging（行驶中不可充电）。
             state.gear = .d
             state.speedKmh = 42
             state.dockPage = .battery
@@ -567,8 +538,7 @@ public struct PreviewTour: Equatable, Sendable {
             if t < 1.5 {
                 state.speedKmh = 42
             } else {
-                // 回驾驶舱减速段即回收展示：42→0 减速时回收渐入，
-                // 低速自动衰减，演示视频结尾能看清负功率收尾。
+                // 回驾驶舱减速段即回收展示：42→0 减速时回收渐入，低速自动衰减，演示视频结尾能看清负功率收尾。
                 state.speedKmh = 42 * Swift.max(0, 1 - (t - 1.5))
                 state.regenActive = true
                 state.regenLevel = (baseState.regenActive ? Swift.max(baseState.regenLevel, 0.75) : 0.75) * Swift.min(1, (t - 1.5) / 0.25)
@@ -638,9 +608,7 @@ public struct PreviewTour: Equatable, Sendable {
 
     /// 换挡幕：A → E → C → F → D → S → X1 → X2，速度 94 → 104，尾部 1s 减速到 0 并回到 D。
     private func gearScene(_ t: Double) -> (gear: ThemeSimulatorGear, speed: Double) {
-        // Gear progression A→E→C→F→D→S→X1→X2 (C/F are the MMAX2
-        // coast/furious gears on firmware IDs 3/4), then decelerate in D
-        // so the reverse scene starts from a standstill.
+        // Gear progression A→E→C→F→D→S→X1→X2 (C/F are the MMAX2 coast/furious gears on firmware IDs 3/4), then decelerat…
         let bounds: [(end: Double, gear: ThemeSimulatorGear, from: Double, to: Double)] = [
             (0.25, .a, 94, 95),
             (0.50, .e, 95, 97),

@@ -1,20 +1,6 @@
 import Foundation
 
 /// W4 输入注入：把「滚轮上/下、确认、返回」等车把按键事件注入主题 VM 输入路径。
-///
-/// NTM 主题字节码本身没有专用按键寄存器；宿主通过 (1) 事件计数寄存器
-/// `EXT_INPUT_*`（新增）与 (2) 既有语义寄存器（设置行/编辑、来电接通/挂断、
-/// 音量脉冲、DOCK 光标）把按键落到主题上。App 端把事件翻译成这两部分：
-///   - 设置页：滚轮上/下移动行，编辑中调整当前行数值，确认切换编辑态，
-///     返回退出编辑/回到仪表；
-///   - 来电响铃（EXT285=1）：滚轮下接听 → 通话中；滚轮上拒接 → 空闲；
-///   - 通话中（EXT285=2）：确认挂断 → 空闲；滚轮上/下调音量（EXT137 HUD）；
-///   - 音乐页：滚轮上/下切歌（进度回退/前进 15 秒），确认播放/暂停；
-///   - 主题探测底栏（`dockEntries`）：滚轮上/下移动底栏光标（循环），
-///     确认打开光标所在页面，返回回到仪表；画布左右滑动复用同一路径
-///     （滑动 = 滚轮事件移动光标，松手 = 确认事件打开页面）；
-///   - 无探测底栏（旧状态）：确认打开设置页，返回回仪表；
-///   - 声音/电量页滚轮上/下同样发音量脉冲（与主题音量 HUD 一致）。
 public enum SimulatorInputEvent: String, CaseIterable, Codable, Sendable, Identifiable {
     case wheelUp = "wheel_up"
     case wheelDown = "wheel_down"
@@ -41,8 +27,7 @@ public enum SimulatorInputEvent: String, CaseIterable, Codable, Sendable, Identi
         }
     }
 
-    /// Event codes written into the VM's `opts.input` table so themes can also
-    /// read them via EXT_INPUT_EVENT / EXT_INPUT_COUNT / EXT_INPUT_LAST.
+    /// Event codes written into the VM's `opts.input` table so themes can also read them via EXT_INPUT_EVENT / EXT_IN…
     public var code: Int {
         switch self {
         case .wheelUp: return 1
@@ -53,8 +38,7 @@ public enum SimulatorInputEvent: String, CaseIterable, Codable, Sendable, Identi
     }
 }
 
-/// Outcome of injecting one key event: the new simulator state plus what the
-/// host did (for UI feedback / log).
+/// Outcome of injecting one key event: the new simulator state plus what the host did (for UI feedback / log).
 public struct SimulatorInputOutcome: Equatable, Sendable {
     public let state: ThemeSimulatorState
     public let handled: Bool
@@ -69,8 +53,7 @@ public struct SimulatorInputOutcome: Equatable, Sendable {
 
 /// Pure input -> state translation (host-side key semantics).
 public enum SimulatorInputInjector {
-    /// Canvas horizontal swipe → wheel event used for dock cursor movement.
-    /// Swipe left (direction < 0) = next entry (wheel down); swipe right = previous.
+    /// Canvas horizontal swipe → wheel event used for dock cursor movement.Swipe left (direction < 0) = next entry (w…
     public static func dockSwipeEvent(direction: Int) -> SimulatorInputEvent {
         direction > 0 ? .wheelUp : .wheelDown
     }
@@ -92,7 +75,6 @@ public enum SimulatorInputInjector {
         let page = state.effectiveDockPage
         let contact = state.callContact.isEmpty ? PreviewTour.callContact : state.callContact
 
-        // 1) Call popup semantics take priority (mirrors EVA MAGI hints).
         if state.callState == 1 || (page == .phone && state.callState == 1) {
             switch event {
             case .wheelDown:
@@ -134,7 +116,6 @@ public enum SimulatorInputInjector {
             }
         }
 
-        // 2) Settings page semantics.
         if page == .settings {
             switch event {
             case .wheelUp:
@@ -164,12 +145,10 @@ public enum SimulatorInputInjector {
                 let title = state.settings.currentDefinition?.title ?? "第 \(row + 1) 行"
                 if state.settings.currentOptionCount > 1 {
                     state.settings.toggleEditing()
-                    // Confirm entering edit is the EXT_SET_EDIT rising edge
-                    // themes piggyback on (e.g. accent stepping).
+                    // Confirm entering edit is the EXT_SET_EDIT rising edge themes piggyback on (e.g.
                     state.sendSettingsEditPulse()
                     return SimulatorInputOutcome(state: state, handled: true, actionSummary: "进入编辑：\(title)")
                 }
-                // Single-option action row: pulse one cycle.
                 state.cycleCurrentSettingsValue(by: 1)
                 return SimulatorInputOutcome(state: state, handled: true, actionSummary: "执行：\(title)")
             case .back:
@@ -182,7 +161,6 @@ public enum SimulatorInputInjector {
             }
         }
 
-        // 3) Music page semantics.
         if page == .music {
             switch event {
             case .confirm:
@@ -201,7 +179,6 @@ public enum SimulatorInputInjector {
             }
         }
 
-        // 4) Probed theme dock semantics (single input path for dock + key panel).
         if !state.dockEntries.isEmpty {
             switch event {
             case .wheelUp:
@@ -230,7 +207,6 @@ public enum SimulatorInputInjector {
             }
         }
 
-        // 5) Legacy generic page semantics (no probed dock entries yet).
         switch event {
         case .confirm:
             if page == .home {

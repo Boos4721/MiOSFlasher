@@ -19,13 +19,11 @@ struct Palette {
     /// 色调 B（辅色 · NERV 青）：深色 #22D3EE；浅色加深至 #0A6B84，保证浅底文字对比度 ≥4.5:1。
     static let toneB = adaptive(light: UIColor(hex: 0x0A6B84), dark: UIColor(hex: 0x22D3EE))
 
-    // 三套内置主题识别色（仅用于主题卡片图标）
     static let xiaomi = adaptive(light: UIColor(hex: 0xC2410C), dark: UIColor(hex: 0xFF6900))
     static let eva = adaptive(light: UIColor(hex: 0xB45309), dark: UIColor(hex: 0xFF991F))
     static let bmw = adaptive(light: UIColor(hex: 0x1A5FB4), dark: UIColor(hex: 0x4DA3FF))
     static let ktm = adaptive(light: UIColor(hex: 0xB83A12), dark: UIColor(hex: 0xFF6129))
 
-    // 表面与分隔
     static let bg = adaptive(light: UIColor(hex: 0xF3F5FA),
                              dark: UIColor(red: 0.043, green: 0.055, blue: 0.078, alpha: 1))
     static let surface = adaptive(light: UIColor(hex: 0xFFFFFF),
@@ -34,16 +32,12 @@ struct Palette {
                                        dark: UIColor(red: 0.055, green: 0.071, blue: 0.102, alpha: 1))
     static let border = adaptive(light: UIColor(hex: 0x0F172A, alpha: 0.14),
                                  dark: UIColor(white: 1, alpha: 0.09))
-    static let dividerLine = adaptive(light: UIColor(hex: 0x0F172A, alpha: 0.10),
-                                      dark: UIColor(white: 1, alpha: 0.07))
 
-    // 文字
     static let text = adaptive(light: UIColor(hex: 0x0F172A), dark: UIColor(white: 0.93, alpha: 1))
     static let textSecondary = adaptive(light: UIColor(hex: 0x475467), dark: UIColor(white: 0.68, alpha: 1))
     static let muted = adaptive(light: UIColor(hex: 0x5A6879), dark: UIColor(white: 0.55, alpha: 1))
 
-    // 语义色
-    /// 兼容别名：信息/扫描态沿用双色系统的色调 B（NERV 青）。
+    /// 语义色兼容别名：信息/扫描态沿用双色系统的色调 B（NERV 青）。
     static let blue = Palette.toneB
     static let green = adaptive(light: UIColor(hex: 0x0D7138),
                                 dark: UIColor(red: 0.30, green: 0.85, blue: 0.55, alpha: 1))
@@ -52,12 +46,10 @@ struct Palette {
     static let red = adaptive(light: UIColor(hex: 0xC42222),
                               dark: UIColor(red: 1.0, green: 0.36, blue: 0.36, alpha: 1))
 
-    // 实心强调色上的前景 / 遮罩 / 阴影
     static let onFill = adaptive(light: UIColor(hex: 0xFFFFFF), dark: UIColor(white: 0, alpha: 0.86))
     static let scrim = adaptive(light: UIColor(white: 0, alpha: 0.36), dark: UIColor(white: 0, alpha: 0.58))
     static let cardShadow = adaptive(light: UIColor(white: 0, alpha: 0.10), dark: .clear)
 
-    // 旧别名（保持兼容）
     static let background = adaptive(light: UIColor(hex: 0xF3F5FA),
                                      dark: UIColor(red: 0.05, green: 0.06, blue: 0.08, alpha: 1))
     static let card = adaptive(light: UIColor(hex: 0xFFFFFF),
@@ -189,7 +181,6 @@ struct DualToneMark: View {
 
 enum Layout {
     /// 悬浮 TabBar（iOS 26 胶囊）底部占用高度 + 呼吸间距。
-    /// 滚动内容底部必须预留此余量，否则滚到底时最后一行会被 TabBar 压住。
     static let tabBarClearance: CGFloat = 56
     static let screenPadding: CGFloat = 16
     static let cardPadding: CGFloat = 16
@@ -197,7 +188,6 @@ enum Layout {
     static let slotRadius: CGFloat = 16
     static let innerRadius: CGFloat = 12
     static let sectionSpacing: CGFloat = 16
-    static let itemSpacing: CGFloat = 10
     static let controlSpacing: CGFloat = 8
 }
 
@@ -212,8 +202,7 @@ enum FileSizeText {
 
 // MARK: - Button styles
 
-/// 全界面统一触感反馈（build51）：点按/切换/成功/警告都有对应震动，
-/// 系统「触感反馈」关闭时自动无感，不需要额外开关。
+/// 全界面统一触感反馈（build51）：点按/切换/成功/警告都有对应震动，系统「触感反馈」关闭时自动无感，不需要额外开关。
 enum Haptics {
     static func selection() { UISelectionFeedbackGenerator().selectionChanged() }
     static func light() { UIImpactFeedbackGenerator(style: .light).impactOccurred() }
@@ -224,7 +213,6 @@ enum Haptics {
 }
 
 /// 全界面统一按压反馈：轻微缩放 + 变淡，松手弹簧回弹。
-/// AppButton / QuickActionTile / 主题卡 / 模拟器按钮共用，按下手感一致。
 struct PressableButtonStyle: ButtonStyle {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -860,8 +848,7 @@ extension View {
         modifier(CardListRowModifier(top: top, bottom: bottom))
     }
 
-    /// ScrollView+VStack 版 cardRow：等价 List 行内边距，但不走 List 高度估算
-    /// （旧 iOS 上 List 变高行回滚时高度重算，表现为往上滑滑不完）。
+    /// ScrollView+VStack 版 cardRow：等价 List 行内边距，但不走 List 高度估算（旧 iOS 上 List 变高行回滚时高度重算，表现为往上滑滑不完）。
     func cardStackRow(top: CGFloat = 5, bottom: CGFloat = 5) -> some View {
         padding(.top, top)
             .padding(.bottom, bottom)
@@ -869,14 +856,6 @@ extension View {
             .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    @ViewBuilder
-    func transparentListBackground() -> some View {
-        if #available(iOS 16.0, *) {
-            scrollContentBackground(.hidden)
-        } else {
-            onAppear { UITableView.appearance().backgroundColor = .clear }
-        }
-    }
 }
 
 // MARK: - Local files
@@ -1013,12 +992,5 @@ struct LocalFileList: View {
                 }
             }
         }
-    }
-}
-
-/// Author signature in a single plain color (no two-tone split).
-struct SignatureText: View {
-    var body: some View {
-        Text("Boos4721").foregroundColor(Palette.textSecondary)
     }
 }

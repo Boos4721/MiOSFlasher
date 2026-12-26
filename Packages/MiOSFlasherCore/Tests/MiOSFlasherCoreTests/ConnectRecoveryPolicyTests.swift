@@ -71,7 +71,6 @@ final class ConnectRecoveryPolicyTests: XCTestCase {
     // MARK: - 场景模拟（与 VehicleSession 相同的状态机走向）
 
     /// 模拟连接状态机：attempt 建连 → 失败按策略决策 → 重发现 → 重试。
-    /// 返回最终结果与走过的阶段序列，用于断言两类真机场景。
     private enum SimOutcome: Equatable {
         case connected(attempt: Int)
         case failedNotFound

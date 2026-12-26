@@ -32,18 +32,6 @@ struct ThemeSimulatorScreen: View {
     @State private var tourTicker = Timer.publish(every: PreviewTour.tickInterval, on: .main, in: .common).autoconnect()
     @State private var popAnimating = false
     @Environment(\.verticalSizeClass) private var verticalSizeClass
-    // F6 replay / W1 live co-pilot
-    @State private var replayClock: TelemetryReplayClock?
-    @State private var replayTicker = Timer.publish(every: 0.05, on: .main, in: .common).autoconnect()
-    @State private var replayActive = false
-    @State private var liveSample: TelemetrySample?
-    @State private var liveTicker = Timer.publish(every: 0.1, on: .main, in: .common).autoconnect()
-    @State private var replayLastTick: Date?
-    /// Cached sorted samples for the active replay (avoids re-sorting every tick/scrub).
-    @State private var replaySortedSamples: [TelemetrySample] = []
-    /// Live co-pilot: no fresh telemetry sample for > 2 s (or never sampled).
-    @State private var liveStale = false
-    // F10 gesture driving
     @State private var gestureController = SimulatorGestureController()
     @State private var gestureLastWrittenSpeed: Double = UIDemo.simulatorInitialState.speedKmh
     @AppStorage("simulatorGestureHintDismissed") private var gestureHintDismissed = false
@@ -70,7 +58,6 @@ struct ThemeSimulatorScreen: View {
     @State private var compareErrorB: String?
     @State private var showComparePicker = false
     @State private var shareAsset: ThemeShareAsset?
-    // 场景预设
     private let presetStore = SimulatorPresetStore()
     @State private var presets: [SimulatorPreset] = []
     @State private var appliedPresetID: UUID?
@@ -101,9 +88,6 @@ struct ThemeSimulatorScreen: View {
                                 canvasPane
                                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                                 gestureHintLine
-                                if replayActive, let clock = replayClock {
-                                    replayControlBar(clock)
-                                }
                                 if tour.status.isActive {
                                     tourControlBar
                                 }
@@ -125,11 +109,6 @@ struct ThemeSimulatorScreen: View {
                             gestureHintLine
                                 .padding(.horizontal, Layout.screenPadding)
                                 .padding(.top, 6)
-                            if replayActive, let clock = replayClock {
-                                replayControlBar(clock)
-                                    .padding(.horizontal, Layout.screenPadding)
-                                    .padding(.top, 8)
-                            }
                             if tour.status.isActive {
                                 tourControlBar
                                     .padding(.horizontal, Layout.screenPadding)
@@ -183,47 +162,37 @@ struct ThemeSimulatorScreen: View {
                }) {
                 applyPreset(preset, announce: false)
             }
-            let manualOpen = !request.autoPlayTour && request.replayRecording == nil && !request.liveCoPilot
+            let manualOpen = !request.autoPlayTour
             if manualOpen && !UIDemo.simulatorSkipsAutoBoot {
-                // 主题载入后自动播放 PROG_BOOT：先把开机请求令牌送入首个状态。
                 state.bootRequest += 1
             }
             engine.apply(state)
 
             loadRequestTheme()
             applyCompareRequest()
-            startReplayOrLive()
-        }
-        .onDisappear {
-            if replayActive || request.liveCoPilot {
-                stopReplayOrLive()
-            }
         }
         .onChange(of: state) { newState in
-            // A state change that does not match the tour snapshot came from
-            // the manual controls: pause the tour and hand control back.
+            // A state change that does not match the tour snapshot came from the manual controls: pause the tour and hand co…
             if tour.status == .playing, newState != tour.currentState {
                 tour.pauseForInteraction()
             }
-            // Sliders stay authoritative: a speed change not written by the
-            // gesture controller resyncs its target/speed.
+            // Sliders stay authoritative: a speed change not written by the gesture controller resyncs its target/speed.
             if abs(newState.speedKmh - gestureLastWrittenSpeed) > 0.01 {
                 gestureController.syncFromManualSpeed(newState.speedKmh)
                 gestureLastWrittenSpeed = newState.speedKmh
             }
             if abs(newState.musicProgressSeconds - musicClock.progress) > 0.03,
-               tour.status != .playing, !replayActive {
+               tour.status != .playing {
                 musicClock.seek(to: newState.musicProgressSeconds)
                 musicClock.setPlaying(newState.musicPlaying)
                 musicLastTick = Date()
             }
-            if newState.musicPlaying != musicClock.isPlaying, tour.status != .playing, !replayActive {
+            if newState.musicPlaying != musicClock.isPlaying, tour.status != .playing {
                 musicClock.setPlaying(newState.musicPlaying)
             }
             applyToEngines(newState)
             if newState.inputEvent != 0 {
-                // One-shot pulse: clear the event after it has been pushed so the
-                // VM receives it once; count/last persist for theme authors.
+                // One-shot pulse: clear the event after it has been pushed so the VM receives it once; count/last persist for th…
                 DispatchQueue.main.async {
                     if state.inputEvent != 0 { state.inputEvent = 0 }
                 }
@@ -232,24 +201,12 @@ struct ThemeSimulatorScreen: View {
         .onReceive(tourTicker) { _ in
             if tour.status == .playing {
                 advanceTour()
-            } else if !replayActive {
+            } else {
                 tickDockPop()
             }
             tickGestureSmoothing()
             tickMusicClock()
             tickDayNight()
-        }
-        .onReceive(replayTicker) { _ in
-            tickReplay()
-            tickLiveStale()
-        }
-        .onReceive(liveTicker) { _ in
-            if liveSample != model.telemetryPipeline.latestSample {
-                liveSample = model.telemetryPipeline.latestSample
-            }
-            if request.liveCoPilot, let sample = liveSample {
-                applyLiveSample(sample)
-            }
         }
         .onReceive(compareTicker) { _ in
             tickComparePerformance()
@@ -318,7 +275,7 @@ struct ThemeSimulatorScreen: View {
 
     @ViewBuilder
     private var gestureHintLine: some View {
-        if !gestureHintDismissed && !request.liveCoPilot {
+        if !gestureHintDismissed {
             HStack(spacing: 6) {
                 Image(systemName: "hand.draw.fill")
                     .font(.caption2.weight(.semibold))
@@ -349,7 +306,6 @@ struct ThemeSimulatorScreen: View {
     }
 
     private func handleGestureVerticalDrag(dyPoints: Double, canvasWidth: CGFloat) {
-        // Scale drag relative to the rendered canvas width so phone sizes feel consistent.
         let scale = Double(max(canvasWidth, 1)) / Double(ThemeSimulatorEngine.canvasWidth)
         gestureController.syncFromManualSpeed(state.speedKmh)
         gestureController.applyVerticalDrag(dyPoints: dyPoints / max(scale, 0.25),
@@ -359,11 +315,9 @@ struct ThemeSimulatorScreen: View {
         }
     }
 
-    /// 画布左右滑动复用同一输入注入路径：滑动方向发送滚轮上/下移动底栏光标，
-    /// 松手发送确认事件打开当前光标页面（不另建平行逻辑）。
+    /// 画布左右滑动复用同一输入注入路径：滑动方向发送滚轮上/下移动底栏光标，松手发送确认事件打开当前光标页面（不另建平行逻辑）。
     private func handleGestureSwipe(direction: Int) {
-        // Swipe left (direction < 0) → next dock entry (wheel down);
-        // swipe right (direction > 0) → previous dock entry (wheel up).
+        // Swipe left (direction < 0) → next dock entry (wheel down);swipe right (direction > 0) → previous dock entry (w…
         injectInput(SimulatorInputInjector.dockSwipeEvent(direction: direction))
     }
 
@@ -380,7 +334,6 @@ struct ThemeSimulatorScreen: View {
     }
 
     private func tickGestureSmoothing() {
-        guard !replayActive else { return }
         guard !gestureController.isSettled else { return }
         let wasActive = tour.status == .playing
         if wasActive { tour.pauseForInteraction() }
@@ -389,8 +342,7 @@ struct ThemeSimulatorScreen: View {
         if abs(newSpeed - state.speedKmh) > 0.001 {
             gestureLastWrittenSpeed = newSpeed
             state.speedKmh = newSpeed
-            // 手势刹车（下滑减速）自动动能回收，加速或停稳自动关闭；
-            // 手动开关在手势静止时不受影响（上方 isSettled 已返回）。
+            // 手势刹车（下滑减速）自动动能回收，加速或停稳自动关闭；手动开关在手势静止时不受影响（上方 isSettled 已返回）。
             if newSpeed < oldSpeed - 0.001 {
                 switch state.gear {
                 case .a, .e, .c, .d, .f, .s: state.regenActive = true
@@ -403,171 +355,6 @@ struct ThemeSimulatorScreen: View {
                 state.regenActive = false
             }
         }
-    }
-
-    // MARK: Replay / live co-pilot (F6 + W1)
-
-    private func startReplayOrLive() {
-        if let recording = request.replayRecording, recording.isValidForReplay {
-            stopTour()
-            replaySortedSamples = recording.sortedSamples
-            replayActive = true
-            var clock = TelemetryReplayClock(duration: recording.durationSeconds, isPlaying: true, loop: true)
-            clock.play()
-            replayClock = clock
-            replayLastTick = Date()
-            applyReplaySample(at: 0, recording: recording)
-        } else if request.liveCoPilot {
-            stopTour()
-            liveSample = model.telemetryPipeline.latestSample
-            tickLiveStale()
-        }
-    }
-
-    private func stopReplayOrLive() {
-        replayActive = false
-        replayClock = nil
-        replayLastTick = nil
-        replaySortedSamples = []
-        liveStale = false
-        if request.liveCoPilot {
-            model.stopLiveCoPilot()
-        }
-    }
-
-    private func tickReplay() {
-        guard replayActive, let recording = request.replayRecording, var clock = replayClock else { return }
-        guard clock.isPlaying else {
-            if replayClock != clock { replayClock = clock }
-            return
-        }
-        let now = Date()
-        let dt = replayLastTick.map { now.timeIntervalSince($0) } ?? 0.05
-        replayLastTick = now
-        clock.tick(dt: min(max(dt, 0), 0.25))
-        replayClock = clock
-        applyReplaySample(at: clock.time, recording: recording)
-    }
-
-    /// Map the cached sorted samples at replay time `t` onto state, including
-    /// the wall clock derived from `recording.createdAt + t`.
-    private func applyReplaySample(at time: Double, recording: TelemetryRecording) {
-        guard let sample = TelemetryReplayInterpolator.sample(sortedSamples: replaySortedSamples, at: time) else { return }
-        var next = TelemetryReplayInterpolator.state(from: sample, base: state)
-        let date = recording.createdAt.addingTimeInterval(time)
-        let components = Calendar.current.dateComponents([.hour, .minute], from: date)
-        if let hour = components.hour { next.clockHour = hour }
-        if let minute = components.minute { next.clockMinute = minute }
-        state = next
-    }
-
-    private func applyLiveSample(_ sample: TelemetrySample) {
-        var next = TelemetryReplayInterpolator.state(from: sample, base: state)
-        let components = Calendar.current.dateComponents([.hour, .minute], from: Date())
-        if let hour = components.hour { next.clockHour = hour }
-        if let minute = components.minute { next.clockMinute = minute }
-        state = next
-    }
-
-    /// Live co-pilot staleness: badge when the pipeline has never produced a
-    /// sample or the last one is older than 2 s.
-    private func tickLiveStale() {
-        guard request.liveCoPilot else {
-            if liveStale { liveStale = false }
-            return
-        }
-        let stale: Bool
-        if let last = model.telemetryPipeline.lastSampleAt {
-            stale = Date().timeIntervalSince(last) > 2
-        } else {
-            stale = true
-        }
-        if liveStale != stale { liveStale = stale }
-    }
-
-    private func replayControlBar(_ clock: TelemetryReplayClock) -> some View {
-        let recording = request.replayRecording
-        let duration = max(recording?.durationSeconds ?? 0, 0.1)
-        let binding = Binding<Double>(
-            get: { replayClock?.time ?? 0 },
-            set: { newValue in
-                var next = replayClock ?? TelemetryReplayClock(duration: recording?.durationSeconds ?? 0)
-                next.scrub(to: newValue)
-                replayClock = next
-                if let recording = recording {
-                    applyReplaySample(at: newValue, recording: recording)
-                }
-            })
-        return VStack(spacing: 6) {
-            HStack(spacing: 8) {
-                Button {
-                    var next = clock
-                    next.togglePlay()
-                    replayClock = next
-                    replayLastTick = Date()
-                } label: {
-                    Image(systemName: clock.isPlaying ? "pause.fill" : "play.fill")
-                        .font(.system(size: 12, weight: .bold))
-                        .foregroundColor(Palette.toneA)
-                        .frame(width: 30, height: 30)
-                        .background(Circle().fill(Palette.toneA.opacity(0.14)))
-                        .overlay(Circle().stroke(Palette.toneA.opacity(0.35), lineWidth: 1))
-                }
-                .buttonStyle(PressableButtonStyle())
-                .accessibilityLabel(clock.isPlaying ? "暂停回放" : "继续回放")
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(recording?.name ?? "遥测回放")
-                        .font(.caption.weight(.bold))
-                        .foregroundColor(Palette.text)
-                        .lineLimit(1)
-                    Text("\(formattedReplayTime(clock.time)) / \(formattedReplayTime(recording?.durationSeconds ?? 0))")
-                        .font(.system(.caption2, design: .monospaced))
-                        .foregroundColor(Palette.textSecondary)
-                }
-                Spacer(minLength: 4)
-                Button {
-                    var next = clock
-                    next.cycleSpeed()
-                    replayClock = next
-                } label: {
-                    Text(clock.speedLabel)
-                        .font(.system(.caption, design: .monospaced).weight(.bold))
-                        .foregroundColor(Palette.toneB)
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 6)
-                        .background(Capsule().fill(Palette.toneB.opacity(0.12)))
-                        .overlay(Capsule().stroke(Palette.toneB.opacity(0.35), lineWidth: 1))
-                }
-                .buttonStyle(PressableButtonStyle())
-                .accessibilityLabel("回放倍速，当前 \(clock.speedLabel)")
-                Button {
-                    var next = clock
-                    next.loop.toggle()
-                    replayClock = next
-                } label: {
-                    Image(systemName: clock.loop ? "repeat" : "repeat.1")
-                        .font(.system(size: 12, weight: .bold))
-                        .foregroundColor(clock.loop ? Palette.green : Palette.textSecondary)
-                        .frame(width: 30, height: 30)
-                        .background(Circle().fill(Palette.surfaceInset))
-                        .overlay(Circle().stroke(Palette.border, lineWidth: 1))
-                }
-                .buttonStyle(PressableButtonStyle())
-                .accessibilityLabel(clock.loop ? "循环播放：开" : "循环播放：关")
-            }
-            Slider(value: binding, in: 0...duration)
-                .tint(Palette.toneA)
-                .accessibilityLabel("回放进度条")
-        }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 8)
-        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Palette.surface))
-        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(Palette.border, lineWidth: 1))
-    }
-
-    private func formattedReplayTime(_ seconds: Double) -> String {
-        let total = max(0, Int(seconds.rounded(.down)))
-        return String(format: "%d:%02d", total / 60, total % 60)
     }
 
     // MARK: Tour driving
@@ -725,7 +512,7 @@ struct ThemeSimulatorScreen: View {
                         .mask(CompareRightMask(fraction: compareDivider.fraction))
                     compareDividerOverlay(proxy: proxy)
                 }
-                if !request.liveCoPilot {
+                Group {
                     SimulatorGestureOverlay(
                         divider: compareActive ? compareDivider : nil,
                         onDividerDrag: { fraction, active in
@@ -745,41 +532,6 @@ struct ThemeSimulatorScreen: View {
                         })
                     .frame(width: proxy.size.width, height: proxy.size.height)
                 }
-            }
-            if request.liveCoPilot || replayActive {
-                VStack {
-                    HStack {
-                        HStack(spacing: 6) {
-                            Image(systemName: request.liveCoPilot ? "antenna.radiowaves.left.and.right" : "clock.arrow.circlepath")
-                                .font(.caption.weight(.bold))
-                            Text(request.liveCoPilot ? "驻车演示 · 实时只读遥测" : "回放演示 · 驻车观看")
-                                .font(.caption.weight(.bold))
-                        }
-                        .foregroundColor(.white)
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 5)
-                        .background(Capsule().fill(Color.black.opacity(0.66)))
-                        if request.liveCoPilot && liveStale {
-                            HStack(spacing: 4) {
-                                Image(systemName: "exclamationmark.triangle.fill")
-                                    .font(.caption2.weight(.bold))
-                                Text("遥测信号中断 · 显示上次数据")
-                                    .font(.caption2.weight(.semibold))
-                            }
-                            .foregroundColor(.white)
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 5)
-                            .background(Capsule().fill(Color.orange.opacity(0.88)))
-                            .accessibilityIdentifier("simulator-live-stale-badge")
-                        }
-                        Spacer()
-                    }
-                    Spacer()
-                }
-                .padding(8)
-                .allowsHitTesting(false)
-                .accessibilityIdentifier("simulator-park-demo-watermark")
-                .accessibilityLabel("驻车演示，请勿在骑行中操作")
             }
             if engine.isLoading {
                 VStack(spacing: 8) {
@@ -810,12 +562,6 @@ struct ThemeSimulatorScreen: View {
                         .stroke(Palette.border, lineWidth: 1)
                 )
                 .padding(14)
-            }
-        }
-        .overlay(alignment: .bottomTrailing) {
-            if replayActive, let recording = request.replayRecording, recording.hasGPS,
-               let track = recording.gpsTrack, !track.points.isEmpty {
-                ReplayMapOverlay(track: track, time: replayClock?.time ?? 0)
             }
         }
         .overlay {
@@ -2208,11 +1954,9 @@ struct ThemeSimulatorScreen: View {
 
     // MARK: Music playback clock (W5)
 
-    /// 探测结论：当前 VM / NTM ABI 没有任何频谱或电平寄存器（`EXT_` 只有
-    /// `MUSIC_HAS_LYRIC=129`，`NR_` 只有进度/时长/比例/播放），主题也不消费音频电平，
-    /// 所以这里只做实时进度推进 + 播放/暂停 + 拖动，不接麦克风/本地音频。
+    /// 探测结论：当前 VM / NTM ABI 没有任何频谱或电平寄存器（`EXT_` 只有`MUSIC_HAS_LYRIC=129`，`NR_` 只有进度/时长/比例/播放），主题也不消费音频电平，所以这里只做实时进度推进…
     private func tickMusicClock() {
-        guard tour.status != .playing, !replayActive else {
+        guard tour.status != .playing else {
             musicLastTick = Date()
             return
         }
@@ -2225,7 +1969,6 @@ struct ThemeSimulatorScreen: View {
             return
         }
         if abs(musicClock.progress - state.musicProgressSeconds) > 0.6 {
-            // Manual scrub happened: accept the slider position as authoritative.
             musicClock.seek(to: state.musicProgressSeconds)
         }
         musicClock.setPlaying(true)
@@ -2324,7 +2067,6 @@ struct ThemeSimulatorScreen: View {
 
     private func applyPreset(_ preset: SimulatorPreset, announce: Bool = true) {
         if tour.status == .playing { tour.pauseForInteraction() }
-        if replayActive || request.liveCoPilot { stopReplayOrLive() }
         booting = false
         let next = preset.applied(to: state)
         dayNight = DayNightSession(flag: next.weatherFlag, userOverrode: true)
@@ -2478,9 +2220,7 @@ struct ThemeSimulatorScreen: View {
         state = next
     }
 
-    /// 设置面板的任何操作都先把画布切到设置页：主题的设置程序
-    /// （PROG_MODAL_SET）只在设置页打开时运行，脉冲与数值变化在
-    /// 驾驶舱帧上会被吞掉，表现为日夜/色调切不动。
+    /// 设置面板的任何操作都先把画布切到设置页：主题的设置程序（PROG_MODAL_SET）只在设置页打开时运行，脉冲与数值变化在驾驶舱帧上会被吞掉，表现为日夜/色调切不动。
     private func ensureSettingsPageOpen(_ next: inout ThemeSimulatorState) {
         guard next.effectiveDockPage != .settings else { return }
         if let entry = next.dockEntries.first(where: { $0.kind == .settings }) {
@@ -2525,8 +2265,7 @@ struct ThemeSimulatorScreen: View {
     }
 
     private func setSettingValue(_ value: Int) {
-        // 改值同时发送确认脉冲：主题靠 EXT_SET_EDIT 上升沿触发搭载行
-        // 动作（主/副色调、外观、胎压），只改固件值色调不会动。
+        // 改值同时发送确认脉冲：主题靠 EXT_SET_EDIT 上升沿触发搭载行动作（主/副色调、外观、胎压），只改固件值色调不会动。
         var next = state
         ensureSettingsPageOpen(&next)
         next.setCurrentSettingsValue(value)
@@ -2595,7 +2334,6 @@ struct ThemeSimulatorScreen: View {
         guard state.regenActive else { return }
         state.charging = false
         if state.powerState != .on { state.powerState = .on }
-        // 一键可见：驻车/倒车/氮气档或静止时切到 D 档巡航再回收。
         switch state.gear {
         case .p, .h, .r, .x1, .x2:
             state.gear = .d
@@ -2656,8 +2394,7 @@ struct ThemeSimulatorScreen: View {
 
     // MARK: Day/night default (N1)
 
-    /// 打开模拟器：EXT281 默认跟随手机本地时间（19:00–07:00 夜间），
-    /// 之后用户手动切换则保持到本次模拟器关闭。
+    /// 打开模拟器：EXT281 默认跟随手机本地时间（19:00–07:00 夜间），之后用户手动切换则保持到本次模拟器关闭。
     private func syncDayNightOnOpen() {
         if UIDemo.simulatorPinsUserDayNight {
             dayNight = DayNightSession(flag: state.weatherFlag, userOverrode: true)
@@ -2675,9 +2412,9 @@ struct ThemeSimulatorScreen: View {
         state.weatherFlag = isDay ? 1 : 0
     }
 
-    /// 未手动切换且不在演示/回放/暂停场景中时，随时间窗口刷新默认值。
+    /// 未手动切换且不在演示场景中时，随时间窗口刷新默认值。
     private func tickDayNight() {
-        guard !dayNight.userOverrode, tour.status == .inactive, !replayActive else { return }
+        guard !dayNight.userOverrode, tour.status == .inactive else { return }
         var next = dayNight
         next.refreshForTime(date: Date())
         if next != dayNight {
@@ -2836,7 +2573,7 @@ struct ThemeSimulatorScreen: View {
 
     @ViewBuilder
     private var compareEntryCard: some View {
-        if !request.liveCoPilot {
+        Group {
             SimulatorControlCard(title: "A/B 对比", icon: "rectangle.split.2x1", tint: Palette.toneB) {
                 VStack(alignment: .leading, spacing: 8) {
                     if let error = compareErrorB {
@@ -2847,7 +2584,7 @@ struct ThemeSimulatorScreen: View {
                         KeyValueRow(key: "右侧 B", value: compareThemeNameB ?? "载入中…")
                         Text(compareMonitor.isFallbackEngaged
                              ? "性能降级：B 侧以 15fps 固定步长帧捕获，A 侧继续实时渲染。"
-                             : "双引擎锁定步进：遥测 / 演示 / 底栏 / 输入注入同步驱动两侧。拖动中间分隔线查看差异。")
+                             : "双引擎锁定步进：状态 / 演示 / 底栏 / 输入注入同步驱动两侧。拖动中间分隔线查看差异。")
                             .font(.caption2)
                             .foregroundColor(Palette.textSecondary)
                             .fixedSize(horizontal: false, vertical: true)
@@ -2860,7 +2597,7 @@ struct ThemeSimulatorScreen: View {
                             }
                         }
                     } else {
-                        Text("选择主题 B，与当前主题 \(request.themeName) 左右分屏对比；两侧共享同一遥测状态。")
+                        Text("选择主题 B，与当前主题 \(request.themeName) 左右分屏对比；两侧共享同一模拟状态。")
                             .font(.caption2)
                             .foregroundColor(Palette.textSecondary)
                             .fixedSize(horizontal: false, vertical: true)

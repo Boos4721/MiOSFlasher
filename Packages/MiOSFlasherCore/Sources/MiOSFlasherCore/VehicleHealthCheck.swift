@@ -128,8 +128,7 @@ public enum VehicleHealthVerdict: Equatable, Sendable {
     }
 }
 
-/// Read-only observations passed to the evaluator. `nil` means the item could
-/// not be verified (probe did not answer / unavailable) and is shown as 未验证.
+/// Read-only observations passed to the evaluator.
 public struct VehicleHealthInput: Equatable, Sendable {
     public var purpose: VehicleHealthPurpose
     public var tftVersionRaw: Int?
@@ -214,22 +213,7 @@ public struct VehicleHealthReport: Equatable, Sendable {
     }
 }
 
-/// Pure verdict logic for the pre-flash / pre-enable read-only vehicle check.
-///
-/// Rules:
-/// - Red (abnormal, blocks) only for hard facts: wrong TFT version and
-///   SN mismatch.
-/// - Battery charge is deliberately NOT checked (build46): the only
-///   evidence-based charge register (BMS/BFG 0x10 reg 0x02) does not answer
-///   reliably inside the probe window on every vehicle, and the former DIS
-///   fallback register was an unverified guess that produced wrong readings
-///   (89% shown as 9%) and hard-blocked healthy vehicles. The checklist
-///   reminds the user to confirm charge themselves; the charging-state
-///   warning below stays.
-/// - Missing/unverified observations are marked 未验证 and never hard-block;
-///   they downgrade the verdict to warning, which requires explicit confirmation.
-/// - Warnings (weak BLE RSSI, not charging for flash) also require explicit
-///   confirmation.
+/// Pure verdict logic for the pre-flash / pre-enable read-only vehicle check.Rules:- Red (abnormal, blocks) only…
 public enum VehicleHealthEvaluator {
     public static let rssiGoodThreshold: Int = -70
     public static let rssiWeakThreshold: Int = -85
@@ -307,8 +291,7 @@ public enum VehicleHealthEvaluator {
     private static func serialMatchItem(connectedSN: String?, targetSN: String?) -> VehicleHealthItem {
         let connected = normalize(connectedSN)
         let target = normalize(targetSN)
-        // 没连车直接硬阻止（build61）：此前只算未验证，用户确认
-        // 警告后仍可一键刷入/刷机。已连接但无目标 SN 仍未验证。
+        // 没连车直接硬阻止（build61）：此前只算未验证，用户确认警告后仍可一键刷入/刷机。
         guard let connected, !connected.isEmpty else {
             return VehicleHealthItem(kind: .serialMatch,
                                      status: .abnormal,

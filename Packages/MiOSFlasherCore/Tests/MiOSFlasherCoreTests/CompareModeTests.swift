@@ -42,14 +42,12 @@ final class CompareModeTests: XCTestCase {
         let divider = CompareDividerState(fraction: 0.5)
         let width = 854.0
         let lineX = 427.0
-        // Inside the handle slop (24 pt): divider owns the touch.
         XCTAssertTrue(divider.isOnHandle(locationX: lineX, canvasWidth: width))
         XCTAssertTrue(divider.isOnHandle(locationX: lineX + 24, canvasWidth: width))
         XCTAssertTrue(divider.isOnHandle(locationX: lineX - 24, canvasWidth: width))
         XCTAssertFalse(divider.canStartCanvasGesture(locationX: lineX + 10, canvasWidth: width))
         XCTAssertNil(divider.side(locationX: lineX, canvasWidth: width))
 
-        // Outside the handle: canvas gestures still work and map to A / B.
         XCTAssertFalse(divider.isOnHandle(locationX: lineX + 25, canvasWidth: width))
         XCTAssertTrue(divider.canStartCanvasGesture(locationX: 100, canvasWidth: width))
         XCTAssertTrue(divider.canStartCanvasGesture(locationX: 800, canvasWidth: width))
@@ -83,7 +81,6 @@ final class CompareModeTests: XCTestCase {
 
     func testSustainedSlowFramesEngageFallbackAfterWindow() {
         var monitor = ComparePerformanceMonitor()
-        // 12 fps for fewer than windowSize samples: not engaged yet.
         for _ in 0..<(ComparePerformanceMonitor.windowSize - 1) {
             monitor.recordFrameInterval(1.0 / 12.0)
         }

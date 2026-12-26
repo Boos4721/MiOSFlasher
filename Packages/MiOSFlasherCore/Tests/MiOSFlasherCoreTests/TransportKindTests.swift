@@ -1,10 +1,7 @@
 import XCTest
 @testable import MiOSFlasherCore
 
-/// Probe channel whose paging behaviour depends only on the request shape:
-/// paged (length 4) requests return 280-byte pages, single (length 0) requests
-/// return the full 536-byte catalog. MthClient must choose the branch from
-/// `transport`, never from `label`.
+/// Probe channel whose paging behaviour depends only on the request shape:paged (length 4) requests return 280-by…
 private final class PagingProbeChannel: RpcChannel {
     let label: String
     let transport: RpcTransportKind

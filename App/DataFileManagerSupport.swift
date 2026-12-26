@@ -1,11 +1,7 @@
 import Foundation
 import MiOSFlasherCore
 
-/// /data 文件管理器（build59）：FS_LIST 分页浏览 + FS_DELETE 删除，
-/// 复用现有主题 RPC 通道（UDP 优先、TCP 兜底）与 operation 互斥锁。
-/// 路径守卫与删除保护名单在 Core `DataFilePolicy` 纯函数里；
-/// 删除一律不带系统令牌（allowSystemDanger=false），系统路径在
-/// 策略层已禁止，车机端再兜底拒绝。
+/// /data 文件管理器（build59）：FS_LIST 分页浏览 + FS_DELETE 删除，复用现有主题 RPC 通道（UDP 优先、TCP 兜底）与 operation 互斥锁。
 
 private struct DataFileListOutcome: Sendable {
     let entries: [MthClient.FsEntry]?
@@ -44,7 +40,6 @@ extension AppModel {
         }
         guard !dataFileLoading else { return }
         guard beginOperation(.theme) else {
-            // 忙碌时旧条目不可继续操作（build61）。
             dataFileEntries = []
             dataFileHost = nil
             dataFileError = rejectOperation(.theme, action: "浏览 /data 文件")
@@ -59,7 +54,6 @@ extension AppModel {
                     let client = try self.makeThemeClient(host: host)
                     defer { client.close() }
                     let entries = try client.fsList(path: path)
-                    // 顺带刷新容量卡；旧固件失败不拖垮目录浏览。
                     let stat = try? client.fsStat()
                     return DataFileListOutcome(entries: entries, stat: stat,
                                                error: nil, unsupported: false)
@@ -74,7 +68,6 @@ extension AppModel {
             self.dataFileLoading = false
             self.themeBusy = false
             self.endOperation(.theme)
-            // 期间换车/改 IP：旧车目录不写回（build61）。
             guard self.tftIP.trimmingCharacters(in: .whitespaces) == host else {
                 self.dataFileEntries = []
                 self.dataFileHost = nil
@@ -129,8 +122,7 @@ extension AppModel {
                                              usedSlots: usedSlots)
     }
 
-    /// 删除文件/空目录。调用前界面已按决策做二次确认；这里再查一遍
-    /// 保护名单，禁止项直接拒绝不发请求（防界面状态过期）。
+    /// 删除文件/空目录。
     func deleteDataFile(_ entry: MthClient.FsEntry) {
         let decision = dataFileDeleteDecision(entry)
         if case .forbidden(let reason) = decision {

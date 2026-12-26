@@ -1,11 +1,6 @@
 import Foundation
 
 /// 固件 ABI NR_GEAR_ID：0=P/H、1=A、2=E、3=D、4=S、5=X1、6=X2；R 走 EXT198。
-/// 新版固件新增 EXT_GEAR_RAW (199) 原始总线档位：C=1、F=2（另有车型 F=9）；
-/// E/D/S 在主题里按 GEAR_ID 回退显示，模拟器分别发送 raw 0/3/4 以便区分。
-/// C（滑行）映射 GEAR_ID 3、F（激烈）映射 4，与 D/S 同值，
-/// 靠 EXT199 区分，主题据此显示 C/F 或 D/S。E 与 S 是两个独立档位，没有 ES 档。
-/// 档位选择器顺序固定为 P R H A E C F D S X1 X2。
 public enum ThemeSimulatorGear: String, CaseIterable, Identifiable, Codable, Sendable {
     case p = "P"
     case r = "R"
@@ -26,15 +21,6 @@ public enum ThemeSimulatorGear: String, CaseIterable, Identifiable, Codable, Sen
     public static let pickerOrder: [ThemeSimulatorGear] = [.p, .r, .h, .a, .e, .c, .f, .d, .s, .x1, .x2]
 
     /// 选择器副标注（固件映射说明）；无标注返回 nil。
-    public var pickerNote: String? {
-        switch self {
-        case .c: return "固件3·滑行"
-        case .f: return "固件4·激烈"
-        default: return nil
-        }
-    }
-
-    /// 固件 NR_GEAR_ID（R 仍返回 D=3，EXT198 由 reverse_state 表示）。
     public var gearId: Int {
         switch self {
         case .p, .h: return 0
@@ -47,9 +33,7 @@ public enum ThemeSimulatorGear: String, CaseIterable, Identifiable, Codable, Sen
         }
     }
 
-    /// EXT_GEAR_RAW (199) 原始档位（新版固件）：C=1、F=2 为上游主题
-    /// 字节码确认值；E=0、D=3、S=4 与 GEAR_ID 对齐区分；其余档位主题不读 raw，
-    /// 发送与 GEAR_ID 相同的值（P/H=0、A=1、R=3、X1=5、X2=6）。
+    /// EXT_GEAR_RAW (199) 原始档位（新版固件）：C=1、F=2 为上游主题字节码确认值；E=0、D=3、S=4 与 GEAR_ID 对齐区分；其余档位主题不读 raw，发送与 GEAR_ID 相同的值（P/H…
     public var gearRaw: Int {
         switch self {
         case .e: return 0
@@ -67,9 +51,6 @@ public enum ThemeSimulatorGear: String, CaseIterable, Identifiable, Codable, Sen
 }
 
 /// 模拟器大灯模式（灯光卡：远光/近光/自动）。
-/// 下发寄存器：NR_BEAM_ON + EXT_IND_BEAM_MODE (180) + EXT_IND_POS_LIGHT (181)
-/// + EXT_IND_AUTO_LIGHT (194)。EXT180 枚举由上游 xiaomi_os 主题字节码反推：
-/// 0=关、1=近光、3=远光、4=自动远光（4 且 EXT194=1 显示自动大灯图标）。
 public enum ThemeSimulatorLightMode: String, CaseIterable, Identifiable, Codable, Sendable {
     case off
     case lowBeam
@@ -108,21 +89,7 @@ public enum ThemeSimulatorPowerState: String, CaseIterable, Codable, Sendable {
     case standbyCharge
 }
 
-/// SwiftUI-facing control state for the in-app NTM simulator.
-/// Simulator notification/alert scenes (build48). Each case maps onto the
-/// firmware ABI notification channels exactly as the real TFT firmware
-/// presents them (same table as the web theme editor):
-/// - message slots EXT_MSG_* (100-104, 110-119): kind 0=胎压 1=故障
-///   2=来电 3=边撑 4=龙头锁, level 0=notice 1=caution 2=critical;
-/// - top popup EXT_POPUP_* (130-135): level + src (1=OEM 2=OBD/VCU
-///   3=MCU 4=TPMS 5=system 6=BT call 7=local toast) + DYN_POPUP text;
-/// - indicator bits EXT_IND_TP_ERR(186) / EXT_IND_OBD_FAULT(187) /
-///   EXT_IND_ABS_STATE(189, 4=red fault) / EXT_IND_SIDE_STAND(184) /
-///   EXT_IND_HEAD_LOCK(185);
-/// - value registers NR_F_TP_BAR(11) / NR_BAT_PCT(5) where the alert is
-///   value-driven. Battery/motor overheat and maintenance have no
-///   dedicated ABI bit: they surface as kind-1 fault messages plus a
-///   specific popup (src 2/3/5), which is how the firmware reports them.
+/// SwiftUI-facing control state for the in-app NTM simulator.Simulator notification/alert scenes (build48).
 public enum ThemeSimulatorNotification: String, CaseIterable, Equatable, Hashable, Sendable {
     case tirePressure
     case batteryOverheat
@@ -219,8 +186,7 @@ public enum ThemeSimulatorNotification: String, CaseIterable, Equatable, Hashabl
         }
     }
 
-    /// Popup arbitration priority when several alerts are active:
-    /// higher level first, then this order.
+    /// Popup arbitration priority when several alerts are active:higher level first, then this order.
     public var priority: Int {
         switch self {
         case .tirePressure: return 0
@@ -236,8 +202,7 @@ public enum ThemeSimulatorNotification: String, CaseIterable, Equatable, Hashabl
     }
 }
 
-/// 模拟发送的通知类型（build49）：类型决定消息槽 kind 与弹窗 src，
-/// 等级由用户另选（0 通知 / 1 警告 / 2 严重）。
+/// 模拟发送的通知类型（build49）：类型决定消息槽 kind 与弹窗 src，等级由用户另选（0 通知 / 1 警告 / 2 严重）。
 public enum ThemeSimulatorSimulatedNotificationType: String, CaseIterable, Identifiable, Sendable {
     case tirePressure
     case fault
@@ -290,8 +255,7 @@ public enum ThemeSimulatorSimulatedNotificationType: String, CaseIterable, Ident
     }
 }
 
-/// 一条用户模拟发送的通知（build49）：进入消息槽与顶部弹窗，
-/// 与报警开关共存；等级更高（或同级）时弹窗优先显示本条，来电仍最高。
+/// 一条用户模拟发送的通知（build49）：进入消息槽与顶部弹窗，与报警开关共存；等级更高（或同级）时弹窗优先显示本条，来电仍最高。
 public struct ThemeSimulatorSimulatedNotification: Equatable, Sendable {
     public var type: ThemeSimulatorSimulatedNotificationType
     /// 0 通知 / 1 警告 / 2 严重。
@@ -316,8 +280,7 @@ public struct ThemeSimulatorState: Equatable, Sendable {
     public var clockHour: Int
     public var clockMinute: Int
     public var charging: Bool
-    /// 动能回收（build64）：开启且行驶中时功率为负，VM 据此推导
-    /// EXT287/288 负电流（放电正、回充负），主题靠负功率识别回收。
+    /// 动能回收（build64）：开启且行驶中时功率为负，VM 据此推导EXT287/288 负电流（放电正、回充负），主题靠负功率识别回收。
     public var regenActive: Bool
     /// 回收强度 0...1（UI 百分比），只在 regenActive 时生效。
     public var regenLevel: Double
@@ -351,15 +314,13 @@ public struct ThemeSimulatorState: Equatable, Sendable {
     public var timeSeconds: Double
     /// Active dashboard bottom-dock page.
     public var dockPage: ThemeSimulatorDockPage
-    /// Probed dock entries from the loaded theme (home first). Empty means
-    /// no theme probe yet: legacy `dockPage` mapping is used.
+    /// Probed dock entries from the loaded theme (home first).
     public var dockEntries: [ThemeSimulatorDockEntry]
     /// Dock cursor index into `dockEntries` (wraps; 0 = home/cockpit).
     public var dockCursor: Int
     /// Currently open probed dock entry ID; nil = cockpit/home.
     public var activeDockEntryID: String?
-    /// Whether the loaded theme provides the call popup page
-    /// (`PROG_POPUP` + `FLAG_HAS_POPUP`).
+    /// Whether the loaded theme provides the call popup page (`PROG_POPUP` + `FLAG_HAS_POPUP`).
     public var hasCallPopupPage: Bool
     /// Dock pop animation value (0...1); fed to `NR_MENU_POP_T` via `opts.pop`.
     public var menuPopT: Double
@@ -381,8 +342,7 @@ public struct ThemeSimulatorState: Equatable, Sendable {
     public var bootSkip: Int
     /// 单调递增的设置编辑确认脉冲令牌（0→1 至少一帧→0 的 set_edit 脉冲）。
     public var settingsEditPulse: Int
-    /// READY 手动覆盖：nil = 随档位（P/H 关、骑行档开）；非 nil = 用户手动指定，
-    /// 换档时由 UI 清除覆盖回到随档位。经 bridge 下发 NR_READY。
+    /// READY 手动覆盖：nil = 随档位（P/H 关、骑行档开）；非 nil = 用户手动指定，换档时由 UI 清除覆盖回到随档位。
     public var readyOverride: Bool?
     /// 当前激活的通知/报警场景（build48 通知组开关）。
     public var activeNotifications: Set<ThemeSimulatorNotification>
@@ -391,8 +351,7 @@ public struct ThemeSimulatorState: Equatable, Sendable {
     public var rearTirePressureBar: Double
     public var frontTireTempC: Double
     public var rearTireTempC: Double
-    /// 是否有胎压数据（build49）：false = 无 TPMS，胎压/胎温寄存器下发 0，
-    /// 主题按无数据隐藏胎压格；true 时滑杆值即寄存器值（低压自动报警）。
+    /// 是否有胎压数据（build49）：false = 无 TPMS，胎压/胎温寄存器下发 0，主题按无数据隐藏胎压格；true 时滑杆值即寄存器值（低压自动报警）。
     public var tpmsHasData: Bool
     /// 用户模拟发送的通知（build49）；nil = 未发送。
     public var simulatedNotification: ThemeSimulatorSimulatedNotification?
@@ -513,8 +472,7 @@ public struct ThemeSimulatorState: Equatable, Sendable {
         }
     }
 
-    /// 生效的动能回收：开关开、READY、未充电、骑行档（A/E/C/D/F/S；
-    /// P/H/R/X 氮气档不回收）且车速 > 3 km/h（低速回收自然衰减到零）。
+    /// 生效的动能回收：开关开、READY、未充电、骑行档（A/E/C/D/F/S；P/H/R/X 氮气档不回收）且车速 > 3 km/h（低速回收自然衰减到零）。
     public var effectiveRegen: Bool {
         guard regenActive, effectiveReady, !effectiveCharging, speedKmh > 3 else { return false }
         switch gear {
@@ -532,8 +490,7 @@ public struct ThemeSimulatorState: Equatable, Sendable {
         }
     }
 
-    /// Effective page considering the legacy `naviMode` flag and the probed
-    /// dock entry when one is open.
+    /// Effective page considering the legacy `naviMode` flag and the probed dock entry when one is open.
     public var effectiveDockPage: ThemeSimulatorDockPage {
         if naviMode { return .navigation }
         if let entry = activeDockEntry { return entry.kind }
@@ -833,7 +790,6 @@ public enum ThemeSimulatorBridge {
     public static let msgModalProgram = 6 // NTM.PROG_MODAL_MSG
     public static let naviModalProgram = 7 // NTM.PROG_MODAL_NAVI
     public static let settingsModalProgram = 9 // NTM.PROG_MODAL_SET
-    public static let popupProgram = 10 // NTM.PROG_POPUP
     public static let popupFlag: UInt32 = 1024 // NTM.FLAG_HAS_POPUP
     public static let defaultWarmupFrames = 6
     public static let defaultFrameInterval = 1.0 / 30.0
@@ -842,7 +798,6 @@ public enum ThemeSimulatorBridge {
 
     public static func telemetry(for state: ThemeSimulatorState) -> ThemeSimulatorTelemetry {
         let gearId = state.gear.gearId
-        // READY：默认随档位（P/H 关、骑行档开），用户可手动覆盖（readyOverride）。
         let ready: Double = state.effectiveReady ? 1 : 0
         let hill: Double
         let reverseState: Int
@@ -859,7 +814,6 @@ public enum ThemeSimulatorBridge {
         }
         let speed: Double
         if !state.effectiveReady {
-            // 未 READY 时车辆不可骑行：车速与功率归零（主题 READY 指示熄灭）。
             speed = 0
         } else {
             switch state.gear {
@@ -871,8 +825,7 @@ public enum ThemeSimulatorBridge {
                 speed = Swift.max(0, state.speedKmh)
             }
         }
-        // Per-gear power semantics: A assist crawl (low), E low power, C/D normal,
-        // F/S high power, X1/X2 nitro (extra boost); R is a low-speed crawl.
+        // Per-gear power semantics: A assist crawl (low), E low power, C/D normal,F/S high power, X1/X2 nitro (extra boo…
         let powerFactor: Double
         switch state.gear {
         case .p, .h: powerFactor = 0
@@ -886,9 +839,7 @@ public enum ThemeSimulatorBridge {
         }
         let power: Double
         if state.effectiveRegen, speed > 3 {
-            // 动能回收：负功率。强度随车速上升、低速衰减；C 滑行档回收弱，
-            // F/S 激烈档回收强。42 km/h、D 档、60% 强度约 -850 W，
-            // VM 推导 EXT287 约 -15 A，足够主题判定回收（阈值 -100 W）。
+            // 动能回收：负功率。
             let regenGearFactor: Double
             switch state.gear {
             case .a: regenGearFactor = 0.6
@@ -910,7 +861,6 @@ public enum ThemeSimulatorBridge {
             power = Swift.min(8000, base * powerFactor + nitroBoost)
         }
         let notifications = state.activeNotifications
-        // Low-battery alert is value-driven: NR_BAT_PCT drops to 8%.
         let bat = notifications.contains(.lowBattery)
             ? Swift.min(8, Swift.min(100, Swift.max(0, state.batteryPercent)))
             : Swift.min(100, Swift.max(0, state.batteryPercent))
@@ -925,18 +875,14 @@ public enum ThemeSimulatorBridge {
         let page = state.effectiveDockPage
         let callPopupPage = page.usesCallPopup || (state.activeDockEntry?.kind == .phone)
         let callPopupActive = state.incomingCall || callPopupPage
-        // Notification popup arbitration: the call popup (src 6) wins;
-        // otherwise the highest-level alert shows (priority breaks ties).
+        // Notification popup arbitration: the call popup (src 6) wins;otherwise the highest-level alert shows (priority…
         let alertPopup = notifications.sorted {
             $0.level != $1.level ? $0.level > $1.level : $0.priority < $1.priority
         }.first
-        // build49 模拟通知：等级不低于最高报警时弹窗显示模拟条。
         let simulated = state.simulatedNotification
         let simulatedWinsPopup = simulated.map { $0.level >= (alertPopup?.level ?? -1) } ?? false
         let popupActive = callPopupActive || alertPopup != nil || simulated != nil
-        // Message slots (EXT_MSG_*): one bit per kind; the call occupies
-        // kind 2 while ringing / in-call. Per-slot level/title/body come
-        // from the highest-priority alert of that kind.
+        // Message slots (EXT_MSG_*): one bit per kind; the call occupies kind 2 while ringing / in-call.
         var msgVisible = 0
         var msgLevels = [Int](repeating: -1, count: 5)
         var msgTitles = [String](repeating: "", count: 5)
@@ -1070,8 +1016,7 @@ public enum ThemeSimulatorBridge {
                 dock = active.slot
                 modal = active.program
             } else if state.dockPage == .home && !state.naviMode {
-                // Cockpit: report the modal cursor slot; home owns no slot,
-                // so the cursor must not jump to another page (build36 fix).
+                // Cockpit: report the modal cursor slot; home owns no slot,so the cursor must not jump to another page (build36…
                 dock = state.reportedDockSlot
                 modal = nil
             } else if let modalPage = page.modalProgram,
@@ -1079,7 +1024,6 @@ public enum ThemeSimulatorBridge {
                 dock = entry.slot
                 modal = modalPage
             } else {
-                // Legacy / call-popup page without a probed dock slot.
                 dock = state.reportedDockSlot
                 modal = page.modalProgram
             }
@@ -1178,9 +1122,7 @@ public enum ThemeSimulatorBridge {
         return "NTMSim.captureSessionStep(\(jsStringLiteral(telemetryJSON)), \(safeFrames), \(dt), \(jsStringLiteral(optionsJSON)))"
     }
 
-    /// 批量帧捕获脚本（build41）：一次往返渲染多帧，JS 返回原始 RGBA 像素
-    /// base64（每行一帧，空行表示与上一帧相同）。`telemetryJSONs` 每项须为
-    /// `encodeTelemetry` 产出的 JSON 对象文本。
+    /// 批量帧捕获脚本（build41）：一次往返渲染多帧，JS 返回原始 RGBA 像素base64（每行一帧，空行表示与上一帧相同）。
     public static func captureSessionBatchScript(telemetryJSONs: [String],
                                                  optionsJSONs: [String],
                                                  dt: Double = defaultFrameInterval) -> String {

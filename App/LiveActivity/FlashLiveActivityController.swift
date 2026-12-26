@@ -5,21 +5,12 @@ import MiOSFlasherCore
 import ActivityKit
 #endif
 
-/// Drives the flash / theme-upload Live Activity (Dynamic Island + Lock
-/// Screen) and keeps the transfer alive in the background (build54).
-///
-/// Honest platform limits: a Live Activity only *displays* progress, it does
-/// not keep the app running. Background continuation comes from a UIKit
-/// background task, which iOS grants for a limited window (typically tens of
-/// seconds to a few minutes); after it expires the system may suspend the
-/// app and the TCP transfer can stall until the user returns. The island
-/// therefore also serves as the "tap to come back" affordance.
+/// Drives the flash / theme-upload Live Activity (Dynamic Island + Lock Screen) and keeps the transfer alive in t…
 @MainActor
 final class FlashLiveActivityController {
     static let shared = FlashLiveActivityController()
 
-    /// Log sink wired by AppModel so island/background events land in the
-    /// in-app log like everything else.
+    /// Log sink wired by AppModel so island/background events land in the in-app log like everything else.
     var onLog: ((String) -> Void)?
 
     private var backgroundTask: UIBackgroundTaskIdentifier = .invalid
@@ -96,7 +87,6 @@ final class FlashLiveActivityController {
             onLog?("[灵动岛] 系统未开启 Live Activity（设置 > MIOS Flasher > 实时活动），仅后台保活")
             return
         }
-        // End any stale activity from a previous run before starting anew.
         for stale in Activity<FlashActivityAttributes>.activities {
             Task { await stale.end(nil, dismissalPolicy: .immediate) }
         }
@@ -145,7 +135,6 @@ final class FlashLiveActivityController {
             progress: snapshot.progress, detail: snapshot.detail,
             finished: snapshot.finished, failed: snapshot.failed)
         Task {
-            // Keep the result on the island/lock screen briefly, then dismiss.
             await activity.end(ActivityContent(state: state, staleDate: nil),
                                dismissalPolicy: .after(Date().addingTimeInterval(30)))
         }

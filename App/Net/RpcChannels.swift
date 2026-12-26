@@ -1,13 +1,7 @@
 import Foundation
 import MiOSFlasherCore
 
-/// MTH1 over TCP 16869: 4-byte little-endian length prefix + packet.
-///
-/// Android's `tcpExchangeWithReqId` validates exactly one frame and throws on
-/// any mismatch, which is what produced the old build's
-/// 「MTH1 包头 应答异常」: one stale/stray frame in the stream killed the whole
-/// operation. Here a non-matching frame is drained and reading continues
-/// until the deadline, so the healthy response behind it is still found.
+/// MTH1 over TCP 16869: 4-byte little-endian length prefix + packet.Android's `tcpExchangeWithReqId` validates ex…
 final class TcpRpcChannel: RpcChannel {
     private let channel: NWChannel
 
@@ -73,13 +67,7 @@ final class TcpRpcChannel: RpcChannel {
     }
 }
 
-/// MTH1 over UDP 16869 — the dashboard's default theme transport
-/// (`ThemeUploadClient.openSession(ctx, host, false)`), so it is tried first.
-///
-/// Mirrors Android's `udpExchangeWithReqId`: up to 5 attempts, each one
-/// discarding every datagram whose magic/version/op/reqId does not match the
-/// pending request and reading on until the per-attempt deadline
-/// (750 ms, or 2800 ms for Flash operations).
+/// MTH1 over UDP 16869 — the dashboard's default theme transport (`ThemeUploadClient.openSession(ctx, host, false…
 final class UdpRpcChannel: RpcChannel {
     private let channel: NWChannel
     private let attempts: Int
@@ -120,7 +108,6 @@ final class UdpRpcChannel: RpcChannel {
                     guard let response = try channel.readAvailable(timeout: remaining) else { break }
                     let bytes = [UInt8](response)
                     if bytes.isEmpty {
-                        // 0 字节 UDP 数据报：计数退避，超过阈值就结束本次尝试，避免空转。
                         discardedFrames += 1
                         emptyDatagrams += 1
                         if emptyDatagrams >= UdpRpcChannel.maxEmptyDatagramsPerAttempt { break }
@@ -142,7 +129,6 @@ final class UdpRpcChannel: RpcChannel {
 
     func exchange(_ packet: [UInt8], timeout: TimeInterval, expectingOp: UInt8, reqId: UInt32) throws -> [UInt8] {
         let perAttempt = perAttemptTimeout(expectingOp)
-        // 调用方预算至少覆盖一次完整尝试；探测时传入短预算可快速回退 TCP。
         let totalDeadline = Date().addingTimeInterval(max(timeout, perAttempt))
         var lastError: Error = NWChannel.Failure.timeout("UDP 16869")
         for _ in 0..<attempts {
@@ -156,7 +142,6 @@ final class UdpRpcChannel: RpcChannel {
                     guard let response = try channel.readAvailable(timeout: remaining) else { break }
                     let bytes = [UInt8](response)
                     if bytes.isEmpty {
-                        // 0 字节 UDP 数据报：计数退避，超过阈值就结束本次尝试，避免空转。
                         discardedFrames += 1
                         emptyDatagrams += 1
                         if emptyDatagrams >= UdpRpcChannel.maxEmptyDatagramsPerAttempt { break }

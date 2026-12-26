@@ -1,18 +1,6 @@
 import Foundation
 
 /// 连接自查向导的纯判定逻辑（build59）。
-///
-/// App 层负责采集系统状态（蓝牙 / 定位 / Wi-Fi 地址 / 16869 探测结果等），
-/// 这里只把快照翻译成「通过 / 警告 / 未通过 + 人话原因 + 一键修复动作」，
-/// 不触碰任何系统 API，便于单测覆盖全部分支。
-///
-/// 判定口径：
-/// - 会直接挡住连接/刷机/传主题的硬问题（蓝牙关、权限被拒、热点没连上、
-///   16869 不通）记「未通过」；
-/// - 不挡当前连接、但会影响后续体验的（定位只给前台、本地网络无法直接
-///   查询、还没记住车辆/没有配对密钥）记「警告」，不吓唬用户；
-/// - 尚未检测 / 前置条件还没具备（还没读到车机 IP）也记「警告」并说明
-///   先做哪一步，而不是误报未通过。
 public enum ConnectionSelfCheck {
 
     // MARK: - 输入快照
@@ -41,8 +29,7 @@ public enum ConnectionSelfCheck {
         case always
     }
 
-    /// 车机热点加入状态（由本机 Wi-Fi 地址与车机 IP 的网段关系推断；
-    /// iOS 不向普通 App 暴露当前 SSID 的可靠读法时以网段为准）。
+    /// 车机热点加入状态（由本机 Wi-Fi 地址与车机 IP 的网段关系推断；iOS 不向普通 App 暴露当前 SSID 的可靠读法时以网段为准）。
     public enum HotspotJoinState: Equatable, Sendable {
         /// 还没读到车机 IP，无法判断。
         case noTarget
@@ -136,8 +123,7 @@ public enum ConnectionSelfCheck {
         }
     }
 
-    /// 一键修复动作；App 层映射到现有方法（跳系统设置 / 重新扫描 /
-    /// 加入热点 / 读取 Wi-Fi 参数 / 重新自查 / 请求定位 / 临时配对）。
+    /// 一键修复动作；App 层映射到现有方法（跳系统设置 / 重新扫描 /加入热点 / 读取 Wi-Fi 参数 / 重新自查 / 请求定位 / 临时配对）。
     public enum FixAction: Equatable, Sendable {
         case none
         case openAppSettings
@@ -219,7 +205,6 @@ public enum ConnectionSelfCheck {
     }
 
     private static func bluetoothItem(_ s: Snapshot) -> Item {
-        // 权限被拒优先于开关状态：开关开着也扫不到车。
         switch s.bluetoothAuthorization {
         case .denied:
             return Item(kind: .bluetooth, status: .fail,
@@ -265,40 +250,38 @@ public enum ConnectionSelfCheck {
     }
 
     private static func locationItem(_ s: Snapshot) -> Item {
-        // 定位不挡蓝牙连接与热点加入本身；它影响读取当前 Wi-Fi 名称、
-        // 以及路测的后台 GPS 记录，所以一律警告不记未通过。
+        // 定位不挡蓝牙连接与热点加入本身；它只影响读取当前 Wi-Fi 名称，所以一律警告不记未通过。
         if !s.locationServicesEnabled {
             return Item(kind: .location, status: .warning,
-                        detail: "系统定位服务已关闭。不影响蓝牙连接和加入热点，但读不到当前 Wi-Fi 名称，路测也无法记录 GPS 轨迹。",
+                        detail: "系统定位服务已关闭。不影响蓝牙连接和加入热点，但读不到当前 Wi-Fi 名称。",
                         fixAction: .openAppSettings)
         }
         switch s.locationAuthorization {
         case .always:
             return Item(kind: .location, status: .pass,
-                        detail: "已允许始终定位，热点识别与后台 GPS 记录都可用（后台记录较耗电）。",
+                        detail: "已允许始终定位，热点识别可用。",
                         fixAction: .none)
         case .whenInUse:
-            return Item(kind: .location, status: .warning,
-                        detail: "已允许使用期间定位，连接与热点识别够用；路测后台 GPS 记录需要改成「始终」。",
-                        fixAction: .openAppSettings)
+            return Item(kind: .location, status: .pass,
+                        detail: "已允许使用期间定位，连接与热点识别够用。",
+                        fixAction: .none)
         case .notDetermined:
             return Item(kind: .location, status: .warning,
-                        detail: "尚未请求定位权限。不影响蓝牙连接，但热点识别和路测 GPS 需要它。",
+                        detail: "尚未请求定位权限。不影响蓝牙连接，但热点识别需要它。",
                         fixAction: .requestLocation)
         case .denied:
             return Item(kind: .location, status: .warning,
-                        detail: "定位权限已被拒绝。不影响蓝牙连接和加入热点，但读不到当前 Wi-Fi 名称，路测无法记录 GPS。",
+                        detail: "定位权限已被拒绝。不影响蓝牙连接和加入热点，但读不到当前 Wi-Fi 名称。",
                         fixAction: .openAppSettings)
         case .restricted:
             return Item(kind: .location, status: .warning,
-                        detail: "定位权限受系统限制。不影响蓝牙连接，但热点识别和路测 GPS 不可用。",
+                        detail: "定位权限受系统限制。不影响蓝牙连接，但热点识别不可用。",
                         fixAction: .openAppSettings)
         }
     }
 
     private static func localNetworkItem(_ s: Snapshot) -> Item {
-        // iOS 没有公开 API 直接查询「本地网络」权限开关，只能由 16869
-        // 实测结果反推；无法反推时如实说未验证，不假装通过。
+        // iOS 没有公开 API 直接查询「本地网络」权限开关，只能由 16869实测结果反推；无法反推时如实说未验证，不假装通过。
         switch s.themePort {
         case .reachable:
             return Item(kind: .localNetwork, status: .pass,

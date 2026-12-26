@@ -2,11 +2,7 @@ import XCTest
 import Foundation
 @testable import MiOSFlasherCore
 
-/// Stateful stand-in for the dashboard theme service: channels come and go
-/// (reconnect = new channel), the server state persists. COMMIT faults are
-/// injected at the three points that matter: before the dashboard processes
-/// the packet, after it wrote Flash but the response was lost, and while the
-/// write is still landing (catalog visibility delayed).
+/// Stateful stand-in for the dashboard theme service: channels come and go (reconnect = new channel), the server…
 final class FakeThemeServer {
     enum CommitFault {
         case none

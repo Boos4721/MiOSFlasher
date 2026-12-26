@@ -87,14 +87,12 @@ public enum ThemeOneTapSequencer {
 
 public extension MthClient {
     /// 一键启用：可选先切回内置槽位 -> 上传（不自动激活）-> 明确激活新槽位 -> 刷新目录并确认。
-    /// 上传成功后的任何失败都返回 `.uploadedButUnverified`，由上层显示「已上传但未确认」警示。
     func enableOneTap(package: NtmPackage,
                       data: [UInt8],
                       progress: ProgressHandler? = nil) -> (outcome: ThemeOneTapOutcome, catalog: Catalog?) {
         var uploadSucceeded = false
         var uploadedSlot: Int?
 
-        // 阶段 1：读取目录拿 seq；非内置激活时先切回内置槽位 (255)。
         do {
             let initial = try catalog()
             if initial.activeSlot != MthClient.builtinSlot {
@@ -114,15 +112,13 @@ public extension MthClient {
             return (outcome, nil)
         }
 
-        // 阶段 2：上传主题（显式等待阶段 3 的 select 激活）。
         do {
             progress?(0, package.totalBytes, "② 上传主题包...")
             let slot = try upload(package, data: data, autoActivate: false, progress: progress)
             uploadedSlot = slot
             uploadSucceeded = true
         } catch let outcomeError as MthCommitOutcomeError {
-            // 提交断链已由 upload 内部重连核对定性：已写入待启用按「已上传但未确认」警示，
-            // 未写入则明确可重试。
+            // 提交断链已由 upload 内部重连核对定性：已写入待启用按「已上传但未确认」警示，未写入则明确可重试。
             switch outcomeError.outcome {
             case .writtenPendingActivate, .unknown:
                 return (.uploadedButUnverified(slot: outcomeError.slot,

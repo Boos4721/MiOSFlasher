@@ -1,12 +1,6 @@
 import Foundation
 
 /// 主题市场：索引条目（`themes/index.json` 的一条）。
-///
-/// 安全边界与分享链一致：下载后必须通过体积上限、NTM1、SHA-256、
-/// CRC32 与 NTM 包结构校验，才允许预览/导入；永不自动启用或刷写。
-/// 条目来源：仓库 `themes/`（PR 上架）或社区投稿（Worker）。
-/// 两类条目合并展示；仓库条目的 7 镜像竞速与旧分享节点全部保留，
-/// 社区条目带「社区投稿」角标，下载走主链 + 备用链竞速。
 public enum ThemeMarketEntrySource: String, Equatable, Sendable {
     case repository
     case community
@@ -36,8 +30,7 @@ public struct ThemeMarketEntry: Equatable, Identifiable, Sendable {
     /// 社区条目的绝对下载/预览链（仓库条目为 nil，走相对路径 + 镜像）。
     public let absoluteDownloadURL: URL?
     public let absolutePreviewURL: URL?
-    /// 备用下载/预览链（旧分享节点、镜像等）：与主链一起竞速，
-    /// 任一链校验通过即用，合并列表时不得丢弃。
+    /// 备用下载/预览链（旧分享节点、镜像等）：与主链一起竞速，任一链校验通过即用，合并列表时不得丢弃。
     public let alternateDownloadURLs: [URL]
     public let alternatePreviewURLs: [URL]
 
@@ -69,8 +62,7 @@ public struct ThemeMarketEntry: Equatable, Identifiable, Sendable {
         self.alternatePreviewURLs = alternatePreviewURLs
     }
 
-    /// 合并备用链后的副本（去重、保序）：同 id 条目在仓库与社区
-    /// 两边都出现时，保留仓库条目并把社区链并为备用，不丢节点。
+    /// 合并备用链后的副本（去重、保序）：同 id 条目在仓库与社区两边都出现时，保留仓库条目并把社区链并为备用，不丢节点。
     public func mergingAlternates(download: [URL], preview: [URL]) -> ThemeMarketEntry {
         func merged(_ existing: [URL], _ extra: [URL], primary: URL) -> [URL] {
             var seen: Set<String> = [primary.absoluteString]
@@ -110,10 +102,7 @@ public struct ThemeMarketEntry: Equatable, Identifiable, Sendable {
         absolutePreviewURL ?? ThemeMarketEndpoint.fileURL(path: previewPath)
     }
 
-    /// 下载候选链（build47 多镜像竞速，build60 社区条目主链+备用链）：
-    /// 仓库条目保持原 7 节点（jsDelivr×3 / gh-proxy.org / gh-proxy.com /
-    /// raw / ghproxy.net）不变，合并进来的备用链追加在后一起竞速；
-    /// 社区条目为 Worker 主链 + 索引里给的备用链（旧分享节点等）。
+    /// 下载候选链（build47 多镜像竞速，build60 社区条目主链+备用链）：仓库条目保持原 7 节点（jsDelivr×3 / gh-proxy.org / gh-proxy.com /raw / ghproxy.n…
     public var downloadCandidates: [URL] {
         let primary = source == .community
             ? [downloadURL]
@@ -218,14 +207,7 @@ public enum ThemeMarketIndexParser {
     public static let maxEntries = 500
     public static let maxTextLength = 300
 
-    /// 严格解析市场索引：任一条目不合规即整表拒绝（与 CI 校验规则对齐），
-    /// 避免坏条目混入列表后在下载阶段才暴雷。
-    /// 社区投稿索引（source=.community）放宽：version/firmware/license/
-    /// description/author 可缺省，download/preview 可为绝对 URL 或相对
-    /// `baseURL`（Worker 的 /market/ 目录）的路径，备用链认
-    /// altDownloadUrls / mirrors / shareUrls；坏条目跳过不整表拒绝，
-    /// 免得一条坏投稿拖垮整个市场列表。sha256/crc32/size 缺省时
-    /// 下载校验跳过对应项，但 NTM 包结构校验始终执行。
+    /// 严格解析市场索引：任一条目不合规即整表拒绝（与 CI 校验规则对齐），避免坏条目混入列表后在下载阶段才暴雷。
     public static func parse(_ data: Data,
                              source: ThemeMarketEntrySource = .repository,
                              baseURL: URL? = nil) -> Result<ThemeMarketIndex, ThemeMarketParseError> {
@@ -327,8 +309,7 @@ public enum ThemeMarketIndexParser {
         } else {
             return fail("crc32 必须是 0x + 8 位十六进制")
         }
-        // 下载/预览链：仓库条目严格相对路径；社区条目认绝对 URL 字段，
-        // 相对路径相对 baseURL（Worker /market/ 目录）解析。
+        // 下载/预览链：仓库条目严格相对路径；社区条目认绝对 URL 字段，相对路径相对 baseURL（Worker /market/ 目录）解析。
         func httpsURL(_ value: String?) -> URL? {
             guard let value, let url = URL(string: value),
                   url.scheme?.lowercased() == "https", url.host != nil else { return nil }
@@ -357,8 +338,7 @@ public enum ThemeMarketIndexParser {
             absolutePreview = httpsURL(raw["previewUrl"] as? String)
                 ?? httpsURL(raw["previewURL"] as? String)
                 ?? httpsURL(raw["preview"] as? String)
-            // baseURL 是目录（Worker /market/）：补尾斜杠再解析相对路径，
-            // 否则 URL 相对解析会把最后一段当文件名吞掉。
+            // baseURL 是目录（Worker /market/）：补尾斜杠再解析相对路径，否则 URL 相对解析会把最后一段当文件名吞掉。
             let directoryBase = baseURL.map { base -> URL in
                 base.absoluteString.hasSuffix("/")
                     ? base : URL(string: base.absoluteString + "/") ?? base
@@ -439,7 +419,6 @@ public enum ThemeMarketDownloadPolicy {
                                 contentType: String? = nil) -> Result<ThemeSharePreview, Failure> {
         // size=0 表示社区索引未给体积：跳过 size 项（上限仍由分享链把关）。
         guard entry.size == 0 || data.count == entry.size else {
-            // HTML 落地页等非主题内容先走分享嗅探，给出准确原因而非大小不符。
             if ThemeShareContentSniff.looksLikeHTML(data: data, contentType: contentType) {
                 return .failure(.share(.htmlResponse))
             }
@@ -463,8 +442,7 @@ public enum ThemeMarketDownloadPolicy {
     }
 }
 
-/// 市场索引缓存策略：缓存先行展示（秒开），过期后后台竞速刷新；
-/// 离线时展示缓存并标注更新时间。
+/// 市场索引缓存策略：缓存先行展示（秒开），过期后后台竞速刷新；离线时展示缓存并标注更新时间。
 public enum ThemeMarketCachePolicy {
     public static let freshInterval: TimeInterval = 6 * 3600
 
@@ -501,11 +479,7 @@ public enum ThemeMarketSearch {
     }
 }
 
-/// 市场文件多镜像候选（build47）。2026-12-21 Mac/VM 实测（759,008 B 主题包）：
-/// jsDelivr 三节点、gh-proxy.org、gh-proxy.com、raw 均可用（Mac 0.4–2.8s）；
-/// mirror.ghproxy.com 与 ghfast.top 已失效（连接失败）、statically 限流（429），
-/// 不收录；ghproxy.net 可用但慢（Mac 约 2.6–3.0s），放最后兜底。
-/// 竞速下载先到先得，顺序仅作日志编号与失败汇总次序。
+/// 市场文件多镜像候选（build47）。
 public enum ThemeMarketMirror {
     public static func candidates(path: String) -> [URL] {
         let owner = ThemeMarketEndpoint.owner
@@ -530,9 +504,7 @@ public enum ThemeMarketMirror {
     }
 }
 
-/// 竞速下载裁决（纯逻辑，可单测）：按完成先后逐个校验，第一个校验
-/// 通过者胜出并取消其余；校验失败者记入失败清单后继续等其余链；
-/// 全部完成仍无胜者则汇总失败。校验标准不变（SHA/CRC/size/NTM1）。
+/// 竞速下载裁决（纯逻辑，可单测）：按完成先后逐个校验，第一个校验通过者胜出并取消其余；校验失败者记入失败清单后继续等其余链；全部完成仍无胜者则汇总失败。
 public enum MarketDownloadRacePolicy {
     public enum Verdict: Equatable, Sendable {
         case winner(index: Int)
@@ -565,9 +537,7 @@ public enum MarketDownloadRacePolicy {
     }
 }
 
-/// 市场索引新旧对比（build47 打开自动刷新）：新条目与版本变化条目标记，
-/// 供列表「新 / 已更新」徽标与刷新完成提示。无旧索引（首次加载）时
-/// 不标记，避免首开满屏「新」。
+/// 市场索引新旧对比（build47 打开自动刷新）：新条目与版本变化条目标记，供列表「新 / 已更新」徽标与刷新完成提示。
 public enum ThemeMarketIndexDiff {
     public struct Result: Equatable, Sendable {
         public let newIDs: Set<String>
@@ -602,10 +572,7 @@ public enum ThemeMarketIndexDiff {
     }
 }
 
-/// 仓库市场 + 社区投稿合并（build60）：仓库条目在前、社区投稿追加，
-/// 同 id 时保留仓库条目并把社区的下载/预览链并为备用链——
-/// 现有 7 镜像节点与旧分享备用链都不丢；同 sha256 的社区条目
-/// 视为同一主题，不重复出现。任一侧为 nil 时返回另一侧。
+/// 仓库市场 + 社区投稿合并（build60）：仓库条目在前、社区投稿追加，同 id 时保留仓库条目并把社区的下载/预览链并为备用链——现有 7 镜像节点与旧分享备用链都不丢；同 sha256 的社区条目视为同一主题，不重…
 public enum ThemeMarketIndexMerger {
     public static func merge(repository: ThemeMarketIndex?,
                              community: ThemeMarketIndex?) -> ThemeMarketIndex? {

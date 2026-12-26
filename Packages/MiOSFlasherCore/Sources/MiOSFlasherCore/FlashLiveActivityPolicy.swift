@@ -1,9 +1,6 @@
 import Foundation
 
-/// Pure policy for the flash / theme-upload Live Activity (Dynamic Island +
-/// Lock Screen, build54). The app layer owns ActivityKit; this type only
-/// decides what state to publish and when an update is worth sending, so the
-/// throttling and clamping rules are unit-testable without a device.
+/// Pure policy for the flash / theme-upload Live Activity (Dynamic Island +Lock Screen, build54).
 public enum FlashLiveActivityPolicy {
 
     /// Snapshot published to the Live Activity.
@@ -36,16 +33,12 @@ public enum FlashLiveActivityPolicy {
         return min(1, max(0, value))
     }
 
-    /// Minimum seconds between two published updates. ActivityKit budgets
-    /// frequent updates; 1s keeps the island smooth without burning budget.
+    /// Minimum seconds between two published updates.
     public static let minUpdateInterval: TimeInterval = 1.0
-    /// A progress jump at least this large is published even inside the
-    /// throttle window so the island never lags visibly behind.
+    /// A progress jump at least this large is published even inside the throttle window so the island never lags visi…
     public static let progressJumpThreshold: Double = 0.05
 
-    /// Decide whether `next` should be published given the last published
-    /// snapshot and when it was sent. Terminal states (finished / failed)
-    /// and stage changes always publish immediately.
+    /// Decide whether `next` should be published given the last published snapshot and when it was sent.
     public static func shouldPublish(next: Snapshot,
                                      last: Snapshot?,
                                      lastSentAt: Date?,
@@ -57,11 +50,7 @@ public enum FlashLiveActivityPolicy {
         return now.timeIntervalSince(lastSentAt) >= minUpdateInterval
     }
 
-    /// Short human stage for the island (build58). Raw in-app stage text is
-    /// a technical log line ("BEGIN 握手成功 (batchAck=128, resume=-1, 共
-    /// 32541 包)，开始...") that truncates badly in the expanded island, so
-    /// known phases map to a few characters and anything else is sanitized:
-    /// prefixes, parentheticals and "|" tails stripped, length capped.
+    /// Short human stage for the island (build58).
     public static func displayStage(_ raw: String) -> String {
         var text = raw.trimmingCharacters(in: .whitespaces)
         for prefix in ["状态: ", "状态：", "主题传输状态: ", "主题传输状态：", "一键刷机: ", "一键刷机："] {
@@ -98,11 +87,7 @@ public enum FlashLiveActivityPolicy {
         return sanitize(text, limit: 16)
     }
 
-    /// Short detail line for the island (build58): keep only transfer rate
-    /// and remaining time ("30 KB/s · 剩余约 2分10秒"). The raw stats line
-    /// repeats the percent and packet counts the island already shows and
-    /// overflowed the expanded region. Non-stats detail (finish label /
-    /// failure reason) is sanitized and capped instead.
+    /// Short detail line for the island (build58): keep only transfer rate and remaining time ("30 KB/s · 剩余约 2分10秒")…
     public static func displayDetail(_ raw: String) -> String {
         let text = raw.trimmingCharacters(in: .whitespaces)
         if text.isEmpty { return "" }
@@ -142,7 +127,6 @@ public enum FlashLiveActivityPolicy {
 
     private static func sanitize(_ raw: String, limit: Int) -> String {
         var text = raw
-        // Drop parentheticals, full- or half-width, wherever they appear.
         for (open, close) in [("(", ")"), ("（", "）")] {
             while let start = text.range(of: open),
                   let end = text.range(of: close, range: start.upperBound..<text.endIndex) {

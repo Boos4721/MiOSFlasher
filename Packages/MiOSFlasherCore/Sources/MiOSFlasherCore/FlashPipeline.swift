@@ -1,7 +1,6 @@
 import Foundation
 
-/// Ordered stages of the one-tap flash pipeline. The UI renders this list
-/// directly; the app layer drives side effects per stage.
+/// Ordered stages of the one-tap flash pipeline.
 public enum FlashPipelineStage: String, CaseIterable, Equatable, Sendable {
     case connect
     case authenticate
@@ -97,8 +96,7 @@ public enum FlashPipelinePolicy {
         return all[index + 1]
     }
 
-    /// Mirrors `OperationGate` + cooldown so the pipeline never starts while
-    /// another operation is running or while the dashboard is rebooting.
+    /// Mirrors `OperationGate` + cooldown so the pipeline never starts while another operation is running or while th…
     public static func canStart(operation: OperationState,
                                 cooldownRemaining: TimeInterval) -> String? {
         if operation != .idle {
@@ -129,8 +127,7 @@ public enum FlashPipelinePolicy {
         return nil
     }
 
-    /// The explicit pre-flash confirmation must show a complete, valid target;
-    /// flashing is never allowed with a missing or stale target.
+    /// The explicit pre-flash confirmation must show a complete, valid target;flashing is never allowed with a missin…
     public static func confirmationProblem(_ target: FlashPipelineTarget) -> String? {
         guard VehicleModelCatalog.isSerial(target.serial) else {
             return "目标车辆 SN 无效，无法确认刷机"
@@ -154,8 +151,7 @@ public enum FlashPipelinePolicy {
         return nil
     }
 
-    /// Safe retry point after a stage fails. Flash failures always return to
-    /// firmware validation so the user re-confirms before flashing again.
+    /// Safe retry point after a stage fails.
     public static func retryStage(after stage: FlashPipelineStage) -> FlashPipelineStage {
         switch stage {
         case .connect, .authenticate, .readWifi, .joinHotspot, .validateFirmware:
@@ -168,8 +164,7 @@ public enum FlashPipelinePolicy {
     }
 }
 
-/// Pure stage machine for the one-tap flash pipeline (Item 3).
-/// Network / BLE / UI side effects stay in the app layer.
+/// Pure stage machine for the one-tap flash pipeline (Item 3).Network / BLE / UI side effects stay in the app lay…
 public struct FlashPipelineMachine: Equatable, Sendable {
     public private(set) var stage: FlashPipelineStage?
     public private(set) var completed: Set<FlashPipelineStage> = []
@@ -197,9 +192,7 @@ public struct FlashPipelineMachine: Equatable, Sendable {
         return true
     }
 
-    /// Moves to the next stage in order, recording all earlier stages as done.
-    /// Stages cannot be skipped, and `.flash` is only reachable through
-    /// `confirmFlash()`.
+    /// Moves to the next stage in order, recording all earlier stages as done.Stages cannot be skipped, and `.flash`…
     @discardableResult
     public mutating func advance(to next: FlashPipelineStage) -> Bool {
         guard isRunning, let current = stage else { return false }
@@ -216,8 +209,7 @@ public struct FlashPipelineMachine: Equatable, Sendable {
         return true
     }
 
-    /// Enters the pre-flash confirmation pause with the exact target shown to
-    /// the user. Can be called again while unconfirmed if the target changed.
+    /// Enters the pre-flash confirmation pause with the exact target shown to the user.
     @discardableResult
     public mutating func awaitConfirmation(for target: FlashPipelineTarget) -> Bool {
         guard isRunning, stage == .confirm, !confirmed else { return false }
@@ -237,8 +229,7 @@ public struct FlashPipelineMachine: Equatable, Sendable {
         return true
     }
 
-    /// Marks the current stage complete and moves to the next one. Returns the
-    /// next stage, or nil when the pipeline has finished.
+    /// Marks the current stage complete and moves to the next one.
     @discardableResult
     public mutating func completeCurrent() -> FlashPipelineStage? {
         guard isRunning, let current = stage else { return nil }
@@ -267,9 +258,7 @@ public struct FlashPipelineMachine: Equatable, Sendable {
         return failure
     }
 
-    /// Clears the failure and rewinds to a safe stage (never forward).
-    /// `override` lets the app layer rewind further, e.g. to reconnect after
-    /// a BLE disconnect during authentication.
+    /// Clears the failure and rewinds to a safe stage (never forward).`override` lets the app layer rewind further, e…
     @discardableResult
     public mutating func retry(to override: FlashPipelineStage? = nil) -> Bool {
         guard failure != nil, let currentStage = stage, !finished else { return false }

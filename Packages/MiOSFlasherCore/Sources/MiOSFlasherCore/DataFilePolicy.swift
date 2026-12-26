@@ -1,17 +1,6 @@
 import Foundation
 
-/// /data 文件管理器的纯策略（build59）：路径守卫、删除保护名单、
-/// 条目分类与旧固件降级判定。App 层只负责发 FS_LIST / FS_DELETE
-/// 和展示，不在这里做任何网络 IO，便于单测。
-///
-/// 删除口径（保守优先，删错比删不掉严重）：
-/// - 非法路径、/data 与 /data/mios 根目录：禁止；
-/// - /data/mios 之外的系统路径：禁止（本管理器只清理 MiOS 自己的目录，
-///   系统文件即使带令牌也不从这里删）；
-/// - 正在使用的主题槽位文件：禁止，先切回内置/其他主题再说；
-/// - 已安装（槽位在用）但非激活的主题文件、槽位残留文件、配置文件、
-///   目录：强警告二次确认后可删（目录仅空目录可删，车机端会拒绝非空）；
-/// - stage.tmp 等临时残留、普通未知文件：普通二次确认可删。
+/// /data 文件管理器的纯策略（build59）：路径守卫、删除保护名单、条目分类与旧固件降级判定。
 public enum DataFilePolicy {
 
     // MARK: - 路径
@@ -85,14 +74,11 @@ public enum DataFilePolicy {
         return stems.contains(stem)
     }
 
-    /// 从文件名里提取主题槽位号。兼容 slot_0 / slot0 / slot-0 /
-    /// theme_slot_3_a.ntm / slot_7_b 等命名；提取不到返回 nil。
-    /// 只认 0..<maxSlots 的编号，避免把普通数字文件名误判成槽位。
+    /// 从文件名里提取主题槽位号。
     public static func slotNumber(inFileName name: String) -> Int? {
         let lower = name.lowercased()
         guard let range = lower.range(of: "slot") else { return nil }
         var index = range.upperBound
-        // 跳过 slot 与编号之间的分隔符。
         while index < lower.endIndex, "_-. ".contains(lower[index]) {
             index = lower.index(after: index)
         }
@@ -129,8 +115,7 @@ public enum DataFilePolicy {
         }
     }
 
-    /// 删除决策。activeSlot 为当前激活槽位（内置 255 或 nil 表示无外部激活），
-    /// usedSlots 为目录里已安装主题占用的槽位集合。
+    /// 删除决策。
     public static func deleteDecision(path rawPath: String,
                                       isDirectory: Bool,
                                       activeSlot: Int?,
@@ -145,8 +130,7 @@ public enum DataFilePolicy {
             return .forbidden(reason: "\(path) 不在 /data/mios 内，属于系统路径，本管理器禁止删除系统文件。")
         }
         let name = (path as NSString).lastPathComponent
-        // 槽位文件也可能放在 slot_N 子目录里（如 /data/mios/slot_0/theme.ntm），
-        // 任一路径段带槽位号都按槽位文件保护。
+        // 槽位文件也可能放在 slot_N 子目录里（如 /data/mios/slot_0/theme.ntm），任一路径段带槽位号都按槽位文件保护。
         let slotInPath = path.split(separator: "/").compactMap { slotNumber(inFileName: String($0)) }.first
         if let slot = slotInPath {
             if let activeSlot, activeSlot == slot {
@@ -173,8 +157,6 @@ public enum DataFilePolicy {
     // MARK: - 旧固件降级
 
     /// FS_LIST / FS_DELETE 失败是否应降级为「旧固件不支持」。
-    /// 车机明确回了状态错误（认识包头但拒绝该操作）才算不支持；
-    /// 超时/无响应更可能是没加入热点，不能误报成固件问题。
     public static func isUnsupportedFirmwareError(isStatusError: Bool) -> Bool {
         isStatusError
     }

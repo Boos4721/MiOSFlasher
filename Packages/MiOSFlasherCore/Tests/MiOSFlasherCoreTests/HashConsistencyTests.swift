@@ -13,8 +13,7 @@ final class HashConsistencyTests: XCTestCase {
         return out
     }
 
-    /// CryptoKit (when available) and the pure Swift fallback must agree for
-    /// every padding boundary (empty, sub-block, exact block, multi-block).
+    /// CryptoKit (when available) and the pure Swift fallback must agree for every padding boundary (empty, sub-block…
     func testCryptoKitMatchesPureSwiftPath() {
         let lengths = [0, 1, 2, 3, 31, 55, 56, 57, 63, 64, 65, 119, 120, 127, 128, 129, 255, 256, 1000, 4096]
         for length in lengths {
@@ -35,7 +34,6 @@ final class HashConsistencyTests: XCTestCase {
     }
 
     func testMultiBlockKnownVectors() {
-        // 448-bit message boundary (56 bytes) and 512-bit block boundary (64 bytes).
         let fiftySix = Array("abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq".utf8)
         XCTAssertEqual(Hex.encode(SHA256Hash.hash(fiftySix)),
                        "248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1")

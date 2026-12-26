@@ -16,7 +16,6 @@ struct ContentView: View {
     /// 启动弹窗（每次启动都弹，确认关闭）：防倒卖声明，新旧版本 IPA 均带。
     @State private var showAntiResaleNotice: Bool = {
         #if DEBUG
-        // 截图/演示 harness 不弹，避免挡住自动化截图；Release/Hotspot 每次启动必弹。
         if ProcessInfo.processInfo.environment.keys.contains(where: { $0.hasPrefix("MIOS_UI_DEMO") }) {
             return false
         }
@@ -57,10 +56,10 @@ struct ContentView: View {
             #if DEBUG
             SimulatorDebugCapture.shared.runIfRequested()
             TourVideoExportProbe.runIfRequested()
-            RoadTestCompositeProbe.runIfRequested()
             #endif
             model.autoCheckAppUpdateIfNeeded()
             model.refreshRemoteConfig()
+            model.autoRefreshThemeMarket()
         }
         .alert(model.remoteConfig.announcement.title,
                isPresented: Binding(
@@ -71,7 +70,6 @@ struct ContentView: View {
                 showAntiResaleNotice = false
             }
         } message: {
-            // 热配置正文优先；配置为默认文案时 update.json 公告仍可覆盖。
             Text(model.remoteConfig.announcement.message == AntiResaleNotice.body
                  ? AntiResaleNotice.resolved(remote: model.remoteAnnouncement)
                  : model.remoteConfig.announcement.message)
@@ -102,6 +100,9 @@ struct ContentView: View {
         }
         .onChange(of: scenePhase) { phase in
             model.handleScenePhaseChange(isActive: phase == .active)
+            if phase == .active {
+                model.autoRefreshThemeMarket()
+            }
         }
         .onOpenURL { url in
             if url.scheme?.lowercased() == ThemeShareLink.scheme {

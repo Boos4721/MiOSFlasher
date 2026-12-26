@@ -1,7 +1,7 @@
 import Foundation
 import CoreMedia
 
-/// 演示视频 / 路测合成视频的帧率选项（30 / 60，默认 60）。
+/// 演示视频的帧率选项（30 / 60，默认 60）。
 public enum TourVideoFPS: Int, CaseIterable, Equatable, Sendable, Identifiable {
     case fps30 = 30
     case fps60 = 60
@@ -32,7 +32,7 @@ public enum TourVideoFPS: Int, CaseIterable, Equatable, Sendable, Identifiable {
     }
 }
 
-/// 导出帧率偏好（UserDefaults 持久化，演示视频与路测合成共用）。
+/// 导出帧率偏好（UserDefaults 持久化）。
 public struct VideoExportFPSPreference {
     public static let storageKey = "mios.videoExport.fps"
 
@@ -51,13 +51,7 @@ public struct VideoExportFPSPreference {
     }
 }
 
-/// Pure frame sequencing for exporting the one-tap preview tour as MP4.
-///
-/// Deterministic fixed-dt stepping mirrors `captureFrame`: frame `n` is at
-/// `n * dt`, the tour advances by `dt` per frame, and the captions follow the
-/// scene boundary at the same timestamps. `fps` is honored end-to-end: the VM
-/// fixed step is `1/fps`, the AVAssetWriter presentation times use timescale
-/// `fps`, and `frameCount == round(duration * fps)`.
+/// Pure frame sequencing for exporting the one-tap preview tour as MP4.Deterministic fixed-dt stepping mirrors `c…
 public struct TourVideoPlan: Equatable, Sendable {
     public static let width = 854
     public static let height = 480
@@ -122,7 +116,6 @@ public struct TourVideoPlan: Equatable, Sendable {
         self.sceneDuration = total / Double(durations.count)
         self.fps = safeFPS
         self.includeCaptions = includeCaptions
-        // Rounded frame count so duration == frameCount / fps exactly.
         self.frameCount = max(1, Int((total * Double(safeFPS)).rounded()))
         self.duration = Double(self.frameCount) / Double(safeFPS)
     }
@@ -159,8 +152,7 @@ public struct TourVideoPlan: Equatable, Sendable {
         Double(frame) * frameInterval
     }
 
-    /// AVAssetWriter presentation time for `frame`: timescale is always the
-    /// chosen `fps`, so frame `n` lands at `n / fps` seconds.
+    /// AVAssetWriter presentation time for `frame`: timescale is always the chosen `fps`, so frame `n` lands at `n /…
     public func presentationTime(forFrame frame: Int) -> CMTime {
         CMTime(value: CMTimeValue(frame), timescale: CMTimeScale(fps))
     }

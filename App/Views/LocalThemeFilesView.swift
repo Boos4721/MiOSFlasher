@@ -64,7 +64,7 @@ struct LocalThemeFilesToolbarCard: View {
                 .accessibilityLabel("刷新本机主题文件列表")
             }
 
-            AppButton(title: "选择本地 .ntm 主题包", icon: "square.and.arrow.down", tone: .accent, filled: true) {
+            AppButton(title: "批量导入 .ntm 主题包（可多选）", icon: "square.and.arrow.down", tone: .accent, filled: true) {
                 model.log("正在打开系统文件选择器…")
                 showThemePicker = true
             }

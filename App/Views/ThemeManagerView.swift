@@ -59,6 +59,9 @@ struct ThemeManagerView: View {
     @State private var comparePickerRequest: ComparePickerRequest?
     @State private var showThemeMarket = UIDemo.marketDemoOpen
     @State private var showCleanOrphansConfirm = false
+    @State private var batchSelecting = false
+    @State private var batchSelectedPaths: Set<String> = []
+    @State private var showBatchDeleteConfirm = false
 
     private var hasHost: Bool {
         !model.tftIP.trimmingCharacters(in: .whitespaces).isEmpty
@@ -79,6 +82,15 @@ struct ThemeManagerView: View {
                 || "#\(slot.slot)".contains(query)
                 || "槽位 \(slot.slot)".contains(query)
         }
+    }
+
+    /// 批量已选且仍存在的条目（文件被删/刷新后选择集不留幽灵路径）。
+    private var batchSelectedEntries: [ThemeFileEntry] {
+        model.localThemeFiles.filter { batchSelectedPaths.contains($0.path) }
+    }
+    private var allFilteredBatchSelected: Bool {
+        !filteredLocalThemeFiles.isEmpty
+            && filteredLocalThemeFiles.allSatisfy { batchSelectedPaths.contains($0.path) }
     }
 
     private var filteredLocalThemeFiles: [ThemeFileEntry] {
@@ -165,6 +177,14 @@ struct ThemeManagerView: View {
                 Text("将回收未被主题槽位引用的旧 A/B 主题与 stage.tmp 残留。已安装和正在使用的主题不受影响。")
             }
         }
+        .confirmationDialog("批量删除 \(batchSelectedEntries.count) 个本机主题文件？",
+                            isPresented: $showBatchDeleteConfirm, titleVisibility: .visible) {
+            Button("批量删除", role: .destructive) {
+                model.deleteThemeFiles(batchSelectedEntries)
+                batchSelectedPaths.removeAll(); batchSelecting = false
+            }
+            Button("取消", role: .cancel) {}
+        } message: { Text("此操作不可撤销；已载入内存的主题也会清除。") }
         .sheet(item: $comparePickerRequest) { request in
             ThemeComparePickerView(themeATitle: request.source.displayName,
                                    excludedKey: request.source.key) { picked in
@@ -173,13 +193,12 @@ struct ThemeManagerView: View {
             }
             .appSheetPresentation()
         }
-        .sheet(isPresented: $model.showTelemetryCenter) {
-            TelemetryRecordingsView(pipeline: model.telemetryPipeline)
-                .appSheetPresentation()
-        }
         .sheet(isPresented: $showThemeMarket) {
             ThemeMarketView()
                 .appSheetPresentation()
+        }
+        .onChange(of: model.localThemeFiles) { files in
+            batchSelectedPaths.formIntersection(Set(files.map(\.path)))
         }
         .sheet(isPresented: $showThemePicker) {
             DocumentPicker(
@@ -190,8 +209,55 @@ struct ThemeManagerView: View {
                 onCancel: {
                     showThemePicker = false
                     model.log("已取消选择主题")
+                },
+                allowsMultipleSelection: true,
+                onPickMultiple: { urls in
+                    showThemePicker = false
+                    model.pickThemeFiles(urls: urls)
                 }
             )
+        }
+    }
+
+    private var batchBar: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 8) {
+                AppButton(title: batchSelecting ? "完成" : "批量选择", icon: "checklist",
+                          tone: .neutral, compact: true,
+                          disabled: model.batchThemeOperation != nil) {
+                    batchSelecting.toggle()
+                    if !batchSelecting { batchSelectedPaths.removeAll() }
+                }
+                if batchSelecting {
+                    AppButton(title: allFilteredBatchSelected ? "取消全选" : "全选当前列表",
+                              icon: "checkmark.circle", tone: .secondary, compact: true) {
+                        let filtered = Set(filteredLocalThemeFiles.map(\.path))
+                        if allFilteredBatchSelected { batchSelectedPaths.subtract(filtered) }
+                        else { batchSelectedPaths.formUnion(filtered) }
+                    }
+                    AppButton(title: "批量删除（\(batchSelectedEntries.count)）", icon: "trash",
+                              tone: .warning, compact: true,
+                              disabled: batchSelectedEntries.isEmpty
+                                  || model.batchThemeOperation != nil) {
+                        showBatchDeleteConfirm = true
+                    }
+                }
+                Spacer(minLength: 0)
+            }
+            if batchSelecting {
+                Text(batchSelectedEntries.isEmpty
+                     ? "点任意主题卡片即可勾选/取消（批量模式下卡片按钮不触发）"
+                     : "已选 \(batchSelectedEntries.count) 个 · 共 \(FileSizeText.format(batchSelectedEntries.reduce(0) { $0 + $1.size }))")
+                    .font(.caption2)
+                    .foregroundColor(Palette.textSecondary)
+            }
+            if let operation = model.batchThemeOperation {
+                HStack(spacing: 6) {
+                    ProgressView().scaleEffect(0.7)
+                    Text(operation).font(.caption2).foregroundColor(Palette.textSecondary)
+                        .lineLimit(1).truncationMode(.middle)
+                }
+            }
         }
     }
 
@@ -220,6 +286,9 @@ struct ThemeManagerView: View {
 
                 ThemeOverviewCard(showThemePicker: $showThemePicker)
                     .cardStackRow(top: 10, bottom: 5)
+
+                ThemeMarketEntryCard { showThemeMarket = true }
+                    .cardStackRow()
 
                 Button {
                     model.shareSheetRequest = .scan
@@ -250,68 +319,6 @@ struct ThemeManagerView: View {
                 }
                 .buttonStyle(PressableButtonStyle())
                 .accessibilityLabel("主题分享二维码与扫码")
-                .cardStackRow()
-
-                Button {
-                    showThemeMarket = true
-                } label: {
-                    HStack(spacing: 10) {
-                        Image(systemName: "storefront.fill")
-                            .font(.footnote.weight(.semibold))
-                            .foregroundColor(Palette.toneB)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("主题市场 · 社区主题")
-                                .font(.footnote.weight(.semibold))
-                                .foregroundColor(Palette.text)
-                            Text("浏览社区主题，模拟器预览后导入或一键刷入；也可 PR 提交你的主题上架")
-                                .font(.caption2)
-                                .foregroundColor(Palette.textSecondary)
-                                .lineLimit(2)
-                                .fixedSize(horizontal: false, vertical: true)
-                        }
-                        Spacer(minLength: 4)
-                        Image(systemName: "chevron.right")
-                            .font(.caption.weight(.semibold))
-                            .foregroundColor(Palette.textSecondary)
-                    }
-                    .padding(12)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(RoundedRectangle(cornerRadius: Layout.innerRadius, style: .continuous).fill(Palette.surface))
-                    .overlay(RoundedRectangle(cornerRadius: Layout.innerRadius, style: .continuous).stroke(Palette.border, lineWidth: 1))
-                }
-                .buttonStyle(PressableButtonStyle())
-                .accessibilityLabel("主题市场")
-                .cardStackRow()
-
-                Button {
-                    model.showTelemetryCenter = true
-                } label: {
-                    HStack(spacing: 10) {
-                        Image(systemName: "waveform.path.ecg")
-                            .font(.footnote.weight(.semibold))
-                            .foregroundColor(Palette.toneA)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("遥测录制 · 回放 · 副仪表")
-                                .font(.footnote.weight(.semibold))
-                                .foregroundColor(Palette.text)
-                            Text("只读 BLE 遥测录制 · 合成示例回放 · 驻车演示副仪表 · GPS 轨迹")
-                                .font(.caption2)
-                                .foregroundColor(Palette.textSecondary)
-                                .lineLimit(2)
-                                .fixedSize(horizontal: false, vertical: true)
-                        }
-                        Spacer(minLength: 4)
-                        Image(systemName: "chevron.right")
-                            .font(.caption.weight(.semibold))
-                            .foregroundColor(Palette.textSecondary)
-                    }
-                    .padding(12)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(RoundedRectangle(cornerRadius: Layout.innerRadius, style: .continuous).fill(Palette.surface))
-                    .overlay(RoundedRectangle(cornerRadius: Layout.innerRadius, style: .continuous).stroke(Palette.border, lineWidth: 1))
-                }
-                .buttonStyle(PressableButtonStyle())
-                .accessibilityLabel("遥测录制与回放")
                 .cardStackRow()
 
                 if let reason = model.themeConflictReason {
@@ -412,6 +419,10 @@ struct ThemeManagerView: View {
                                            sortOrder: $localSortOrder)
                     .cardStackRow()
 
+                if !model.localThemeFiles.isEmpty {
+                    batchBar.cardStackRow()
+                }
+
                 if model.localThemeFilesLoading && model.localThemeFiles.isEmpty {
                     LoadingStateCard(title: "正在扫描本机主题文件…",
                                      message: "后台读取 Documents（含 Inbox）并校验 NTM1 包头与 CRC32。")
@@ -435,6 +446,7 @@ struct ThemeManagerView: View {
                         .cardStackRow()
                 } else {
                     ForEach(filteredLocalThemeFiles) { entry in
+                      ZStack(alignment: .topTrailing) {
                         LocalThemeFileCard(entry: entry,
                                            thumbnailStore: thumbnailStore,
                                            busy: model.themeBusy,
@@ -452,6 +464,35 @@ struct ThemeManagerView: View {
                                            onRename: { renameTarget = entry },
                                            onShare: { fileSheet = .share(entry) },
                                            onDelete: { pendingDeletion = .file(entry) })
+                        if batchSelecting {
+                            // 整卡点选：覆盖层拦截卡片内按钮，批量模式下不会误触上传/删除。
+                            Color.clear
+                                .contentShape(RoundedRectangle(cornerRadius: Layout.slotRadius,
+                                                               style: .continuous))
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: Layout.slotRadius,
+                                                     style: .continuous)
+                                        .stroke(batchSelectedPaths.contains(entry.path)
+                                                ? Palette.toneB : Color.clear, lineWidth: 2))
+                                .onTapGesture {
+                                    if batchSelectedPaths.contains(entry.path) {
+                                        batchSelectedPaths.remove(entry.path)
+                                    } else {
+                                        batchSelectedPaths.insert(entry.path)
+                                    }
+                                }
+                                .accessibilityLabel("批量选择 \(entry.fileName)")
+                                .accessibilityValue(batchSelectedPaths.contains(entry.path)
+                                                    ? "已选" : "未选")
+                            Image(systemName: batchSelectedPaths.contains(entry.path)
+                                  ? "checkmark.circle.fill" : "circle")
+                                .font(.title3)
+                                .foregroundColor(batchSelectedPaths.contains(entry.path)
+                                                 ? Palette.toneB : Palette.muted)
+                                .padding(10)
+                                .allowsHitTesting(false)
+                        }
+                      }
                             .cardStackRow()
                     }
                 }
@@ -462,7 +503,6 @@ struct ThemeManagerView: View {
                     .accessibilityHidden(true)
                     .id("theme-end")
 
-                // 底部余量：让最后一张卡片能完整滚出悬浮 TabBar 遮挡区
                 Color.clear
                     .frame(height: Layout.tabBarClearance)
                     .cardStackRow(top: 0, bottom: 0)
@@ -492,11 +532,7 @@ struct ThemeManagerView: View {
                 }
             }
             .onAppear {
-                if UIDemo.telemetryDashboardDemo {
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
-                        model.showTelemetryCenter = true
-                    }
-                }
+                model.preloadThemeMarketCache()
                 if let anchor = UIDemo.initialThemeScrollAnchor {
                     DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
                         proxy.scrollTo(anchor, anchor: .top)
@@ -528,6 +564,111 @@ struct ThemeManagerView: View {
             validatingFileID = nil
             fileSheet = .detail(updated)
         }
+    }
+}
+
+// MARK: - Theme market entry
+
+/// 主题市场入口：沿用原版 IPA 的浅青卡面、深青图标与描边，置于分享卡之前；
+/// 主题数/新上架角标来自预载的落盘缓存索引，进主题页即可见，不等打开市场。
+private struct ThemeMarketEntryCard: View {
+    @EnvironmentObject private var model: AppModel
+    var onOpen: () -> Void
+
+    private var freshCount: Int {
+        model.marketNewEntryIDs.count + model.marketUpdatedEntryIDs.count
+    }
+
+    private var subtitle: String {
+        guard let index = model.marketIndex else {
+            return "浏览社区主题，模拟器预览后导入或一键刷入"
+        }
+        if let updatedAt = index.updatedAt, !updatedAt.isEmpty {
+            return "更新于 \(updatedAt) · 点按浏览"
+        }
+        return "点按浏览全部社区主题"
+    }
+
+    var body: some View {
+        Button {
+            Haptics.light()
+            onOpen()
+        } label: {
+            HStack(spacing: 10) {
+                Image(systemName: "storefront.fill")
+                    .font(.headline.weight(.bold))
+                    .foregroundColor(Palette.onFill)
+                    .frame(width: 38, height: 38)
+                    .background(RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .fill(LinearGradient(colors: [Palette.toneA, Palette.toneB],
+                                             startPoint: .topLeading, endPoint: .bottomTrailing)))
+                VStack(alignment: .leading, spacing: 1) {
+                    HStack(spacing: 6) {
+                        Text("主题市场")
+                            .font(.headline.weight(.bold))
+                            .foregroundColor(Palette.text)
+                        if freshCount > 0 {
+                            Text("\(freshCount) 新")
+                                .font(.caption2.weight(.bold))
+                                .foregroundColor(Palette.toneA)
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 2)
+                                .background(Capsule().fill(Palette.toneA.opacity(0.16)))
+                        }
+                    }
+                    Text(subtitle)
+                        .font(.footnote)
+                        .foregroundColor(Palette.textSecondary)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                }
+                Spacer(minLength: 4)
+                if model.marketLoading {
+                    ProgressView()
+                        .controlSize(.small)
+                        .tint(Palette.toneB)
+                } else if let index = model.marketIndex {
+                    VStack(alignment: .trailing, spacing: 0) {
+                        Text("\(index.themes.count)")
+                            .font(.headline.weight(.bold))
+                            .foregroundColor(Palette.toneA)
+                        Text("个主题")
+                            .font(.caption2)
+                            .foregroundColor(Palette.textSecondary)
+                    }
+                }
+                Image(systemName: "chevron.right")
+                    .font(.subheadline.weight(.bold))
+                    .foregroundColor(Palette.toneB)
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 12)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(
+                RoundedRectangle(cornerRadius: Layout.cardRadius, style: .continuous)
+                    .fill(LinearGradient(colors: [Palette.toneA.opacity(0.18), Palette.surface,
+                                                  Palette.toneB.opacity(0.18)],
+                                         startPoint: .leading, endPoint: .trailing))
+            )
+            .overlay(RoundedRectangle(cornerRadius: Layout.cardRadius, style: .continuous)
+                .stroke(LinearGradient(colors: [Palette.toneA.opacity(0.55),
+                                                Palette.toneB.opacity(0.55)],
+                                       startPoint: .leading, endPoint: .trailing),
+                        lineWidth: 1.5))
+        }
+        .buttonStyle(PressableButtonStyle())
+        .accessibilityLabel(accessibilityText)
+    }
+
+    private var accessibilityText: String {
+        var text = "主题市场"
+        if let index = model.marketIndex {
+            text += "，共 \(index.themes.count) 个社区主题"
+        }
+        if freshCount > 0 {
+            text += "，\(freshCount) 个新上架或更新"
+        }
+        return text + "，点按打开"
     }
 }
 
@@ -597,7 +738,7 @@ struct ThemeOverviewCard: View {
                               disabled: model.themeBusy || model.themeConflictReason != nil) {
                         model.refreshCatalog()
                     }
-                    AppButton(title: "导入 .ntm", icon: "square.and.arrow.down", tone: .neutral) {
+                    AppButton(title: "批量导入 .ntm", icon: "square.and.arrow.down", tone: .neutral) {
                         model.log("正在打开系统文件选择器…")
                         showThemePicker = true
                     }
@@ -617,7 +758,7 @@ struct ThemeOverviewCard: View {
                               disabled: model.themeBusy || !hasHost || model.themeConflictReason != nil) {
                         model.refreshCatalog()
                     }
-                    AppButton(title: "导入 .ntm", icon: "square.and.arrow.down", tone: .neutral) {
+                    AppButton(title: "批量导入 .ntm", icon: "square.and.arrow.down", tone: .neutral) {
                         model.log("正在打开系统文件选择器…")
                         showThemePicker = true
                     }

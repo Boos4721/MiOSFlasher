@@ -3,10 +3,7 @@ import AVFoundation
 import PhotosUI
 import MiOSFlasherCore
 
-/// W3 / build32 主题分享面板：
-/// - 分享模式：匿名直链上传生成二维码（catbox / litterbox / filebin / uguu，自动模式冗余双链）、粘贴直链生成二维码、最近分享历史；
-/// - 接收模式：扫码 / 粘贴深链 → HTTPS 下载（1088 KB 上限）→ NTM1 校验 + SHA-256 比对 → 显式确认导入。
-/// 永不自动启用或刷写。
+/// W3 / build32 主题分享面板：- 分享模式：匿名直链上传生成二维码（catbox / litterbox / filebin / uguu，自动模式冗余双链）、粘贴直链生成二维码、最近分享历史；- 接收模式：扫…
 struct ThemeShareSheet: View {
     enum Mode: Identifiable {
         case share(ThemeShareAsset)
@@ -765,8 +762,7 @@ struct ThemeShareSheet: View {
             .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(Palette.border, lineWidth: 1))
             .accessibilityLabel(label)
     }
-    /// 相册选图导入：Vision 解码二维码后走与相机扫码相同的导入流程
-    /// （深链解析 → HTTPS 下载 → SHA-256 校验 → 预览确认）。
+    /// 相册选图导入：Vision 解码二维码后走与相机扫码相同的导入流程（深链解析 → HTTPS 下载 → SHA-256 校验 → 预览确认）。
     private func handlePickedPhoto(_ data: Data?) {
         guard let data else {
             model.shareError = "无法读取所选图片，请换一张二维码图片重试。"
@@ -792,8 +788,7 @@ struct ThemeShareSheet: View {
 }
 
 
-/// 相册图片选择器（PHPicker，iOS 15 可用）：只读取所选图片数据做本地
-/// 二维码解码，不上传任何图片。
+/// 相册图片选择器（PHPicker，iOS 15 可用）：只读取所选图片数据做本地二维码解码，不上传任何图片。
 struct ThemeQRPhotoPickerView: UIViewControllerRepresentable {
     var onPick: (Data?) -> Void
     var onCancel: () -> Void

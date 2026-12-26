@@ -69,7 +69,6 @@ public enum TourVideoFileProbe {
         }
         var frameCount = 0
         while let sample = output.copyNextSampleBuffer() {
-            // AVAssetReader 会额外产出无样本的附件/同步缓冲（numSamples == 0），只统计真实帧。
             frameCount += CMSampleBufferGetNumSamples(sample)
         }
         if reader.status == .failed {

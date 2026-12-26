@@ -3,9 +3,7 @@ import Foundation
 import CryptoKit
 #endif
 
-// Pure Swift digests so that the protocol layer compiles and is unit-tested
-// identically on Linux (CI sanity build) and on iOS (real app). On Apple
-// platforms CryptoKit provides the fast path without copying the whole buffer.
+// Pure Swift digests so that the protocol layer compiles and is unit-tested identically on Linux (CI sanity buil…
 
 public enum MD5Hash {
     private static let shift: [UInt32] = [
@@ -32,9 +30,7 @@ public enum MD5Hash {
         #endif
     }
 
-    /// Pure Swift implementation used on platforms without CryptoKit and as
-    /// the consistency oracle in tests. Only the trailing sub-block is padded,
-    /// so the full message is never copied.
+    /// Pure Swift implementation used on platforms without CryptoKit and as the consistency oracle in tests.
     static func pureSwiftHash(_ message: [UInt8]) -> [UInt8] {
         var a0: UInt32 = 0x6745_2301
         var b0: UInt32 = 0xEFCD_AB89

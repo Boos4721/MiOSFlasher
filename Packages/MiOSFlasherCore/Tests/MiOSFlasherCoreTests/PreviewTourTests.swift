@@ -14,7 +14,6 @@ final class PreviewTourTests: XCTestCase {
     }
 
     func testSceneOrderAndDurationsMatchScript() {
-        // Demo sequence: every scene once, no standalone phone page.
         let scenes = PreviewTourScene.allCases.filter { $0 != .phonePage }
         XCTAssertEqual(scenes.map(\.title), [
             "开机动画", "驾驶舱巡航", "全屏加速", "换挡", "倒车", "充电",
@@ -46,7 +45,6 @@ final class PreviewTourTests: XCTestCase {
         var speeds: [Double] = [tour.currentState?.speedKmh ?? -1]
         for step in 1...29 {
             let state = tour.tick(dt: 0.1)!
-            // build35：巡航前 0.9s 为 READY 点亮等待（P 档），之后挂 D
             XCTAssertEqual(state.gear, step <= 9 ? .p : .d)
             XCTAssertGreaterThanOrEqual(state.speedKmh, previous, "speed must not drop at step \(step)")
             previous = state.speedKmh
@@ -54,13 +52,11 @@ final class PreviewTourTests: XCTestCase {
             XCTAssertEqual(tour.currentScene, .cruise)
         }
         XCTAssertEqual(speeds.first ?? -1, 0, accuracy: 0.0001)
-        // build35：READY 点亮占前 0.9s，t=2.9 时车速 83.6（终点仍 88）
         XCTAssertGreaterThan(speeds.last ?? 0, 80)
 
         var midTour = PreviewTour(baseState: base)
         midTour.start(at: .cruise)
         let at42 = midTour.tick(dt: 1.5)!
-        // build35：READY 点亮占前 0.9s，t=1.5 时车速曲线在 24（原 42 点后移）
         XCTAssertEqual(at42.speedKmh, 24, accuracy: 0.001)
         XCTAssertTrue(at42.effectiveReady)
         let near88 = midTour.tick(dt: 1.4)!
@@ -97,7 +93,6 @@ final class PreviewTourTests: XCTestCase {
         XCTAssertGreaterThan(peakTelemetry.peakPwrW, 6500)
         XCTAssertGreaterThan(peakTelemetry.powerW, startTelemetry.powerW + 300)
 
-        // Boost end → gear scene start: speed continuous, gear scene starts at A (94 km/h).
         let shiftStart = sample(.shift, elapsed: 0)
         XCTAssertEqual(shiftStart.speedKmh, peak.speedKmh, accuracy: 0.01)
         XCTAssertEqual(shiftStart.gear, .a)
@@ -111,7 +106,6 @@ final class PreviewTourTests: XCTestCase {
         XCTAssertEqual(a.gear, .a)
         XCTAssertEqual(ThemeSimulatorBridge.telemetry(for: a).gearId, 1)
         XCTAssertEqual(ThemeSimulatorBridge.telemetry(for: a).ready, 1)
-        // build35：A 为助力推行，有低速辅助功率（低于 E 档同速功率）
         XCTAssertGreaterThan(ThemeSimulatorBridge.telemetry(for: a).powerW, 0, "A assist has crawl power")
 
         let e = sample(.shift, elapsed: 0.3)
@@ -149,7 +143,6 @@ final class PreviewTourTests: XCTestCase {
         XCTAssertEqual(x2Telemetry.nitroAct, 1, "X2 fires nitro_act")
         XCTAssertEqual(x2.speedKmh, 104, accuracy: 0.01)
 
-        // Power semantics: E low, S high, X2 nitro above D at the same speed.
         let eState = sample(.shift, elapsed: 0.3)
         let dState = sample(.shift, elapsed: 1.1)
         let sState = sample(.shift, elapsed: 1.4)
@@ -159,7 +152,6 @@ final class PreviewTourTests: XCTestCase {
         XCTAssertLessThan(ePower, dPower)
         XCTAssertGreaterThan(sPower, dPower)
 
-        // Deceleration tail: 104 → 0 over ~1s, gear back to D.
         let decelMid = sample(.shift, elapsed: 2.5)
         XCTAssertEqual(decelMid.gear, .d)
         XCTAssertGreaterThan(decelMid.speedKmh, 0)
@@ -281,34 +273,29 @@ final class PreviewTourTests: XCTestCase {
         let startTrigger = start.volumeTrigger
         XCTAssertEqual(startTrigger, base.volumeTrigger + 1)
 
-        // 0.3s step: 40 → 50, trigger edge.
         let step1 = tour.tick(dt: 0.35)!
         XCTAssertEqual(step1.volumePercent, 50, accuracy: 0.001)
         XCTAssertEqual(step1.volumeDirection, 1)
         XCTAssertEqual(step1.volumeTrigger, startTrigger + 1)
 
-        // 0.9s step: 50 → 60, trigger edge.
         let step2 = tour.tick(dt: 0.55)!
 
         XCTAssertEqual(step2.volumePercent, 60, accuracy: 0.001)
         XCTAssertEqual(step2.volumeDirection, 1)
         XCTAssertEqual(step2.volumeTrigger, step1.volumeTrigger + 1)
 
-        // 1.5s step: 60 → 70, trigger edge.
         let step3 = tour.tick(dt: 0.6)!
         XCTAssertEqual(step3.volumePercent, 70, accuracy: 0.001)
         XCTAssertEqual(step3.volumeDirection, 1)
         XCTAssertEqual(step3.volumeTrigger, step2.volumeTrigger + 1)
         XCTAssertEqual(step3.volumeTrigger, startTrigger + 3, "three +10 steps each have a trigger edge")
 
-        // 2.1s step: 70 → 60, direction down, trigger edge.
         let step4 = tour.tick(dt: 0.6)!
         XCTAssertEqual(step4.volumePercent, 60, accuracy: 0.001)
         XCTAssertEqual(step4.volumeDirection, 0)
         XCTAssertEqual(step4.volumeTrigger, step3.volumeTrigger + 1)
         XCTAssertEqual(tour.currentScene, .volumeHUD)
 
-        // Base 100 still starts at 40 and steps up/down within range.
         var highBase = base
         highBase.volumePercent = 100
         var highTour = PreviewTour(baseState: highBase)
@@ -317,7 +304,6 @@ final class PreviewTourTests: XCTestCase {
         highTour.tick(dt: 1.6)
         XCTAssertEqual(highTour.currentState!.volumePercent, 70, accuracy: 0.001)
 
-        // Second loop entry increments the trigger again so the theme re-shows the HUD.
         var secondLoop = PreviewTour(baseState: base)
         secondLoop.start(at: .volumeHUD)
         let firstTrigger = secondLoop.currentState!.volumeTrigger
@@ -391,7 +377,6 @@ final class PreviewTourTests: XCTestCase {
 
         let handoff = tour.tick(dt: 3.4)! // 开机幕 3.4s
         XCTAssertEqual(tour.currentScene, .cruise)
-        // build35：开机交接后先停在 P 档等 READY 点亮（巡航前 0.9s）
         XCTAssertEqual(handoff.gear, .p)
         XCTAssertFalse(handoff.effectiveReady)
         XCTAssertEqual(handoff.speedKmh, 0, accuracy: 0.001)
@@ -426,8 +411,7 @@ final class PreviewTourTests: XCTestCase {
     func testLargeTickWrapsMultipleScenes() {
         var tour = PreviewTour(baseState: base)
         tour.start()
-        // boot 3.4 + cruise/boost/shift 9 + reverse 4 + charging..tireMonitor 8×3
-        // + 四报警 4×2.5 + navigation 2.5 = settingsPage starts at 49.9.
+        // boot 3.4 + cruise/boost/shift 9 + reverse 4 + charging..tireMonitor 8×3+ 四报警 4×2.5 + navigation 2.5 = settings…
         let state = tour.tick(dt: 50.4)!
         XCTAssertEqual(tour.currentScene, .settingsPage)
         XCTAssertEqual(tour.completedLoops, 0)
@@ -440,7 +424,6 @@ final class PreviewTourTests: XCTestCase {
     func testPauseOnInteractionFreezesAndResumeContinuesCurrentScene() {
         var tour = PreviewTour(baseState: base)
         tour.start(at: .cruise)
-        // build35：READY 点亮在 0.9s，t=1.4 时车速曲线在 20
         let before = tour.tick(dt: 1.4)!
         XCTAssertEqual(tour.sceneElapsed, 1.4, accuracy: 0.0001)
         XCTAssertEqual(before.speedKmh, 20, accuracy: 0.001)
@@ -591,8 +574,7 @@ final class PreviewTourTests: XCTestCase {
         XCTAssertEqual(ThemeSimulatorBridge.telemetry(for: batteryLater).charging, 0)
         XCTAssertGreaterThan(batteryLater.batteryPercent, batteryStart.batteryPercent)
 
-        // Call coverage now lives in the ringing + in-call scenes; there
-        // is no standalone phone page in the demo sequence.
+        // Call coverage now lives in the ringing + in-call scenes; there is no standalone phone page in the demo sequenc…
         var ringingTour = PreviewTour(baseState: base)
         ringingTour.start(at: .incomingCall)
         let ringing = ringingTour.currentState!
@@ -663,14 +645,12 @@ final class PreviewTourTests: XCTestCase {
             let startState = sample(next, elapsed: 0)
             XCTAssertLessThanOrEqual(abs(endState.speedKmh - startState.speedKmh), 0.5,
                                      "\(scene) → \(next) speed jump: \(endState.speedKmh) → \(startState.speedKmh)")
-            // Gear changes while moving are only allowed inside the gear showcase scene
-            // (boost D → gear A at 94 km/h) and inside `shift` itself.
+            // Gear changes while moving are only allowed inside the gear showcase scene (boost D → gear A at 94 km/h) and in…
             if scene != .boost && endState.speedKmh > 1 {
                 XCTAssertEqual(endState.gear, startState.gear,
                                "\(scene) → \(next) instant gear jump while moving")
             }
         }
-        // Stationary frame exists before reverse and before charging.
         let shiftEnd = sample(.shift, elapsed: PreviewTourScene.shift.duration)
         let reverseStart = sample(.reverse, elapsed: 0)
         XCTAssertEqual(shiftEnd.speedKmh, 0, accuracy: 0.01)
@@ -795,28 +775,23 @@ final class PreviewTourTests: XCTestCase {
     }
 
 
-    /// build35：演示视频开机后 READY 点亮——开机幕 READY 熄灭，
-    /// 巡航幕前段 P 档 READY 熄灭，随后 READY 点亮挂 D 起步，终点车速 88。
+    /// build35：演示视频开机后 READY 点亮——开机幕 READY 熄灭，巡航幕前段 P 档 READY 熄灭，随后 READY 点亮挂 D 起步，终点车速 88。
     func testBootThenReadyLightsBeforeCruise() {
         var tour = PreviewTour(baseState: base)
         tour.start()
-        // 开机幕中段：READY 熄灭、P 档
         var state = tour.tick(dt: 1.5)!
         XCTAssertEqual(tour.currentScene, .boot)
         XCTAssertFalse(state.effectiveReady)
         XCTAssertEqual(state.gear, .p)
-        // 巡航幕前段：仍 P 档 READY 熄灭、车速 0
         state = tour.tick(dt: 2.0)! // 开机幕 3.4s，巡航幕 t=0.1
         XCTAssertEqual(tour.currentScene, .cruise)
         XCTAssertFalse(state.effectiveReady)
         XCTAssertEqual(state.gear, .p)
         XCTAssertEqual(state.speedKmh, 0, accuracy: 0.001)
-        // READY 点亮后挂 D 起步
         state = tour.tick(dt: 1.0)!
         XCTAssertTrue(state.effectiveReady)
         XCTAssertEqual(state.gear, .d)
         XCTAssertGreaterThan(state.speedKmh, 0)
-        // 巡航末段车速接近 88，与全屏幕连续
         state = tour.tick(dt: 1.8)!
         XCTAssertEqual(tour.currentScene, .cruise)
         XCTAssertGreaterThan(state.speedKmh, 80)
@@ -844,7 +819,6 @@ extension PreviewTourTests {
 
     func testCustomPresetBaseCarriesIntoTourAndRegen() {
         // build64：自定义预设演示视频的基底与回收强度。
-        // 自定义预设作演示基底：电量/天气日夜保留，回收预设强度带入减速段。
         let preset = SimulatorPresetStore.builtInPresets.first { $0.name == "动能回收" }!
         let baseState = preset.applied(to: .cockpitDefault)
         XCTAssertTrue(baseState.regenActive)

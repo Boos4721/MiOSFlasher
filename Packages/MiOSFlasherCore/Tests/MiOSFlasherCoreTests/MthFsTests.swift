@@ -1,8 +1,7 @@
 import XCTest
 @testable import MiOSFlasherCore
 
-/// v1.6.4 /data 文件管理协议（FS_STAT 48 / FS_LIST 49 / FS_DELETE 50），
-/// 响应布局与上游 miosflasher v1.6.4 一致。
+/// v1.6.4 /data 文件管理协议（FS_STAT 48 / FS_LIST 49 / FS_DELETE 50），响应布局与上游 miosflasher v1.6.4 一致。
 final class MthFsTests: XCTestCase {
     private func putU32(_ bytes: inout [UInt8], at offset: Int, _ value: UInt32) {
         bytes[offset] = UInt8(value & 0xFF)
@@ -56,12 +55,10 @@ final class MthFsTests: XCTestCase {
         rsp[6] = 1                          // hasMore
         putU32(&rsp, at: 12, 2)             // count
         putU32(&rsp, at: 16, 144)           // payload length
-        // entry 0: file stage.tmp
         putU32(&rsp, at: 24, 123_456)
         rsp[24 + 4] = 0; rsp[24 + 5] = 7
         let name0 = Array("stage.tmp".utf8)
         rsp.replaceSubrange((24 + 8)..<(24 + 8 + name0.count), with: name0)
-        // entry 1: directory slot_0
         let base = 24 + 72
         putU32(&rsp, at: base, 0)
         rsp[base + 4] = 1; rsp[base + 5] = 0

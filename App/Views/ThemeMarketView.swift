@@ -1,29 +1,77 @@
 import SwiftUI
 import MiOSFlasherCore
 
-/// 主题市场页（build44）：索引缓存秒开 + 竞速刷新；列表展示预览图/名称/
-/// 作者/体积，详情可模拟器预览、导入主题库、一键刷入；「提交我的主题」
-/// 打开 App 内一键投稿页（build60，社区投稿合并展示带角标，
-/// 仓库 PR 投稿与旧分享节点保留备用）。
+/// 主题市场：搜索、筛选/排序、双列网格；详情可预览、导入、一键刷入。
 struct ThemeMarketView: View {
     @EnvironmentObject private var model: AppModel
     @Environment(\.dismiss) private var dismiss
-    @Environment(\.openURL) private var openURL
     @State private var searchText = ""
     @State private var selectedEntry: ThemeMarketEntry?
     @State private var showSubmit = false
+    @State private var filter: MarketFilter = .all
+    @State private var sort: MarketSort = .recommended
 
-    private var filteredEntries: [ThemeMarketEntry] {
+    private enum MarketFilter: String, CaseIterable {
+        case all = "全部"
+        case new = "新上架"
+        case updated = "已更新"
+        case installed = "已导入"
+    }
+
+    private enum MarketSort: String, CaseIterable {
+        case recommended = "推荐"
+        case name = "名称"
+        case sizeAsc = "体积小→大"
+        case sizeDesc = "体积大→小"
+    }
+
+    private var searchedEntries: [ThemeMarketEntry] {
         ThemeMarketSearch.filter(model.marketIndex?.themes ?? [], query: searchText)
+    }
+
+    private func matches(_ entry: ThemeMarketEntry, _ filter: MarketFilter) -> Bool {
+        switch filter {
+        case .all: return true
+        case .new: return model.marketNewEntryIDs.contains(entry.id)
+        case .updated: return model.marketUpdatedEntryIDs.contains(entry.id)
+        case .installed: return model.marketEntryInstalled(entry) != nil
+        }
+    }
+
+    private var displayedEntries: [ThemeMarketEntry] {
+        let filtered = searchedEntries.filter { matches($0, filter) }
+        switch sort {
+        case .recommended: return filtered
+        case .name: return filtered.sorted { $0.name.localizedCompare($1.name) == .orderedAscending }
+        case .sizeAsc: return filtered.sorted { $0.size < $1.size }
+        case .sizeDesc: return filtered.sorted { $0.size > $1.size }
+        }
+    }
+
+    private func count(for filter: MarketFilter) -> Int {
+        searchedEntries.filter { matches($0, filter) }.count
     }
 
     var body: some View {
         NavigationView {
             ZStack {
                 Palette.bg.ignoresSafeArea()
-                VStack(spacing: 0) {
-                    searchBar
-                    content
+                ScrollView {
+                    VStack(spacing: 12) {
+                        heroCard
+                        searchBar
+                        filterBar
+                        banners
+                        content
+                    }
+                    .padding(.horizontal, Layout.screenPadding)
+                    .padding(.top, 12)
+                    .padding(.bottom, 24)
+                }
+                .appScrollDismissKeyboard()
+                .refreshable {
+                    Haptics.light()
+                    model.refreshThemeMarketIndex(force: true)
                 }
             }
             .navigationTitle("主题市场")
@@ -55,91 +103,167 @@ struct ThemeMarketView: View {
         .onAppear { model.openThemeMarket() }
     }
 
+    // MARK: 头图 + 投稿
+
+    private var heroCard: some View {
+        ZStack(alignment: .topTrailing) {
+            Circle()
+                .fill(Color.white.opacity(0.14))
+                .frame(width: 150, height: 150)
+                .offset(x: 46, y: -64)
+            Circle()
+                .fill(Color.white.opacity(0.10))
+                .frame(width: 86, height: 86)
+                .offset(x: -6, y: -30)
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: 8) {
+                    Image(systemName: "storefront.fill")
+                        .font(.title3.weight(.bold))
+                    Text("社区主题市场")
+                        .font(.title3.weight(.bold))
+                    Spacer()
+                    if model.marketLoading {
+                        ProgressView()
+                            .controlSize(.small)
+                            .tint(Palette.onFill)
+                    }
+                }
+                Text(heroSubtitle)
+                    .font(.subheadline)
+                    .opacity(0.88)
+                    .fixedSize(horizontal: false, vertical: true)
+                Button {
+                    Haptics.light()
+                    showSubmit = true
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: "paperplane.fill")
+                            .font(.footnote.weight(.semibold))
+                        Text("提交我的主题")
+                            .font(.subheadline.weight(.semibold))
+                        Image(systemName: "chevron.right")
+                            .font(.caption.weight(.bold))
+                    }
+                    .foregroundColor(Palette.toneB)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 9)
+                    .background(Capsule().fill(Color.white))
+                }
+                .buttonStyle(PressableButtonStyle())
+                .accessibilityLabel("提交我的主题，打开一键投稿")
+            }
+            .foregroundColor(Palette.onFill)
+            .padding(18)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .background(
+            RoundedRectangle(cornerRadius: Layout.cardRadius, style: .continuous)
+                .fill(LinearGradient(colors: [Palette.toneB, Palette.toneB.opacity(0.72), Palette.toneA.opacity(0.85)],
+                                     startPoint: .topLeading, endPoint: .bottomTrailing))
+        )
+        .clipShape(RoundedRectangle(cornerRadius: Layout.cardRadius, style: .continuous))
+        .shadow(color: Palette.toneB.opacity(0.35), radius: 14, x: 0, y: 6)
+    }
+
+    private var heroSubtitle: String {
+        guard let index = model.marketIndex else {
+            return "浏览社区主题，模拟器预览后导入或一键刷入；也可投稿你的主题上架。"
+        }
+        var text = "共 \(index.themes.count) 个主题 · 索引更新于 \(index.updatedAt)"
+        let fresh = model.marketNewEntryIDs.count + model.marketUpdatedEntryIDs.count
+        if fresh > 0 { text += " · \(fresh) 个新上架/更新" }
+        return text
+    }
+
+    // MARK: 搜索 + 筛选/排序
+
     private var searchBar: some View {
         AppSearchField(placeholder: "搜索主题名称、作者或简介",
                        text: $searchText,
                        accessibilityLabel: "搜索市场主题")
-            .padding(.horizontal, Layout.screenPadding)
-            .padding(.top, 10)
-            .padding(.bottom, 4)
     }
 
-    @ViewBuilder
-    private var content: some View {
-        List {
-            submitCard
-                .cardRow(top: 10, bottom: 5)
-
-            if model.marketLoading && model.marketIndex != nil {
+    private var filterBar: some View {
+        HStack(spacing: 8) {
+            ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 8) {
-                    ProgressView()
-                        .controlSize(.small)
-                    Text("正在刷新市场索引…")
-                        .font(.caption)
-                        .foregroundColor(Palette.textSecondary)
-                    Spacer()
+                    ForEach(MarketFilter.allCases, id: \.self) { item in
+                        filterChip(item)
+                    }
                 }
-                .cardRow()
+                .padding(.vertical, 2)
             }
-            if model.marketOffline {
-                MessageBanner(tone: .warning,
-                              message: "当前离线或刷新失败，显示的是缓存索引\(fetchedAtSuffix)。联网后点右上角刷新。")
-                    .cardRow()
+            Menu {
+                ForEach(MarketSort.allCases, id: \.self) { item in
+                    Button {
+                        sort = item
+                    } label: {
+                        if sort == item {
+                            Label(item.rawValue, systemImage: "checkmark")
+                        } else {
+                            Text(item.rawValue)
+                        }
+                    }
+                }
+            } label: {
+                HStack(spacing: 4) {
+                    Image(systemName: "arrow.up.arrow.down")
+                        .font(.caption.weight(.semibold))
+                    Text(sort.rawValue)
+                        .font(.caption.weight(.semibold))
+                }
+                .foregroundColor(Palette.toneB)
+                .padding(.horizontal, 11)
+                .padding(.vertical, 7)
+                .background(Capsule().fill(Palette.toneB.opacity(0.12)))
             }
-            if let notice = model.marketNotice {
-                MessageBanner(tone: .success, message: notice)
-                    .cardRow()
-            }
-            if !model.remoteConfig.market.notice.isEmpty {
-                MessageBanner(tone: .info, message: model.remoteConfig.market.notice)
-                    .cardRow()
-            }
-            if let error = model.marketError {
-                MessageBanner(tone: .error, message: error)
-                    .cardRow()
-            }
+            .accessibilityLabel("排序方式，当前\(sort.rawValue)")
+        }
+    }
 
-            if model.marketIndex == nil && model.marketLoading {
-                LoadingStateCard(title: "正在加载主题市场…",
-                                 message: "经 jsDelivr 镜像与 GitHub 并行拉取索引，任一成功即显示。")
-                    .cardRow(top: 10, bottom: 5)
-            } else if model.marketIndex == nil {
-                EmptyStateCard(icon: "storefront",
-                               title: "市场索引未加载",
-                               message: "首次使用主题市场需联网拉取主题列表：索引拉取失败且本机没有缓存。请联网后重试；主题也可通过分享二维码或本机文件导入。",
-                               tint: Palette.toneB,
-                               actionTitle: "重新加载",
-                               actionIcon: "arrow.clockwise",
-                               actionDisabled: model.marketLoading,
-                               action: { model.refreshThemeMarketIndex(force: true) })
-                    .cardRow(top: 10, bottom: 5)
-            } else if filteredEntries.isEmpty {
-                EmptyStateCard(icon: "magnifyingglass",
-                               title: "没有匹配的主题",
-                               message: "未找到包含「\(searchText)」的市场主题，请更换关键词。")
-                    .cardRow(top: 10, bottom: 5)
-            } else {
-                ListSectionTitle(title: "社区主题",
-                                 subtitle: "共 \(filteredEntries.count) 个 · 索引更新于 \(model.marketIndex?.updatedAt ?? "—")",
-                                 icon: "storefront.fill")
-                    .cardRow(top: 10, bottom: 2)
-                ForEach(filteredEntries) { entry in
-                    ThemeMarketCard(entry: entry,
-                                    installed: model.marketEntryInstalled(entry) != nil,
-                                    downloading: model.marketDownloadingID == entry.id,
-                                    badge: model.marketNewEntryIDs.contains(entry.id) ? "新"
-                                        : (model.marketUpdatedEntryIDs.contains(entry.id) ? "已更新" : nil),
-                                    onOpen: { selectedEntry = entry })
-                        .cardRow()
-                }
+    private func filterChip(_ item: MarketFilter) -> some View {
+        let selected = filter == item
+        return Button {
+            Haptics.selection()
+            withAnimation(.easeInOut(duration: 0.2)) { filter = item }
+        } label: {
+            Text("\(item.rawValue) \(count(for: item))")
+                .font(.caption.weight(.semibold))
+                .foregroundColor(selected ? Palette.onFill : Palette.textSecondary)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 7)
+                .background(Capsule().fill(selected ? Palette.toneB : Palette.surface))
+                .overlay(Capsule().stroke(selected ? Color.clear : Palette.border, lineWidth: 1))
+        }
+        .buttonStyle(PressableButtonStyle())
+        .accessibilityLabel("筛选\(item.rawValue)，共\(count(for: item))个")
+    }
+
+    // MARK: 状态横幅
+
+    @ViewBuilder
+    private var banners: some View {
+        if model.marketLoading && model.marketIndex != nil {
+            HStack(spacing: 8) {
+                ProgressView().controlSize(.small)
+                Text("正在刷新市场索引…")
+                    .font(.caption)
+                    .foregroundColor(Palette.textSecondary)
+                Spacer()
             }
         }
-        .listStyle(.plain)
-        .appScrollDismissKeyboard()
-        .animation(.easeInOut(duration: 0.22), value: filteredEntries.map(\.id))
-        .refreshable {
-            Haptics.light()
-            model.refreshThemeMarketIndex(force: true)
+        if model.marketOffline {
+            MessageBanner(tone: .warning,
+                          message: "当前离线或刷新失败，显示的是缓存索引\(fetchedAtSuffix)。联网后下拉刷新。")
+        }
+        if let notice = model.marketNotice {
+            MessageBanner(tone: .success, message: notice)
+        }
+        if !model.remoteConfig.market.notice.isEmpty {
+            MessageBanner(tone: .info, message: model.remoteConfig.market.notice)
+        }
+        if let error = model.marketError {
+            MessageBanner(tone: .error, message: error)
         }
     }
 
@@ -150,37 +274,54 @@ struct ThemeMarketView: View {
         return "（更新于 \(formatter.string(from: date))）"
     }
 
-    private var submitCard: some View {
-        Button {
-            Haptics.light()
-            showSubmit = true
-        } label: {
-            HStack(spacing: 10) {
-                Image(systemName: "paperplane.fill")
-                    .font(.footnote.weight(.semibold))
-                    .foregroundColor(Palette.toneB)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("提交我的主题")
-                        .font(.footnote.weight(.semibold))
-                        .foregroundColor(Palette.text)
-                    Text("选本地主题一键投稿到社区市场，预览图自动渲染；仓库 PR 投稿保留备用")
-                        .font(.caption2)
-                        .foregroundColor(Palette.textSecondary)
-                        .lineLimit(2)
-                        .fixedSize(horizontal: false, vertical: true)
+    // MARK: 主题网格
+
+    @ViewBuilder
+    private var content: some View {
+        if model.marketIndex == nil && model.marketLoading {
+            LoadingStateCard(title: "正在加载主题市场…",
+                             message: "多域名并行拉取索引，任一成功即显示。")
+        } else if model.marketIndex == nil {
+            EmptyStateCard(icon: "storefront",
+                           title: "市场索引未加载",
+                           message: "首次使用主题市场需联网拉取主题列表：索引拉取失败且本机没有缓存。请联网后重试；主题也可通过分享二维码或本机文件导入。",
+                           tint: Palette.toneB,
+                           actionTitle: "重新加载",
+                           actionIcon: "arrow.clockwise",
+                           actionDisabled: model.marketLoading,
+                           action: { model.refreshThemeMarketIndex(force: true) })
+        } else if displayedEntries.isEmpty {
+            EmptyStateCard(icon: "magnifyingglass",
+                           title: "没有匹配的主题",
+                           message: emptyMessage,
+                           actionTitle: filter == .all && searchText.isEmpty ? nil : "清除筛选",
+                           actionIcon: "xmark.circle",
+                           action: {
+                               searchText = ""
+                               filter = .all
+                           })
+        } else {
+            LazyVGrid(columns: [GridItem(.flexible(), spacing: 12),
+                                GridItem(.flexible(), spacing: 12)],
+                      spacing: 12) {
+                ForEach(displayedEntries) { entry in
+                    ThemeMarketCard(entry: entry,
+                                    installed: model.marketEntryInstalled(entry) != nil,
+                                    downloading: model.marketDownloadingID == entry.id,
+                                    badge: model.marketNewEntryIDs.contains(entry.id) ? "新"
+                                        : (model.marketUpdatedEntryIDs.contains(entry.id) ? "已更新" : nil),
+                                    onOpen: { selectedEntry = entry })
                 }
-                Spacer(minLength: 4)
-                Image(systemName: "chevron.right")
-                    .font(.caption.weight(.semibold))
-                    .foregroundColor(Palette.textSecondary)
             }
-            .padding(12)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(RoundedRectangle(cornerRadius: Layout.innerRadius, style: .continuous).fill(Palette.surface))
-            .overlay(RoundedRectangle(cornerRadius: Layout.innerRadius, style: .continuous).stroke(Palette.border, lineWidth: 1))
+            .animation(.easeInOut(duration: 0.22), value: displayedEntries.map(\.id))
         }
-        .buttonStyle(PressableButtonStyle())
-        .accessibilityLabel("提交我的主题，打开一键投稿")
+    }
+
+    private var emptyMessage: String {
+        if !searchText.isEmpty {
+            return "未找到包含「\(searchText)」的\(filter == .all ? "" : filter.rawValue)主题，请更换关键词或清除筛选。"
+        }
+        return "当前筛选下暂无主题。"
     }
 }
 
@@ -196,81 +337,88 @@ private struct ThemeMarketCard: View {
         Button(action: onOpen) {
             VStack(alignment: .leading, spacing: 8) {
                 preview
-                HStack(alignment: .top, spacing: 8) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(entry.name)
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundColor(Palette.text)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(entry.name)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundColor(Palette.text)
+                        .lineLimit(2)
+                        .multilineTextAlignment(.leading)
+                        .frame(minHeight: 38, alignment: .topLeading)
+                    HStack(spacing: 4) {
+                        Image(systemName: "person.crop.circle")
+                            .font(.caption2)
+                        Text(entry.author)
                             .lineLimit(1)
-                        Text("\(entry.author) · 固件 \(entry.firmware) · \(entry.sizeLabel)")
-                            .font(.caption)
-                            .foregroundColor(Palette.textSecondary)
-                            .lineLimit(1)
                     }
-                    Spacer(minLength: 4)
-                    if let badge {
-                        Text(badge)
-                            .font(.caption2.weight(.semibold))
-                            .foregroundColor(Palette.toneA)
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 3)
-                            .background(Capsule().fill(Palette.toneA.opacity(0.14)))
-                    }
-                    if let sourceBadge = entry.source.badgeText {
-                        Text(sourceBadge)
-                            .font(.caption2.weight(.semibold))
-                            .foregroundColor(Palette.toneB)
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 3)
-                            .background(Capsule().fill(Palette.toneB.opacity(0.14)))
-                    }
-                    if downloading {
-                        ProgressView()
-                            .controlSize(.small)
-                    } else if installed {
-                        Text("已导入")
-                            .font(.caption2.weight(.semibold))
-                            .foregroundColor(Palette.green)
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 3)
-                            .background(Capsule().fill(Palette.green.opacity(0.14)))
-                    }
-                }
-                Text(entry.description)
                     .font(.caption)
                     .foregroundColor(Palette.textSecondary)
-                    .lineLimit(2)
-                    .fixedSize(horizontal: false, vertical: true)
+                    HStack(spacing: 5) {
+                        MarketMetaChip(text: "固件 \(entry.firmware)", compact: true)
+                        MarketMetaChip(text: entry.sizeLabel, compact: true)
+                        if let sourceBadge = entry.source.badgeText {
+                            MarketMetaChip(text: sourceBadge, tone: Palette.toneB, compact: true)
+                        }
+                    }
+                }
+                .padding(.horizontal, 10)
+                .padding(.bottom, 10)
             }
-            .padding(12)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(RoundedRectangle(cornerRadius: Layout.innerRadius, style: .continuous).fill(Palette.surface))
-            .overlay(RoundedRectangle(cornerRadius: Layout.innerRadius, style: .continuous).stroke(Palette.border, lineWidth: 1))
+            .background(RoundedRectangle(cornerRadius: Layout.slotRadius, style: .continuous).fill(Palette.surface))
+            .overlay(RoundedRectangle(cornerRadius: Layout.slotRadius, style: .continuous).stroke(Palette.border, lineWidth: 1))
+            .shadow(color: Palette.cardShadow, radius: 8, x: 0, y: 3)
         }
         .buttonStyle(PressableButtonStyle())
-        .accessibilityLabel("市场主题 \(entry.name)，作者 \(entry.author)")
+        .accessibilityLabel("市场主题 \(entry.name)，作者 \(entry.author)\(installed ? "，已导入" : "")")
         .onAppear { previewLoader.load(entry: entry) }
         .onDisappear { previewLoader.cancel() }
     }
 
-    @ViewBuilder
     private var preview: some View {
-        if let image = previewLoader.image {
-            Image(uiImage: image)
-                .resizable()
-                .aspectRatio(854.0 / 480.0, contentMode: .fit)
-                .frame(maxWidth: .infinity)
-                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-        } else {
-            ZStack {
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .fill(Palette.surfaceInset)
-                Image(systemName: "photo")
-                    .foregroundColor(Palette.textSecondary)
+        ZStack(alignment: .topLeading) {
+            Group {
+                if let image = previewLoader.image {
+                    Image(uiImage: image)
+                        .resizable()
+                        .aspectRatio(854.0 / 480.0, contentMode: .fill)
+                } else {
+                    ZStack {
+                        Palette.surfaceInset
+                        Image(systemName: "photo")
+                            .foregroundColor(Palette.textSecondary)
+                    }
+                    .aspectRatio(854.0 / 480.0, contentMode: .fit)
+                }
             }
-            .aspectRatio(854.0 / 480.0, contentMode: .fit)
             .frame(maxWidth: .infinity)
+            .clipped()
+
+            HStack(spacing: 5) {
+                if let badge {
+                    Text(badge)
+                        .font(.caption2.weight(.bold))
+                        .foregroundColor(.white)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 3)
+                        .background(Capsule().fill(Palette.toneA))
+                }
+                Spacer()
+                if downloading {
+                    ProgressView()
+                        .controlSize(.small)
+                        .padding(5)
+                        .background(Circle().fill(Color.black.opacity(0.45)))
+                        .tint(.white)
+                } else if installed {
+                    Image(systemName: "checkmark.circle.fill")
+                        .font(.body.weight(.semibold))
+                        .foregroundStyle(.white, Palette.green)
+                        .shadow(color: Color.black.opacity(0.35), radius: 3, x: 0, y: 1)
+                }
+            }
+            .padding(7)
         }
+        .clipShape(RoundedRectangle(cornerRadius: Layout.slotRadius, style: .continuous))
     }
 }
 
@@ -288,30 +436,34 @@ private struct ThemeMarketDetailView: View {
             ZStack {
                 Palette.bg.ignoresSafeArea()
                 ScrollView {
-                    VStack(alignment: .leading, spacing: 12) {
+                    VStack(alignment: .leading, spacing: 14) {
                         preview
-                        VStack(alignment: .leading, spacing: 4) {
+                        VStack(alignment: .leading, spacing: 8) {
                             HStack(spacing: 8) {
                                 Text(entry.name)
                                     .font(.title3.weight(.bold))
                                     .foregroundColor(Palette.text)
                                 if let sourceBadge = entry.source.badgeText {
-                                    Text(sourceBadge)
-                                        .font(.caption2.weight(.semibold))
-                                        .foregroundColor(Palette.toneB)
-                                        .padding(.horizontal, 8)
-                                        .padding(.vertical, 3)
-                                        .background(Capsule().fill(Palette.toneB.opacity(0.14)))
+                                    MarketBadge(text: sourceBadge, tone: Palette.toneB)
+                                }
+                                if installed {
+                                    MarketBadge(text: "已导入", tone: Palette.green)
                                 }
                             }
-                            Text("\(entry.author) · 版本 \(entry.version) · 固件 \(entry.firmware) · \(entry.sizeLabel) · \(entry.license)")
-                                .font(.caption)
-                                .foregroundColor(Palette.textSecondary)
+                            HStack(spacing: 6) {
+                                MarketMetaChip(icon: "person.crop.circle", text: entry.author)
+                                MarketMetaChip(icon: "tag", text: "v\(entry.version)")
+                                MarketMetaChip(icon: "cpu", text: "固件 \(entry.firmware)")
+                                MarketMetaChip(icon: "internaldrive", text: entry.sizeLabel)
+                                MarketMetaChip(icon: "doc.text", text: entry.license)
+                            }
                         }
-                        Text(entry.description)
-                            .font(.subheadline)
-                            .foregroundColor(Palette.textSecondary)
-                            .fixedSize(horizontal: false, vertical: true)
+                        if !entry.description.isEmpty {
+                            Text(entry.description)
+                                .font(.subheadline)
+                                .foregroundColor(Palette.textSecondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
 
                         if let notice = model.marketNotice {
                             MessageBanner(tone: .success, message: notice)
@@ -320,31 +472,34 @@ private struct ThemeMarketDetailView: View {
                             MessageBanner(tone: .error, message: error)
                         }
 
-                        VStack(spacing: 8) {
-                            actionButton(title: "模拟器预览",
-                                         icon: "play.rectangle.fill",
-                                         tone: Palette.toneB,
-                                         action: { model.downloadMarketTheme(entry, action: .preview) })
-                            actionButton(title: installed ? "已导入主题库" : "导入主题库",
-                                         icon: "square.and.arrow.down.fill",
-                                         tone: Palette.toneA,
-                                         disabled: installed,
-                                         action: { model.downloadMarketTheme(entry, action: .import) })
-                            actionButton(title: model.vehicleConnectedForOneTap ? "一键刷入车机" : "未连接车辆，无法一键刷入",
-                                         icon: "bolt.horizontal.circle.fill",
-                                         tone: Palette.toneA,
-                                         disabled: !model.vehicleConnectedForOneTap,
-                                         action: { model.downloadMarketTheme(entry, action: .flash) })
+                        VStack(spacing: 9) {
+                            primaryButton(title: model.vehicleConnectedForOneTap ? "一键刷入车机" : "未连接车辆，无法一键刷入",
+                                          icon: "bolt.horizontal.circle.fill",
+                                          disabled: !model.vehicleConnectedForOneTap,
+                                          action: { model.downloadMarketTheme(entry, action: .flash) })
+                            HStack(spacing: 9) {
+                                secondaryButton(title: "模拟器预览",
+                                                icon: "play.rectangle.fill",
+                                                action: { model.downloadMarketTheme(entry, action: .preview) })
+                                secondaryButton(title: installed ? "已导入主题库" : "导入主题库",
+                                                icon: "square.and.arrow.down.fill",
+                                                disabled: installed,
+                                                action: { model.downloadMarketTheme(entry, action: .import) })
+                            }
                         }
 
                         if downloading {
-                            VStack(alignment: .leading, spacing: 4) {
+                            VStack(alignment: .leading, spacing: 5) {
                                 ProgressView(value: model.marketDownloadProgress ?? 0)
                                     .progressViewStyle(.linear)
-                                Text("多镜像竞速下载中 \(Int(((model.marketDownloadProgress ?? 0) * 100).rounded()))%\(model.marketDownloadSpeedLabel.map { " · \($0)" } ?? "") · 先到且校验通过的链胜出")
+                                    .tint(Palette.toneB)
+                                Text("多域名竞速下载中 \(Int(((model.marketDownloadProgress ?? 0) * 100).rounded()))%\(model.marketDownloadSpeedLabel.map { " · \($0)" } ?? "") · 先到且校验通过的链胜出")
                                     .font(.caption)
                                     .foregroundColor(Palette.textSecondary)
                             }
+                            .padding(12)
+                            .background(RoundedRectangle(cornerRadius: Layout.innerRadius, style: .continuous).fill(Palette.surface))
+                            .overlay(RoundedRectangle(cornerRadius: Layout.innerRadius, style: .continuous).stroke(Palette.border, lineWidth: 1))
                         }
 
                         Text("下载后先校验 SHA-256 / CRC32 / NTM 包结构，校验不过不会导入。一键刷入会先做只读车辆体检，确认后才上传启用。")
@@ -380,49 +535,104 @@ private struct ThemeMarketDetailView: View {
 
     @ViewBuilder
     private var preview: some View {
-        if let image = previewLoader.image {
-            Image(uiImage: image)
-                .resizable()
+        Group {
+            if let image = previewLoader.image {
+                Image(uiImage: image)
+                    .resizable()
+                    .aspectRatio(854.0 / 480.0, contentMode: .fit)
+            } else {
+                ZStack {
+                    Palette.surfaceInset
+                    ProgressView()
+                }
                 .aspectRatio(854.0 / 480.0, contentMode: .fit)
-                .frame(maxWidth: .infinity)
-                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-        } else {
-            ZStack {
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .fill(Palette.surfaceInset)
-                ProgressView()
             }
-            .aspectRatio(854.0 / 480.0, contentMode: .fit)
-            .frame(maxWidth: .infinity)
         }
+        .frame(maxWidth: .infinity)
+        .clipShape(RoundedRectangle(cornerRadius: Layout.slotRadius, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: Layout.slotRadius, style: .continuous).stroke(Palette.border, lineWidth: 1))
+        .shadow(color: Palette.cardShadow, radius: 10, x: 0, y: 4)
     }
 
-    private func actionButton(title: String,
-                              icon: String,
-                              tone: Color,
-                              disabled: Bool = false,
-                              action: @escaping () -> Void) -> some View {
+    private func primaryButton(title: String,
+                               icon: String,
+                               disabled: Bool = false,
+                               action: @escaping () -> Void) -> some View {
         Button(action: action) {
             HStack(spacing: 8) {
                 if downloading {
-                    ProgressView()
-                        .controlSize(.small)
+                    ProgressView().controlSize(.small).tint(Palette.onFill)
                 } else {
-                    Image(systemName: icon)
-                        .font(.footnote.weight(.semibold))
+                    Image(systemName: icon).font(.subheadline.weight(.semibold))
                 }
                 Text(downloading ? "下载中 \(Int(((model.marketDownloadProgress ?? 0) * 100).rounded()))%…" : title)
-                    .font(.subheadline.weight(.semibold))
-                Spacer()
+                    .font(.subheadline.weight(.bold))
             }
-            .foregroundColor(tone)
-            .padding(12)
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .foregroundColor(Palette.onFill)
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 14)
+            .background(RoundedRectangle(cornerRadius: Layout.innerRadius, style: .continuous)
+                .fill(LinearGradient(colors: [Palette.toneB, Palette.toneB.opacity(0.8)],
+                                     startPoint: .leading, endPoint: .trailing)))
+            .shadow(color: Palette.toneB.opacity(disabled ? 0 : 0.35), radius: 10, x: 0, y: 4)
+        }
+        .buttonStyle(PressableButtonStyle())
+        .disabled(disabled || downloading)
+        .opacity(disabled ? 0.5 : 1)
+    }
+
+    private func secondaryButton(title: String,
+                                 icon: String,
+                                 disabled: Bool = false,
+                                 action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 6) {
+                Image(systemName: icon).font(.footnote.weight(.semibold))
+                Text(title)
+                    .font(.subheadline.weight(.semibold))
+                    .lineLimit(1)
+            }
+            .foregroundColor(Palette.toneB)
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 13)
             .background(RoundedRectangle(cornerRadius: Layout.innerRadius, style: .continuous).fill(Palette.surface))
-            .overlay(RoundedRectangle(cornerRadius: Layout.innerRadius, style: .continuous).stroke(Palette.border, lineWidth: 1))
+            .overlay(RoundedRectangle(cornerRadius: Layout.innerRadius, style: .continuous).stroke(Palette.toneB.opacity(0.45), lineWidth: 1))
         }
         .buttonStyle(PressableButtonStyle())
         .disabled(disabled || downloading)
         .opacity(disabled ? 0.55 : 1)
+    }
+}
+
+private struct MarketBadge: View {
+    let text: String
+    let tone: Color
+
+    var body: some View {
+        Text(text)
+            .font(.caption2.weight(.semibold))
+            .foregroundColor(tone)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 3)
+            .background(Capsule().fill(tone.opacity(0.14)))
+    }
+}
+
+private struct MarketMetaChip: View {
+    var icon: String? = nil
+    let text: String
+    var tone: Color = Palette.textSecondary
+    var compact = false
+
+    var body: some View {
+        HStack(spacing: 3) {
+            if let icon { Image(systemName: icon).font(.caption2) }
+            Text(text).lineLimit(1)
+        }
+        .font((compact ? Font.caption2 : Font.caption).weight(.medium))
+        .foregroundColor(tone)
+        .padding(.horizontal, compact ? 6 : 8)
+        .padding(.vertical, compact ? 2 : 4)
+        .background(Capsule().fill(compact ? tone.opacity(0.10) : Palette.surfaceInset))
     }
 }

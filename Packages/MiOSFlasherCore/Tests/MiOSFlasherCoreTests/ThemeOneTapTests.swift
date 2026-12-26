@@ -115,7 +115,6 @@ final class ThemeOneTapTests: XCTestCase {
         XCTAssertEqual(channel.installedSlot, 5)
         XCTAssertEqual(channel.activeSlot, 5)
         XCTAssertEqual(result.catalog?.activeSlot, 5)
-        // Select builtin must happen before first upload begin; select uploaded after commit.
         let firstBuiltinSelect = channel.calls.firstIndex(of: MthClient.Op.select.rawValue)
         let begin = channel.calls.firstIndex(of: MthClient.Op.begin.rawValue)
         let commit = channel.calls.firstIndex(of: MthClient.Op.commit.rawValue)
@@ -127,7 +126,6 @@ final class ThemeOneTapTests: XCTestCase {
         XCTAssertLessThan(firstBuiltinSelect!, begin!)
         XCTAssertLessThan(begin!, commit!)
         XCTAssertLessThan(commit!, lastSelect!)
-        // autoActivate=false paths: BEGIN slot byte stays 0
         XCTAssertEqual(channel.beginSlot, 0)
     }
 

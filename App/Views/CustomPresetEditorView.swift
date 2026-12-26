@@ -1,10 +1,7 @@
 import SwiftUI
 import MiOSFlasherCore
 
-/// 「新建 / 编辑自定义预设」完整表单（build66）：
-/// 覆盖模拟器场景可调的几乎全部字段（行驶 / 电源 / 灯光信号 / 天气日夜 / 来电 /
-/// 页面 / 音乐音量 / 胎压 / 动画），分组可滚动；名称必填并校验空/超长/同名
-/// （编辑模式同名校验排除自身）。保存时把草稿交给调用方写入 SimulatorPresetStore。
+/// 「新建 / 编辑自定义预设」完整表单（build66）：覆盖模拟器场景可调的几乎全部字段（行驶 / 电源 / 灯光信号 / 天气日夜 / 来电 /页面 / 音乐音量 / 胎压 / 动画），分组可滚动；名称必填并校验空/超…
 struct CustomPresetEditorView: View {
     /// 编辑模式下的原预设；nil = 新建。
     let editing: SimulatorPreset?
@@ -36,7 +33,6 @@ struct CustomPresetEditorView: View {
     }
 
     private var isEditing: Bool { editing != nil }
-    private var titleText: String { isEditing ? "编辑自定义预设" : "新建自定义预设" }
 
     private var trimmedName: String {
         draft.name.trimmingCharacters(in: .whitespacesAndNewlines)

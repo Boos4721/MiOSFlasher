@@ -1,9 +1,6 @@
 import Foundation
 
 /// NTM1 头部 `flags` 字段的纯解码结果。
-///
-/// 头部没有显式的「程序数量」字段，因此这里只给出原始值与置位 bit 列表，
-/// 不推断程序数。README 记录低 9 位 (0x1FF) 为程序/特性标志，其余为扩展位。
 public struct NtmFlags: Equatable, Sendable {
     public static let baseMask: UInt32 = 0x1FF
     public let raw: UInt32
@@ -315,8 +312,7 @@ public enum ThemeFileNaming {
                       parts.minute ?? 0)
     }
 
-    /// 导入落盘重名策略：保留两份，新文件追加 `-yyyyMMdd-HHmm` 后缀；
-    /// 同一分钟仍冲突时继续追加 `-2`、`-3`。
+    /// 导入落盘重名策略：保留两份，新文件追加 `-yyyyMMdd-HHmm` 后缀；同一分钟仍冲突时继续追加 `-2`、`-3`。
     public static func uniqueImportFileName(original: String,
                                             existing: Set<String>,
                                             date: Date = Date(),

@@ -15,7 +15,6 @@ final class RemoteAppConfigTests: XCTestCase {
         XCTAssertEqual(config?.announcement.showEveryLaunch, false)
         XCTAssertEqual(config?.market.submitEnabled, false)
         XCTAssertEqual(config?.market.notice, "横幅")
-        // http 域名被过滤，种子域名兜底追加且去重
         XCTAssertEqual(config?.marketBaseURLs.first?.absoluteString,
                        "https://market.example.com")
         XCTAssertTrue(config?.marketBaseURLs.contains {

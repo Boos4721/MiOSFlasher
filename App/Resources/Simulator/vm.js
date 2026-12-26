@@ -176,8 +176,7 @@ function probeDockLayout(pkg) {
         const window = seq.slice(i, i + target.size);
         const seen = new Set(window.map(function (x) { return x.program; }));
         if (seen.size !== target.size || !window.every(function (x) { return target.has(x.program); })) continue;
-        // Dock labels are drawn repeatedly (selected/unselected branches);
-        // stray labels elsewhere in the program are usually single draws.
+        // Dock labels are drawn repeatedly (selected/unselected branches);stray labels elsewhere in the program are usua…
         const score = window.reduce(function (sum, x) { return sum + (x.count || 1); }, 0);
         if (score > bestScore) { best = window; bestScore = score; }
       }
@@ -209,7 +208,6 @@ class NtmPackage {
     const u16 = o => dv.getUint16(o, true), u32 = o => dv.getUint32(o, true), i16 = o => dv.getInt16(o, true);
     this.magic = u32(0);
     if (this.magic !== NTM.MAGIC) throw new Error('bad magic');
-    // header layout: <IHHIIIHHI20s32sIHHIIIIIIHHIII  (128 bytes)
     this.canvasW = u16(20); this.canvasH = u16(22); this.flags = u32(24);
     const dec = new TextDecoder('utf-8');
     const cstr = (o, len) => { const s = blob.subarray(o, o + len); const z = s.indexOf(0);
@@ -398,18 +396,10 @@ class NtmVM {
   applySettingsOpts(opts, modalProg) {
     if (!opts) return;
     if (this.editPulseFrame > 0) {
-      // Pulse is held for exactly one rendered frame; drop it before re-applying level/last state.
       this.editPulseFrame = 0;
       this.setEdit = 0;
     }
-    // Edit-pulse re-arm: a pulse is one high frame followed by one forced
-    // low frame. While the editing level stays high after that, the level
-    // is latched low so its resumption cannot fake a second rising edge;
-    // the latch clears when the level drops. Every pulse token therefore
-    // yields exactly one EXT_SET_EDIT rising edge for themes that trigger
-    // on it (accent/appearance piggybacks), including wheel ticks inside
-    // an edit session. The low frame cannot double-fire value-watch
-    // themes: the watch prev is stored on the pulse frame itself.
+    // Edit-pulse re-arm: a pulse is one high frame followed by one forced low frame.
     let pulseLowFrame = false;
     if (this.editPulsePhase === 1) { pulseLowFrame = true; this.editPulsePhase = 0; this.editLevelLatched = true; }
     if (opts.setCat !== undefined) {
@@ -441,12 +431,7 @@ class NtmVM {
           const pcat = Math.max(0, Math.min(3, this.setCat));
           const pcnt = SET_CAT_COUNT[pcat];
           if (pcnt > 0) {
-            // Queue every token increment (the Swift throttle can
-            // coalesce rapid taps into a delta > 1). Pulses are emitted
-            // one per high/low frame pair below; a token arriving on
-            // the forced-low frame waits in the queue instead of being
-            // overwritten by that low frame (the old code lost it, so
-            // rapid taps at low frame rates silently did nothing).
+            // Queue every token increment (the Swift throttle can coalesce rapid taps into a delta > 1).
             this.editPulseQueue += delta;
             this.pendingEditPulse = true;
           }
@@ -1021,10 +1006,7 @@ class NtmVM {
     if (id === EXT.CALL_ELAPSED_S) return this.callElapsedS;
     if (id === EXT.BAT_LIVE_VALID) return this.batLiveValidOv !== null ? (this.batLiveValidOv >= 0.5 ? 1 : 0) : 1;
     if (id === EXT.AVG_WH_KM || id === EXT.AVG_WH_KM_ALT) {
-      // v1.7.0 行驶平均能耗 Wh/km（EXT290/291）。上游未公开两寄存器的确切
-      // 子分配/缩放；xiaomi_os 实际只读 EXT290 并直接按 Wh/km 显示（钳位
-      // 1..999），故模拟器 EXT290 给真实 Wh/km，EXT291 暂同值（可用
-      // telem.avg_wh_km_alt 覆盖），待上游公开后再校准。
+      // v1.7.0 行驶平均能耗 Wh/km（EXT290/291）。
       if (id === EXT.AVG_WH_KM_ALT && this.avgWhKmAltOv !== null) return this.avgWhKmAltOv;
       if (this.avgWhKmOv !== null) return this.avgWhKmOv;
       const kmh = Math.max(0, this.reg[NTM.NR_AVG_KMH] || 0);
@@ -1033,12 +1015,10 @@ class NtmVM {
       return Math.min(250, Math.max(5, watts / kmh));
     }
     if (id >= EXT.KEY_EVENT_292 && id <= EXT.KEY_EVENT_296) {
-      // v1.7.0 自定义键短/长按与返回键序号（EXT292..296）；上游未公开确切
-      // 子分配，模拟器默认无按键事件（0），可用 telem.key_event_<id> 注入。
+      // v1.7.0 自定义键短/长按与返回键序号（EXT292..296）；上游未公开确切子分配，模拟器默认无按键事件（0），可用 telem.key_event_<id> 注入。
       return (this.keyEventOv && this.keyEventOv[id]) || 0;
     }
     if (id === EXT.BAT_CURR_A || id === EXT.BAT_CURR_MA) {
-      // v1.6.4 DIS 动力电池电流：放电为正、回充/充电为负（0.01 A / mA 双档）。
       let ma;
       if (this.batCurrMaOv !== null) ma = Math.round(this.batCurrMaOv);
       else if (this.batCurrAOv !== null) ma = Math.round(this.batCurrAOv * 1000);
@@ -1526,7 +1506,6 @@ class NtmVM {
 
   renderFrame(telem, dt, opts) {
     opts = opts || {};
-    // Boot request / skip tokens (rising token value, not level).
     const bootReq = opts.bootRequest !== undefined ? Math.floor(Number(opts.bootRequest) || 0) : this.lastBootRequest;
     if (bootReq !== this.lastBootRequest) {
       this.lastBootRequest = bootReq;
@@ -1541,8 +1520,7 @@ class NtmVM {
     if (bootSkip !== this.lastBootSkip) {
       this.lastBootSkip = bootSkip;
       if (bootSkip > 0 && this.bootActive) {
-        // Skip straight to cockpit from a clean state so partial boot writes
-        // cannot leave visual residue in the cockpit state bank.
+        // Skip straight to cockpit from a clean state so partial boot writes cannot leave visual residue in the cockpit…
         this.reset();
         this.bootActive = 0; this.bootTime = 0; this.bootCompleted = true;
       }
@@ -1562,7 +1540,6 @@ class NtmVM {
     this.applySettingsOpts(opts, modalProg);
     this.gfx.beginFrame();
     if (opts.powerOff) {
-      // 关机：黑屏待机，不执行任何主题程序。
       this.bootActive = 0;
       this.gfx.endFrame();
       return;
@@ -1589,8 +1566,7 @@ class NtmVM {
     }
     if (modalProg !== null) {
       this.bootActive = 0;
-      // Theme lacks this modal program: keep the live cockpit and dock cursor
-      // highlight instead of dimming over a blank page.
+      // Theme lacks this modal program: keep the live cockpit and dock cursor highlight instead of dimming over a blan…
       if (!this.pkg.progs.has(modalProg)) {
         this.populateRegs(telem, dt, dock, pop, 0);
         this.execProg(NTM.PROG_COCKPIT);

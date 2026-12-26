@@ -2,13 +2,7 @@ import Foundation
 import UIKit
 import MiOSFlasherCore
 
-/// 主题市场（build44）：索引缓存先行 + jsDelivr/raw 竞速刷新；
-/// 下载复用分享链（下载器 UA、HTML 嗅探、SHA-256 硬校验），再对
-/// 市场索引的 size/CRC32；校验通过后由用户选择模拟器预览、导入
-/// 主题库或一键刷入（走既有车辆体检门）。永不自动刷写。
-/// build60：仓库索引与社区投稿索引（Worker /market/index.json）
-/// 并行拉取后合并展示（社区带角标）；仓库 7 镜像竞速与旧分享
-/// 节点全部保留，社区拉取失败不影响仓库列表。
+/// 主题市场（build44）：索引缓存先行 + jsDelivr/raw 竞速刷新；下载复用分享链（下载器 UA、HTML 嗅探、SHA-256 硬校验），再对市场索引的 size/CRC32；校验通过后由用户选择模拟器预…
 @MainActor
 extension AppModel {
 
@@ -29,25 +23,37 @@ extension AppModel {
 
     private var marketFetchedAtKey: String { "themeMarket.fetchedAt" }
 
-    /// build63：社区索引单独落盘 + ETag 条件请求，打开市场先合并
-    /// 双缓存秒开，CF 慢/304 时不再拖住整个列表。
+    /// build63：社区索引单独落盘 + ETag 条件请求，打开市场先合并双缓存秒开，CF 慢/304 时不再拖住整个列表。
     private var communityIndexCacheURL: URL? {
         marketCacheDirectory?.appendingPathComponent("community-index.json")
     }
     private var communityETagKey: String { "themeMarket.communityETag" }
 
-    /// 打开市场（build47）：先展示缓存（秒开），每次打开都强制竞速
-    /// 拉取最新索引（绕缓存新鲜度判断），列表更新到最新并标记
-    /// 新增/新版本条目；刷新失败保留旧列表并提示离线。
+    /// 打开市场（build47）：先展示缓存（秒开），每次打开都强制竞速拉取最新索引（绕缓存新鲜度判断），列表更新到最新并标记新增/新版本条目；刷新失败保留旧列表并提示离线。
     func openThemeMarket() {
         refreshRemoteConfig()
         loadMarketCacheIfNeeded()
         marketFetchedAt = UserDefaults.standard.object(forKey: marketFetchedAtKey) as? Date
-        // build63：60 秒内刚拉过就直接用缓存，不重复打 CF/GitHub；
-        // 手动刷新按钮仍 force。
+        // build63：60 秒内刚拉过就直接用缓存，不重复打 CF/GitHub；手动刷新按钮仍 force。
         if let fetched = marketFetchedAt, marketIndex != nil,
            Date().timeIntervalSince(fetched) < 60 { return }
         refreshThemeMarketIndex(force: true)
+    }
+
+    /// 主题页入口预载：只读落盘缓存索引让入口显示主题数/角标，不发网络请求、不标记新上架。
+    func preloadThemeMarketCache() {
+        loadMarketCacheIfNeeded()
+    }
+
+    /// 打开软件自动刷新市场：先载缓存让入口即时显示主题数/角标，再后台拉最新索引，
+    /// 不用等用户进主题页/打开市场；60 秒内刚拉过则跳过（refreshThemeMarketIndex 节流），
+    /// 失败静默保留缓存、不弹窗打扰。回前台时同样调用，索引过期才真正发请求。
+    func autoRefreshThemeMarket() {
+        loadMarketCacheIfNeeded()
+        if marketFetchedAt == nil {
+            marketFetchedAt = UserDefaults.standard.object(forKey: marketFetchedAtKey) as? Date
+        }
+        refreshThemeMarketIndex()
     }
 
     private func loadMarketCacheIfNeeded() {
@@ -71,10 +77,7 @@ extension AppModel {
         log("主题市场：已加载缓存索引（\(merged.themes.count) 个主题）")
     }
 
-    /// 竞速拉取索引（build63 增量合并）：仓库与社区并行，谁先到
-    /// 谁先刷新列表，不再等慢的 CF 社区索引拖住仓库列表；社区
-    /// 走 ETag 条件请求 + 落盘缓存，304 直接用缓存。全部失败时
-    /// 保留缓存并标注离线，无缓存才报错。
+    /// 竞速拉取索引（build63 增量合并）：仓库与社区并行，谁先到谁先刷新列表，不再等慢的 CF 社区索引拖住仓库列表；社区走 ETag 条件请求 + 落盘缓存，304 直接用缓存。
     func refreshThemeMarketIndex(force: Bool = false) {
         guard !marketLoading else { return }
         if !force, let fetched = marketFetchedAt, marketIndex != nil,
@@ -134,8 +137,7 @@ extension AppModel {
                             }
                         }
                     }
-                    // 增量展示：任一源先到就先合并刷新（另一源未到时
-                    // 保留上次条目），不等慢源。
+                    // 增量展示：任一源先到就先合并刷新（另一源未到时保留上次条目），不等慢源。
                     let previousCommunity = previousIndex.map {
                         ThemeMarketIndex(version: $0.version, updatedAt: $0.updatedAt,
                                          themes: $0.themes.filter { $0.source == .community })
@@ -189,11 +191,9 @@ extension AppModel {
         let etag: String?
     }
 
-    /// 拉取社区投稿索引（build63）：带 ETag 条件请求，304 用落盘
-    /// 缓存解析；未配置 Worker 或失败返回 nil（仓库列表照常）。
+    /// 拉取社区投稿索引（build63）：带 ETag 条件请求，304 用落盘缓存解析；未配置 Worker 或失败返回 nil（仓库列表照常）。
     private static func fetchCommunityIndex(bases: [URL], etag: String?,
                                             cachedData: Data?) async -> CommunityFetch? {
-        // build70：热配置域名依次尝试，国内连不上主域名自动切备用。
         for base in bases {
             if let fetched = await fetchCommunityIndex(base: base, etag: etag,
                                                        cachedData: cachedData) {
@@ -287,12 +287,7 @@ extension AppModel {
     }
 
     /// 下载并校验市场主题，然后按动作预览/导入/刷入。
-    /// build47：多镜像并行竞速——全部候选链同时下载，第一个完成且
-    /// 通过 SHA-256/CRC32/size/NTM1 校验者胜出并取消其余；校验失败
-    /// 的链记入失败清单，其余链继续。旧串行逻辑在首链慢/被墙时要
-    /// 等满单请求超时（20s×UA 重试）才换链，是「下载很慢」主因。
     func downloadMarketTheme(_ entry: ThemeMarketEntry, action: MarketAction) {
-        // 没连车不许一键刷入（build61）：预览/导入不受影响。
         if action == .flash, let reason = oneTapBlockedReason {
             marketError = reason
             log("[ERR] 市场一键刷入已拦截: \(reason)")
@@ -415,8 +410,7 @@ final class MarketPreviewImageLoader: ObservableObject {
                 self.image = disk
                 return
             }
-            // build47：预览图多镜像竞速，首个成功即用（旧串行逻辑首链慢时
-            // 要等满 12s 超时才换链）。
+            // build47：预览图多镜像竞速，首个成功即用（旧串行逻辑首链慢时要等满 12s 超时才换链）。
             let raced = await Self.racePreview(candidates: entry.previewCandidates)
             if Task.isCancelled { return }
             if let (data, uiImage) = raced {
@@ -432,8 +426,7 @@ final class MarketPreviewImageLoader: ObservableObject {
         loadTask = nil
     }
 
-    /// 缓存键（build61）：version 是投稿者可控字符串，必须清洗
-    /// 防路径穿越；带 CRC/SHA 后缀，作者同版本更新预览图不吃旧缓存。
+    /// 缓存键（build61）：version 是投稿者可控字符串，必须清洗防路径穿越；带 CRC/SHA 后缀，作者同版本更新预览图不吃旧缓存。
     private static func cacheKey(for entry: ThemeMarketEntry) -> String {
         let digest = entry.crc32.isEmpty
             ? String(entry.sha256.prefix(8)) : entry.crc32
@@ -491,10 +484,7 @@ extension MarketPreviewImageLoader {
     }
 }
 
-/// 市场主题多镜像竞速下载器（build47）：全部候选链并行下载，
-/// 首个完成且通过 ThemeMarketDownloadPolicy 校验者胜出并取消其余；
-/// 失败链按 MarketDownloadRacePolicy 裁决继续等待或汇总失败。
-/// 进度取各链已收字节最大值，速度按最快链估算。
+/// 市场主题多镜像竞速下载器（build47）：全部候选链并行下载，首个完成且通过 ThemeMarketDownloadPolicy 校验者胜出并取消其余；失败链按 MarketDownloadRacePolicy 裁决继…
 struct MarketRaceFailure: Error {
     let attempts: [(url: URL, reason: String)]
 }

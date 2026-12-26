@@ -2,7 +2,6 @@ import SwiftUI
 import MiOSFlasherCore
 
 /// 连接自查向导（build59）：逐项 通过/警告/未通过 + 人话原因 + 一键修复。
-/// 入口在刷机页连接卡；判定在 Core `ConnectionSelfCheck`。
 struct ConnectionSelfCheckView: View {
     @EnvironmentObject private var model: AppModel
     @Environment(\.dismiss) private var dismiss
@@ -23,7 +22,7 @@ struct ConnectionSelfCheckView: View {
                               showsProgress: model.connectionSelfCheckRunning) {
                         model.runConnectionSelfCheck()
                     }
-                    Text("说明：「本地网络」权限 iOS 不提供直接查询，本页用 16869 实测结果反推；定位权限不挡蓝牙连接与加入热点，只影响 Wi-Fi 名称读取和路测后台 GPS。")
+                    Text("说明：「本地网络」权限 iOS 不提供直接查询，本页用 16869 实测结果反推；定位权限不挡蓝牙连接与加入热点，只影响 Wi-Fi 名称读取。")
                         .font(.caption2)
                         .foregroundColor(Palette.muted)
                         .fixedSize(horizontal: false, vertical: true)

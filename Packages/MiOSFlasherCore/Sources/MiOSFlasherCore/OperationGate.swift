@@ -1,7 +1,6 @@
 import Foundation
 
-/// Unified dashboard operation state shared by BLE / Wi-Fi / flash / theme
-/// flows so conflicting actions can be rejected consistently.
+/// Unified dashboard operation state shared by BLE / Wi-Fi / flash / theme flows so conflicting actions can be re…
 public enum OperationState: Equatable, Sendable {
     case idle
     case connecting
@@ -10,8 +9,7 @@ public enum OperationState: Equatable, Sendable {
     case theme
 }
 
-/// Small pure state machine guarding operation mutual exclusion and the
-/// post-flash cooldown window. UI text stays in the app layer.
+/// Small pure state machine guarding operation mutual exclusion and the post-flash cooldown window.
 public struct OperationGate: Sendable {
     public private(set) var current: OperationState = .idle
     public private(set) var cooldownUntil: Date?

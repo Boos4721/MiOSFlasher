@@ -1,31 +1,8 @@
 import Foundation
 
-/// 社区投稿市场（build60）：App 内一键投稿到 Cloudflare Worker，
-/// 与仓库 `themes/` 市场并存合并展示。旧分享节点（catbox / litterbox /
-/// filebin / uguu + jsDelivr 镜像）与仓库市场 7 镜像竞速全部保留备用，
-/// 投稿只是新增一条进市场的路，不替换任何现有节点。
-///
-/// 接口（后端 Worker 已上线，见 ~/workspace/theme-market/API对接说明.txt）：
-/// - `GET  {base}/market/index.json`：与仓库索引同 schema 的
-///   `{version:1, updatedAt, themes:[...]}`；条目可用相对路径
-///   （相对 `{base}/market/` 解析），也可用绝对 `downloadUrl` /
-///   `previewUrl`，备用下载链放 `altDownloadUrls`（或 `mirrors` /
-///   `shareUrls`）数组，App 会与主链一起竞速下载、逐链校验。
-/// - `POST {base}/market/submit`：multipart/form-data，字段
-///   `theme`（.ntm 文件）、`preview`（854×480 PNG）、`name`、`author`、
-///   `description`、`slug`（投稿时 App 同步改写包内 slug 后
-///   与包内一致）、`version`、
-///   `firmware`、`license`，更新已有 slug 时带 `ownerToken`
-///   字段（或 `X-Owner-Token` 头）。sha256/crc32/size 服务端计算。
-///   成功 201/200 返回 `{ok, created, entry, ownerToken（仅新建
-///   返回一次）, indexUrl, downloadUrl, previewUrl}`，App 把
-///   ownerToken 存入本机钥匙串；错误 `{ok:false,error,message}`。
+/// 社区投稿市场（build60）：App 内一键投稿到 Cloudflare Worker，与仓库 `themes/` 市场并存合并展示。
 public enum CommunityMarketEndpoint {
-    /// 社区投稿 Worker 种子地址（build70）：workers.dev 国内经常
-    /// 连不上，主域名改 market.kto.cc.cd，其余为备用。种子只负责
-    /// 第一次拉到热配置（/config.json），之后域名列表以服务端
-    /// 下发为准，换域名不用发新 IPA。投稿页高级设置手动填写的
-    /// 地址仍优先（保存在本机）。
+    /// 社区投稿 Worker 种子地址（build70）：workers.dev 国内经常连不上，主域名改 market.kto.cc.cd，其余为备用。
     public static let seedBaseURLStrings = [
         "https://market.kto.cc.cd",
         "https://market.boos.lat",
@@ -96,11 +73,7 @@ public struct ThemeMarketSubmission: Equatable, Sendable {
         if author.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             return "请填写作者"
         }
-        if description.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            return "请填写主题简介"
-        }
-        // 投稿 slug 要写回包头 20 字节字段，上限 19（市场索引
-        // 解析仍接受 ≤64 的既有条目，见 ThemeMarketSlug）。
+        // 投稿 slug 要写回包头 20 字节字段，上限 19（市场索引解析仍接受 ≤64 的既有条目，见 ThemeMarketSlug）。
         if !ThemeMarketSlug.isValid(slug) || slug.count > NtmPackage.maxSlugLength {
             return "slug 只能是大小写字母、数字、下划线与连字符（≤\(NtmPackage.maxSlugLength)），请修改"
         }
@@ -120,11 +93,19 @@ public struct ThemeMarketSubmission: Equatable, Sendable {
         return nil
     }
 
-    /// 从包内 slug / 文件名派生合法 slug（投稿页预填，用户可改）：
-    /// 包内 slug 已合法时原样保留（含大写与连字符）；合法但超
-    /// 包头上限 19 的（文件名派生）截断 19 并去尾部下划线/连字符；
-    /// 否则小写、非法字符转下划线、合并连续下划线、去首尾
-    /// 下划线、截断 19；派生不出时用兜底名。
+    /// 批量投稿预检：同批 slug 重复（不分大小写）时服务端只会收第一个，其余吃 409；
+    /// 返回重复的 slug 小写集合，调用方应在渲染预览/上传前就把重复项标失败。
+    public static func duplicateSlugs(in slugs: [String]) -> Set<String> {
+        var seen: Set<String> = []
+        var duplicates: Set<String> = []
+        for slug in slugs {
+            let key = slug.lowercased()
+            if !seen.insert(key).inserted { duplicates.insert(key) }
+        }
+        return duplicates
+    }
+
+    /// 从包内 slug / 文件名派生合法 slug（投稿页预填，用户可改）：包内 slug 已合法时原样保留（含大写与连字符）；合法但超包头上限 19 的（文件名派生）截断 19 并去尾部下划线/连字符；否则小写、非法字符转…
     public static func derivedSlug(packageSlug: String?, fileName: String) -> String {
         let candidates = [packageSlug, fileName.replacingOccurrences(of: ".ntm", with: "")]
         for candidate in candidates {
@@ -155,13 +136,6 @@ public struct ThemeMarketSubmission: Equatable, Sendable {
 }
 
 /// 投稿页切换主题时的名称/作者预填（build61）。
-///
-/// NTM 包内只有标题与 slug、没有作者字段：名称取包内标题，
-/// 作者按 slug/文件名在市场索引里找同名条目的作者（投稿已有
-/// 主题的新版时署名跟随原作者），找不到才回落到本机上次
-/// 投稿记住的署名。每次切换都重新解析并覆盖表单，避免上一个
-/// 主题的名称/作者残留到下一个（build60 只在名称为空时填，
-/// 切换后仍显示旧主题名）。
 public struct ThemeMarketSubmitPrefill: Equatable, Sendable {
     public let name: String
     public let author: String
@@ -182,14 +156,12 @@ public struct ThemeMarketSubmitPrefill: Equatable, Sendable {
                                marketEntries: [ThemeMarketEntry],
                                rememberedAuthor: String) -> ThemeMarketSubmitPrefill {
         let slug = selectedSlug?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        // slug 优先；包内 slug 与市场条目不一致时不许按文件名
-        // 串到别的主题（同名文件不同包会冒用他人署名）。
+        // slug 优先；包内 slug 与市场条目不一致时不许按文件名串到别的主题（同名文件不同包会冒用他人署名）。
         let match = slug.isEmpty
             ? marketEntries.first { $0.fileName == selectedFileName }
             : marketEntries.first { $0.id == slug }
         let marketAuthor = match?.author.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        // 简介/版本同样不残留：市场有同名条目时跟随其值
-        // （更新投稿），否则清空简介、版本回 1.0 重新填。
+        // 简介/版本同样不残留：市场有同名条目时跟随其值（更新投稿），否则清空简介、版本回 1.0 重新填。
         let marketDescription = match?.description
             .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let marketVersion = match?.version
@@ -204,8 +176,7 @@ public struct ThemeMarketSubmitPrefill: Equatable, Sendable {
 
 /// multipart/form-data 构造（纯函数）：文本字段 + theme/preview 两个文件。
 public enum ThemeMarketSubmissionMultipart {
-    /// 文件名进 Content-Disposition 前去掉引号/换行（build61），
-    /// 否则含 `"` 的 .ntm 文件名会拼坏 multipart 头。
+    /// 文件名进 Content-Disposition 前去掉引号/换行（build61），否则含 `"` 的 .ntm 文件名会拼坏 multipart 头。
     static func sanitizedFileName(_ fileName: String) -> String {
         let cleaned = fileName.unicodeScalars.filter {
             $0 != "\"" && $0.value >= 0x20 && $0.value != 0x7F
@@ -260,8 +231,7 @@ public enum ThemeMarketSubmissionMultipart {
 
 /// 投稿响应解析（容错）：后端字段命名未定稿前，常见别名都认。
 public struct ThemeMarketSubmissionResponse: Equatable, Sendable {
-    /// Worker 明确返回的 ok；非 JSON 响应（如 200 挑战页）为 nil，
-    /// 调用方必须当失败，不能只看 HTTP 2xx 报假成功（build61）。
+    /// Worker 明确返回的 ok；非 JSON 响应（如 200 挑战页）为 nil，调用方必须当失败，不能只看 HTTP 2xx 报假成功（build61）。
     public let ok: Bool?
     public let id: String?
     public let status: String?
@@ -298,7 +268,6 @@ public struct ThemeMarketSubmissionResponse: Equatable, Sendable {
             id: text(["id", "slug"]),
             status: text(["status", "state"]),
             message: text(["message", "msg", "error"]),
-            // 不认裸 "token" 别名：无关字段会被误存为 ownerToken 覆盖真令牌。
             manageToken: text(["ownerToken", "manageToken", "managementToken"]),
             ok: json["ok"] as? Bool)
     }

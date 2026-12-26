@@ -1,17 +1,12 @@
 import XCTest
 @testable import MiOSFlasherCore
 
-/// Regression tests for the three field failures reported against the previous
-/// iOS build: BLE frame reassembly / SN extraction, MTH1 header validation and
-/// stale-packet tolerance.
+/// Regression tests for the three field failures reported against the previous iOS build: BLE frame reassembly /…
 final class ResilienceTests: XCTestCase {
 
     // MARK: - BLE 帧重组（问题 1：握手缺少 14 字节 SN）
 
-    /// Wire frames carry a 6-byte trailer (MAC+counter, or the initial-frame
-    /// checksum block), so a frame is `len + 13` bytes — not `len + 7`.
-    /// Reading `len + 7` chops 12 bytes off the decrypted reply and silently
-    /// truncates the SN while leaving savedKey/auth intact.
+    /// Wire frames carry a 6-byte trailer (MAC+counter, or the initial-frame checksum block), so a frame is `len + 13…
     func testWireFrameLengthIncludesSixByteTrailer() {
         let payloadLength = 30
         var wire: [UInt8] = [0x5A, 0xA5, UInt8(payloadLength)]
@@ -23,7 +18,6 @@ final class ResilienceTests: XCTestCase {
         XCTAssertEqual(popped?.frame.count, payloadLength + 13)
         XCTAssertEqual(popped?.consumed, payloadLength + 13)
 
-        // One byte short must not be treated as a complete frame.
         XCTAssertNil(NinebotFrame.popWireFrame(Array(wire.dropLast())))
     }
 
@@ -64,8 +58,7 @@ final class ResilienceTests: XCTestCase {
         XCTAssertEqual(String(decoding: resolved!.bytes, as: UTF8.self), "23DG0000000001")
     }
 
-    /// Truncated reply (no SN segment at all) must fall back to the advertised
-    /// name instead of failing the handshake.
+    /// Truncated reply (no SN segment at all) must fall back to the advertised name instead of failing the handshake.
     func testSerialFallsBackToAdvertisedName() {
         var frame = [UInt8](repeating: 0x00, count: 23)
         frame[3] = 4
@@ -79,8 +72,7 @@ final class ResilienceTests: XCTestCase {
         XCTAssertEqual(String(decoding: resolved!.bytes, as: UTF8.self), "23DG0000000001")
     }
 
-    /// A reply whose SN sits two bytes later than documented (tail-length
-    /// mismatch) is still recovered by scanning.
+    /// A reply whose SN sits two bytes later than documented (tail-length mismatch) is still recovered by scanning.
     func testSerialRecoveredWhenShifted() {
         var frame = [UInt8](repeating: 0x00, count: 41)
         frame[3] = 4
@@ -149,8 +141,7 @@ final class ResilienceTests: XCTestCase {
         XCTAssertFalse(MthHeader.isFlashOp(MthClient.Op.list.rawValue))
     }
 
-    /// 通道在截止时间内必须丢弃不匹配包继续读，而不是把上一个请求的残留应答
-    /// 当成本次应答（这正是旧版「MTH1 包头 应答异常」的成因）。
+    /// 通道在截止时间内必须丢弃不匹配包继续读，而不是把上一个请求的残留应答当成本次应答（这正是旧版「MTH1 包头 应答异常」的成因）。
     func testRpcSkipsStalePackets() throws {
         let channel = StalePacketChannel()
         let client = MthClient(channel: channel)
@@ -175,7 +166,6 @@ private final class StalePacketChannel: RpcChannel {
     func exchange(_ packet: [UInt8], timeout: TimeInterval, expectingOp: UInt8, reqId: UInt32) throws -> [UInt8] {
         exchanges += 1
         reads = 0
-        // 第一个包：magic/ver 正确，但 op 与 reqId 属于上一个请求
         var stale = LE.u32(Int(MthClient.magic))
         stale.append(1)
         stale.append(MthClient.Op.data.rawValue | 0x80)

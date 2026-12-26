@@ -1,8 +1,7 @@
 import XCTest
 @testable import MiOSFlasherCore
 
-/// build60 社区投稿：合并保留现有节点、社区索引容错解析、
-/// 投稿校验 / slug 派生 / multipart / 响应解析。
+/// build60 社区投稿：合并保留现有节点、社区索引容错解析、投稿校验 / slug 派生 / multipart / 响应解析。
 final class ThemeMarketSubmissionTests: XCTestCase {
     private func repoEntry(id: String = "pure_minimal") -> ThemeMarketEntry {
         ThemeMarketEntry(id: id, name: "简约", author: "Boos4721",
@@ -37,10 +36,8 @@ final class ThemeMarketSubmissionTests: XCTestCase {
         let merged = try XCTUnwrap(ThemeMarketIndexMerger.merge(
             repository: repo, community: community))
         XCTAssertEqual(merged.themes.map(\.id), ["pure_minimal", "my_theme"])
-        // 仓库条目 7 节点原样保留
         XCTAssertEqual(merged.themes[0].downloadCandidates.count, 7)
         XCTAssertEqual(merged.themes[0].source, .repository)
-        // 社区条目主链 + 旧分享备用链一起竞速，带角标
         let entry = merged.themes[1]
         XCTAssertEqual(entry.source, .community)
         XCTAssertEqual(entry.source.badgeText, "社区投稿")
@@ -66,7 +63,6 @@ final class ThemeMarketSubmissionTests: XCTestCase {
         XCTAssertEqual(merged.themes.count, 1)
         let entry = merged.themes[0]
         XCTAssertEqual(entry.source, .repository)
-        // 7 镜像 + 社区主链 + catbox 备用链，一个节点都不丢
         XCTAssertEqual(entry.downloadCandidates.count, 9)
         XCTAssertTrue(entry.downloadCandidates.contains {
             $0.host == "worker.example"
@@ -120,6 +116,8 @@ final class ThemeMarketSubmissionTests: XCTestCase {
         XCTAssertEqual(submission.validationMessage, "请先勾选原创声明")
         submission.originalDeclared = true
         XCTAssertNil(submission.validationMessage)
+        submission.description = ""
+        XCTAssertNil(submission.validationMessage) // 简介可忽略
         submission.slug = "Bad Slug"
         XCTAssertNotNil(submission.validationMessage)
 
@@ -137,10 +135,13 @@ final class ThemeMarketSubmissionTests: XCTestCase {
         XCTAssertEqual(ThemeMarketSubmission.derivedSlug(
             packageSlug: nil, fileName: "EVA-normal-very-long-name.ntm"),
             "EVA-normal-very-lon")
+        // 批量投稿同批 slug 去重（不分大小写）。
+        XCTAssertEqual(ThemeMarketSubmission.duplicateSlugs(
+            in: ["eva", "EVA", "duke", "duke", "solo"]), ["eva", "duke"])
+        XCTAssertTrue(ThemeMarketSubmission.duplicateSlugs(in: ["a", "b"]).isEmpty)
     }
 
-    /// 支持修改 slug：投稿副本改写包内 slug + 重算包头 CRC，
-    /// 大小/载荷不变，改写后仍通过完整校验。
+    /// 支持修改 slug：投稿副本改写包内 slug + 重算包头 CRC，大小/载荷不变，改写后仍通过完整校验。
     func testRewritingPackageSlug() throws {
         let payload = [UInt8](repeating: 0xAB, count: 64)
         let total = NtmPackage.headerSize + payload.count
@@ -165,7 +166,6 @@ final class ThemeMarketSubmissionTests: XCTestCase {
         XCTAssertEqual(rewritten.count, data.count)
         XCTAssertEqual(Array(rewritten[NtmPackage.headerSize...]), payload)
         XCTAssertEqual(try NtmPackage.validate(rewritten).slug, "EVA-normal")
-        // 同 slug 原样返回；非法/超长拒绝；坏包拒绝。
         XCTAssertEqual(try NtmPackage.rewritingSlug(data, to: "asuka_eva02"), data)
         XCTAssertThrowsError(try NtmPackage.rewritingSlug(data, to: "Bad Slug"))
         XCTAssertThrowsError(try NtmPackage.rewritingSlug(
@@ -214,8 +214,7 @@ final class ThemeMarketSubmissionTests: XCTestCase {
             Data(#"{"ok":true,"token":"unrelated"}"#.utf8)).manageToken)
     }
 
-    /// build61 回归：切换主题时名称/作者必须跟随新主题，
-    /// 不能残留上一个主题的（截图：选 ktm_990 仍显示明日香名）。
+    /// build61 回归：切换主题时名称/作者必须跟随新主题，不能残留上一个主题的（截图：选 ktm_990 仍显示明日香名）。
     func testSubmitPrefillRefreshesOnThemeSwitch() {
         let ktm = ThemeMarketEntry(
             id: "ktm_990", name: "ktm_990_v1.0.2", author: "douyin哈哈哈哈哈",
@@ -224,7 +223,6 @@ final class ThemeMarketSubmissionTests: XCTestCase {
             previewPath: "ktm_990/preview.png",
             downloadPath: "ktm_990/ktm_990_v1.0.2-perf-anim.ntm",
             firmware: "1.6.5", license: "MIT")
-        // 按 slug 命中市场条目：名称/作者都取市场值。
         let bySlug = ThemeMarketSubmitPrefill.resolve(
             selectedDisplayName: "ktm_990_v1.0.2", selectedSlug: "ktm_990",
             selectedFileName: "ktm_990_v1.0.2-perf-anim.ntm",
@@ -233,21 +231,18 @@ final class ThemeMarketSubmissionTests: XCTestCase {
         XCTAssertEqual(bySlug.author, "douyin哈哈哈哈哈")
         XCTAssertEqual(bySlug.description, "KTM")
         XCTAssertEqual(bySlug.version, "1.0.2")
-        // slug 对不上时不许按文件名串到别的主题（build61）。
         let byFile = ThemeMarketSubmitPrefill.resolve(
             selectedDisplayName: "包内标题", selectedSlug: "other_slug",
             selectedFileName: "ktm_990_v1.0.2-perf-anim.ntm",
             marketEntries: [ktm], rememberedAuthor: "热心群众")
         XCTAssertEqual(byFile.name, "包内标题")
         XCTAssertEqual(byFile.author, "热心群众")
-        // 无包内 slug 时才按文件名匹配。
         let noSlug = ThemeMarketSubmitPrefill.resolve(
             selectedDisplayName: "包内标题", selectedSlug: nil,
             selectedFileName: "ktm_990_v1.0.2-perf-anim.ntm",
             marketEntries: [ktm], rememberedAuthor: "热心群众")
         XCTAssertEqual(noSlug.author, "douyin哈哈哈哈哈")
-        // 无市场匹配：名称取包内标题，作者回落上次署名，
-        // 绝不沿用上一个主题的作者。
+        // 无市场匹配：名称取包内标题，作者回落上次署名，绝不沿用上一个主题的作者。
         let own = ThemeMarketSubmitPrefill.resolve(
             selectedDisplayName: "明日香 · 二号机", selectedSlug: "asuka_eva02",
             selectedFileName: "asuka.ntm",
@@ -256,7 +251,6 @@ final class ThemeMarketSubmissionTests: XCTestCase {
         XCTAssertEqual(own.author, "Boos4721")
         XCTAssertEqual(own.description, "")
         XCTAssertEqual(own.version, "1.0")
-        // 无匹配且没记住署名：作者清空，不残留。
         let blank = ThemeMarketSubmitPrefill.resolve(
             selectedDisplayName: "新主题", selectedSlug: nil,
             selectedFileName: "new.ntm",

@@ -73,7 +73,6 @@ final class VehicleMemoryTests: XCTestCase {
         store.autoConnectEnabled = true
         XCTAssertEqual(store.rememberedSerial, "23DG0000000001")
         XCTAssertTrue(store.autoConnectEnabled)
-        // 重新读取另一个 store 实例验证真的落盘
         let reloaded = VehicleMemoryStore(defaults: defaults)
         XCTAssertEqual(reloaded.rememberedSerial, "23DG0000000001")
         XCTAssertTrue(reloaded.autoConnectEnabled)

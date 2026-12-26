@@ -2,21 +2,17 @@ import ActivityKit
 import SwiftUI
 import WidgetKit
 
-/// Dynamic Island + Lock Screen Live Activity for firmware flash / theme
-/// upload progress (build54). Rendered by the system from the ContentState
-/// the app publishes; tapping it returns to MiOSFlasher.
+/// Dynamic Island + Lock Screen Live Activity for firmware flash / theme upload progress (build54).
 @available(iOS 16.1, *)
 struct FlashLiveActivityWidget: Widget {
     var body: some WidgetConfiguration {
         ActivityConfiguration(for: FlashActivityAttributes.self) { context in
-            // Lock Screen / banner presentation.
             LockScreenView(state: context.state)
                 .activityBackgroundTint(Color.black.opacity(0.85))
                 .activitySystemActionForegroundColor(.white)
         } dynamicIsland: { context in
             DynamicIsland {
-                // build60：左右区加内边距，文字不再贴展开态圆角被挡；
-                // 底部拆两行 + 加大间距，展开态纵向更舒展（更长）。
+                // build60：左右区加内边距，文字不再贴展开态圆角被挡；底部拆两行 + 加大间距，展开态纵向更舒展（更长）。
                 DynamicIslandExpandedRegion(.leading) {
                     Label(context.state.title, systemImage: iconName(context.state))
                         .font(.caption.bold())
@@ -38,8 +34,7 @@ struct FlashLiveActivityWidget: Widget {
                         ProgressView(value: context.state.progress)
                             .progressViewStyle(.linear)
                             .tint(statusColor(context.state))
-                        // 阶段与详情拆两行：长详情（如帧数/剩余秒数）
-                        // 不再与阶段挤同一行互相截断，展开态也更长。
+                        // 阶段与详情拆两行：长详情（如帧数/剩余秒数）不再与阶段挤同一行互相截断，展开态也更长。
                         Text(context.state.stage)
                             .font(.caption.weight(.semibold))
                             .lineLimit(1)

@@ -16,10 +16,7 @@ struct DiscoveredDevice: Identifiable, Equatable {
     }
 }
 
-/// BLE link + Ninebot Encryption2 session with the dashboard.
-///
-/// All state lives on a private serial queue; delegate callbacks are delivered
-/// there by CoreBluetooth and every public method hops onto it.
+/// BLE link + Ninebot Encryption2 session with the dashboard.All state lives on a private serial queue; delegate…
 final class VehicleSession: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate, @unchecked Sendable {
     static let serviceNordic = CBUUID(string: "6E400001-B5A3-F393-E0A9-E50E24DCCA9E")
     static let txNordic = CBUUID(string: "6E400002-B5A3-F393-E0A9-E50E24DCCA9E")
@@ -29,19 +26,11 @@ final class VehicleSession: NSObject, CBCentralManagerDelegate, CBPeripheralDele
     static let rxNinebot = CBUUID(string: "6E400003-0000-0000-006E-696E65626F74")
 
     /// 认证/配对帧的目标板地址。
-    ///
-    /// 安卓原版把这三帧写死成 `5A A5 <len> 3E 04 <cmd> 00 <payload>`：
-    /// 源 = 0x3E（手机），目标 = 0x04（车机认证端点），cmd 字段放 0x5B/0x5C/0x5D，
-    /// index 字段恒为 0。应答里 `frame[3] == 4 && frame[5] == 0x5B/0x5C/0x5D` 与之对应。
-    /// 之前这里误把参数传成 `dst: srcApp, cmd: 0x04, index: 0x5D`，发出去的帧是
-    /// `5A A5 <len> 3E 3E 04 5D ...`（目标指向手机自己），车机直接忽略，
-    /// 表现为配对和认证一律超时。
     static let authBoard: UInt8 = 0x04
 
     var onLog: ((String) -> Void)?
     var onDevices: (([DiscoveredDevice]) -> Void)?
     var onStatus: ((String) -> Void)?
-    var onStateChange: ((String) -> Void)?
     var onIdentity: ((VehicleIdentity) -> Void)?
     var onAuthenticated: (() -> Void)?
     var onDisconnected: ((String) -> Void)?
@@ -92,8 +81,7 @@ final class VehicleSession: NSObject, CBCentralManagerDelegate, CBPeripheralDele
     private var writeAwaitingReady = false
     private var writeAwaitingCompletion = false
     private var writeStepScheduled = false
-    /// 一次「连接车辆」请求的状态：attempt 1 用缓存外设建连，
-    /// 失败且属缓存过期类时转入 rediscovering（自动重扫描发现）再重试 attempt 2。
+    /// 一次「连接车辆」请求的状态：attempt 1 用缓存外设建连，失败且属缓存过期类时转入 rediscovering（自动重扫描发现）再重试 attempt 2。
     private struct ConnectRequest {
         let device: DiscoveredDevice
         let continuation: CheckedContinuation<Void, Error>
@@ -104,8 +92,7 @@ final class VehicleSession: NSObject, CBCentralManagerDelegate, CBPeripheralDele
     private var connectRequest: ConnectRequest?
     private var connectWatchdog: DispatchWorkItem?
     private var rediscoveryWork: DispatchWorkItem?
-    /// attemptConnect 主动取消挂起的 .connecting 外设后，其 didDisconnect
-    /// 回调应被忽略一次，不能误判为建连途中被断。
+    /// attemptConnect 主动取消挂起的 .connecting 外设后，其 didDisconnect回调应被忽略一次，不能误判为建连途中被断。
     private var ignoreDisconnectFor: ObjectIdentifier?
     private var rssiContinuation: CheckedContinuation<Int?, Never>?
     private var rssiTimeoutWork: DispatchWorkItem?
@@ -114,8 +101,7 @@ final class VehicleSession: NSObject, CBCentralManagerDelegate, CBPeripheralDele
     private(set) var isAuthenticated = false
     private(set) var identity: VehicleIdentity?
 
-    /// 在私有串行队列上执行状态读写并返回结果，确保 encryption/counter/
-    /// highestReceived/peripheral 等字段永远只在 `queue` 上被访问。
+    /// 在私有串行队列上执行状态读写并返回结果，确保 encryption/counter/highestReceived/peripheral 等字段永远只在 `queue` 上被访问。
     private func onQueue<T: Sendable>(_ body: @escaping @Sendable () throws -> T) async throws -> T {
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<T, Error>) in
             queue.async {
@@ -221,8 +207,7 @@ final class VehicleSession: NSObject, CBCentralManagerDelegate, CBPeripheralDele
         }
     }
 
-    /// Read the live BLE link RSSI (read-only). Returns nil when disconnected
-    /// or the read times out. Never changes any vehicle state.
+    /// Read the live BLE link RSSI (read-only).
     func readRSSI(timeout: TimeInterval = 1.5) async -> Int? {
         await withCheckedContinuation { (continuation: CheckedContinuation<Int?, Never>) in
             queue.async {
@@ -252,23 +237,14 @@ final class VehicleSession: NSObject, CBCentralManagerDelegate, CBPeripheralDele
         }
     }
 
-    /// Remaining Encryption2 frame counters before the 16-bit counter space is
-    /// exhausted (read-only). Used by telemetry recording to auto-stop with
-    /// headroom left for a clean save/disconnect.
+    /// Remaining Encryption2 frame counters before the 16-bit counter space is exhausted (read-only).
     func encryptionCounterHeadroom() async -> Int {
         (try? await onQueue { 65536 - self.counter }) ?? 0
     }
 
     // MARK: - Connect
 
-    /// Establishes the GATT link; the vehicle identity is delivered through
-    /// onIdentity once the Encryption2 handshake finishes.
-    ///
-    /// 连接恢复：首次建连用缓存外设（retrievePeripherals）。缓存过期时
-    /// （外设已不可见 / 建连失败 / 看门狗超时）不再直接报错，而是自动
-    /// 重新扫描发现目标车辆、用新发现的外设对象重试一次——与用户手动
-    /// 「扫描车辆」后再连等效，但对用户透明。重发现窗口内找不到车辆
-    /// 广播，或第二次建连仍失败，才判定真失败并给出准确文案。
+    /// Establishes the GATT link; the vehicle identity is delivered through onIdentity once the Encryption2 handshake…
     func connect(_ device: DiscoveredDevice) async throws {
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
             queue.async {
@@ -321,14 +297,12 @@ final class VehicleSession: NSObject, CBCentralManagerDelegate, CBPeripheralDele
         let name = discoveredName.trimmingCharacters(in: .whitespacesAndNewlines)
         if !name.isEmpty { deviceName = name }
         if peripheral.state == .connected {
-            // 上一会话的链路其实还活着：直接走已连接路径，不再重复 connect。
             onLog?("外设已处于连接状态，直接进入服务发现")
             handleGattConnected(peripheral)
             return
         }
         if peripheral.state == .connecting {
-            // 清掉挂起的旧连接尝试，避免与本次 connect 互相干扰；
-            // 这次主动取消触发的 didDisconnect 忽略一次。
+            // 清掉挂起的旧连接尝试，避免与本次 connect 互相干扰；这次主动取消触发的 didDisconnect 忽略一次。
             ignoreDisconnectFor = ObjectIdentifier(peripheral)
             central.cancelPeripheralConnection(peripheral)
         }
@@ -466,11 +440,6 @@ final class VehicleSession: NSObject, CBCentralManagerDelegate, CBPeripheralDele
     }
 
     /// 0x5B 握手：最多 3 次。
-    ///
-    /// Android 只读 `frame[23..<37]` 且要求 14 位 `[A-Z0-9]`，否则直接抛
-    /// 「车辆未返回有效的 14 字节 SN」。实测仪表的应答并不总是这个布局
-    /// （SN 段可能缺失或整体错位），所以这里放宽谓词到 23 字节以上，
-    /// 交给 `VehicleIdentity.make` 依次按 文档偏移 → 帧内扫描 → 蓝牙广播名 解析。
     func precomm() async throws -> VehicleIdentity {
         var lastError: Error = NinebotError.timeout("BLE 握手超时")
         for attempt in 1...3 {
@@ -522,13 +491,11 @@ final class VehicleSession: NSObject, CBCentralManagerDelegate, CBPeripheralDele
             self.counter = 2
             self.highestReceived = -1
             if identity.savedKeyOnVehicle {
-                // 保留安卓原流程，用于重新配对已经存过密钥的车辆。
                 try encryption.establish(password16: pairingKey, auth16: identity.authParameter)
                 self.onStatus?("正在准备临时配对...")
                 self.onLog?("[PAIR] 车辆已有密钥记录，按原流程发送 3 次 0x5D 预认证")
             } else {
-                // 新车还没有这个随机密钥，先用它做 0x5D 会产生无效 MAC；部分新固件
-                // 会立刻断开 BLE。此时直接用蓝牙名派生的配对密钥发送 0x5C。
+                // 新车还没有这个随机密钥，先用它做 0x5D 会产生无效 MAC；部分新固件会立刻断开 BLE。
                 self.onLog?("[PAIR] 车辆未保存密钥，跳过 0x5D 预认证，直接发送 0x5C 配对请求")
             }
         }
@@ -616,14 +583,6 @@ final class VehicleSession: NSObject, CBCentralManagerDelegate, CBPeripheralDele
                                                                       payload: [UInt8(length & 0xFF)]))
         }
         return frame.count > 7 ? Array(frame[7...]) : []
-    }
-
-    func writeRegisterNoResponse(board: UInt8, register: UInt8, data: [UInt8]) async throws {
-        let plain = try NinebotFrame.buildPlain(dst: board, cmd: 3, index: register, payload: data)
-        try await onQueue {
-            guard self.isAuthenticated else { throw NinebotError.transport("车辆尚未完成认证") }
-            try self.sendEncryptedNoWait(plain)
-        }
     }
 
     func readTftWifiInfo() async throws -> TftWifiInfo {
@@ -749,8 +708,6 @@ final class VehicleSession: NSObject, CBCentralManagerDelegate, CBPeripheralDele
             throw NinebotError.transport("蓝牙通道未就绪")
         }
         // iOS 的 MTU 协商发生在 didConnect 之后，didConnect 里读到的往往还是默认 23。
-        // 这里在真正写帧时实时读取，否则本可单包发完的帧会被切成多片，而车机不重组多片帧
-        // （实测：maxWrite=20 时 27 字节的认证帧被切 2 片，车机一帧都不回）。
         let usesResponse = tx.properties.contains(.write)
         let live = peripheral.maximumWriteValueLength(for: usesResponse ? .withResponse : .withoutResponse)
         let chunkSize = Swift.max(20, live)
@@ -768,8 +725,7 @@ final class VehicleSession: NSObject, CBCentralManagerDelegate, CBPeripheralDele
         if chunks.count > 1 {
             onLog?("[WARN] 帧 \(wire.count) B 被切成 \(chunks.count) 片（每片 \(chunkSize) B），车机可能不重组")
         }
-        // 串行写入队列：等待 peripheralIsReady 或 didWriteValue 期间到达的新帧排队，
-        // 不会覆盖前一个待写回调，也不会丢片。
+        // 串行写入队列：等待 peripheralIsReady 或 didWriteValue 期间到达的新帧排队，不会覆盖前一个待写回调，也不会丢片。
         writeQueue.append(GattWriteJob(chunks: chunks,
                                        peripheral: peripheral,
                                        tx: tx,
@@ -967,8 +923,7 @@ extension VehicleSession {
         }
     }
 
-    /// 扫描时同一个设备每秒会有大量广播；每次广播都推一次 @Published 列表会把
-    /// 主线程刷爆，表现就是刚连上/扫描时界面卡住。这里合并为最多 4 次/秒。
+    /// 扫描时同一个设备每秒会有大量广播；每次广播都推一次 @Published 列表会把主线程刷爆，表现就是刚连上/扫描时界面卡住。
     private func scheduleDeviceFlush() {
         guard deviceFlushWork == nil else { return }
         let work = DispatchWorkItem { [weak self] in
@@ -1006,7 +961,6 @@ extension VehicleSession {
 
     func centralManager(_ central: CBCentralManager, didDisconnectPeripheral peripheral: CBPeripheral, error: Error?) {
         guard peripheral === self.peripheral else {
-            // 被替代的旧外设的迟到回调不能拆掉当前连接尝试。
             onLog?("[WARN] 忽略非当前目标外设的断开回调")
             return
         }
@@ -1019,7 +973,6 @@ extension VehicleSession {
         connectWatchdog?.cancel()
         connectWatchdog = nil
         if let request = connectRequest, !request.rediscovering {
-            // 建连途中被断开：与建连失败同类，走自动重发现恢复。
             handleConnectFailure(.connectFailed,
                                  error: NinebotError.transport("连接中断: \(message)"),
                                  disconnectedReason: "连接中断: \(message)")
@@ -1094,7 +1047,6 @@ extension VehicleSession {
     }
 
     /// CoreBluetooth 的服务/特征发现偶尔不回调（旧版因此报「发现服务 超时」）。
-    /// 这里加 8s 看门狗并最多重试 3 次，任何一阶段成功都会重置计数。
     private func armDiscoveryWatchdog(stage: String, retry: @escaping () -> Void) {
         discoveryWatchdog?.cancel()
         let work = DispatchWorkItem { [weak self] in

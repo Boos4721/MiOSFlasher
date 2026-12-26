@@ -1,8 +1,6 @@
 import Foundation
 
-/// Mirrors the Android `validateTftOtaPackage()` gate: nothing is ever sent to
-/// the dashboard unless the package is a plaintext `D2X5` container holding the
-/// complete BES2003 A/B four-partition set with matching internal MD5 files.
+/// Mirrors the Android `validateTftOtaPackage()` gate: nothing is ever sent to the dashboard unless the package i…
 public enum FirmwareValidator {
     public static let maxPackageBytes = 7_340_032
     public static let tft215FirmwareVersion: Int32 = 132_367 // 0x0002050F
@@ -33,8 +31,7 @@ public enum FirmwareValidator {
             self.isForced = isForced
         }
 
-        /// 标准 2.5.15 头（fwVer=0x0002050F）。非标准头（build49 起允许刷）
-        /// 必须经强警告二次确认后才能刷写。
+        /// 标准 2.5.15 头（fwVer=0x0002050F）。
         public var isStandardFirmwareVersion: Bool {
             firmwareVersion == FirmwareValidator.tft215FirmwareVersion
         }
@@ -44,8 +41,7 @@ public enum FirmwareValidator {
         }
     }
 
-    /// 文件名风险提示（build49）：QEMU_ONLY / TEST 等标记的包可能不是
-    /// 真车固件，刷前必须显式提示。返回提示文案列表（无风险为空）。
+    /// 文件名风险提示（build49）：QEMU_ONLY / TEST 等标记的包可能不是真车固件，刷前必须显式提示。
     public static func filenameRiskHints(_ fileName: String) -> [String] {
         let upper = fileName.uppercased()
         var hints: [String] = []
@@ -65,9 +61,7 @@ public enum FirmwareValidator {
     /// build62 强制刷入免责等待秒数：弹窗倒计时结束前确认按钮禁用。
     public static let forceFlashWaitSeconds = 10
 
-    /// build62 强制刷入包信息：不检查 D2X5 包头、ZIP 结构、分区与内部
-    /// MD5，只保留整包大小与整包 MD5（OTA BEGIN/CRC 传输仍需要）。
-    /// 仅拒绝空文件；大小上限由导入层（16 MiB）与车机 BEGIN 应答决定。
+    /// build62 强制刷入包信息：不检查 D2X5 包头、ZIP 结构、分区与内部MD5，只保留整包大小与整包 MD5（OTA BEGIN/CRC 传输仍需要）。
     public static func forcedPackageInfo(_ data: [UInt8]) throws -> PackageInfo {
         guard !data.isEmpty else {
             throw NinebotError.validation("固件文件为空，无法强制刷入")
@@ -138,9 +132,7 @@ public enum FirmwareValidator {
               data[128] == 0x50, data[129] == 0x4B, data[130] == 0x03, data[131] == 0x04 else {
             throw NinebotError.validation("D2X5 128 字节头之后不是有效的 ZIP 归档")
         }
-        // build49：非 2.5.15 头（如 0x0002050C）不再直接拒绝，结构校验
-        // 全部照旧；非标准头由上层强警告 + 二次确认后才允许刷写
-        // （PackageInfo.isStandardFirmwareVersion / nonstandardWarning）。
+        // build49：非 2.5.15 头（如 0x0002050C）不再直接拒绝，结构校验全部照旧；非标准头由上层强警告 + 二次确认后才允许刷写（PackageInfo.isStandardFirmwareVersion…
 
         let archive = try ZipArchive(Array(data[128..<data.count]))
         var limits = [String: Int]()
