@@ -29,7 +29,7 @@ import zlib
 from pathlib import Path
 
 MAX_NTM_BYTES = 1_048_576
-SLUG_RE = re.compile(r"^[a-z0-9_]{1,64}$")
+SLUG_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 CRC32_RE = re.compile(r"^0x[0-9a-f]{8}$")
 REQUIRED_FIELDS = ("id", "name", "author", "description", "version",

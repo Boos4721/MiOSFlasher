@@ -25,7 +25,7 @@ themes/
 
 1. **Fork** 本仓库（Boos4721/MiOSFlasher），在自己的 fork 上新建分支。
 2. 在 `themes/` 下新建目录 `themes/<slug>/`：
-   - `<slug>` 是主题 id，只允许小写字母、数字与下划线（如 `my_theme`），长度 ≤ 64，
+   - `<slug>` 是主题 id，只允许大小写字母、数字、下划线与连字符（如 `my_theme`），长度 ≤ 64，
      且不能与已有主题重复；
    - 放入主题包 `<slug>.ntm`；
    - 放入预览图 `preview.png`：用 MiOSFlasher 模拟器（或主题工具链渲染器）
@@ -52,7 +52,7 @@ themes/
 
 | 字段 | 说明 |
 |---|---|
-| `id` | 主题 slug，与目录名一致（小写字母/数字/下划线） |
+| `id` | 主题 slug，与目录名一致（大小写字母/数字/下划线/连字符） |
 | `name` | 展示名称（如「简约 · Pure Minimal」） |
 | `author` | 作者署名 |
 | `description` | 一句话简介（功能、特色） |

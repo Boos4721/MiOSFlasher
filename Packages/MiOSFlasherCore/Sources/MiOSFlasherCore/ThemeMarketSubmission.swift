@@ -86,7 +86,7 @@ public struct ThemeMarketSubmission: Equatable, Sendable {
             return "请填写主题简介"
         }
         if !ThemeMarketSlug.isValid(slug) {
-            return "slug 只能是小写字母、数字与下划线（≤64），请修改"
+            return "slug 只能是大小写字母、数字、下划线与连字符（≤64），请修改"
         }
         if name.count > 64 { return "主题名称不能超过 64 字" }
         if author.count > 64 { return "作者不能超过 64 字" }
@@ -104,12 +104,14 @@ public struct ThemeMarketSubmission: Equatable, Sendable {
         return nil
     }
 
-    /// 从包内 slug / 文件名派生合法 slug：小写、非法字符转下划线、
+    /// 从包内 slug / 文件名派生合法 slug：包内 slug 已合法时原样保留
+    /// （含大写与连字符，须与包内一致）；否则小写、非法字符转下划线、
     /// 合并连续下划线、去首尾下划线、截断 64；派生不出时用兜底名。
     public static func derivedSlug(packageSlug: String?, fileName: String) -> String {
         let candidates = [packageSlug, fileName.replacingOccurrences(of: ".ntm", with: "")]
         for candidate in candidates {
             guard let candidate else { continue }
+            if ThemeMarketSlug.isValid(candidate) { return candidate }
             var slug = ""
             for scalar in candidate.lowercased().unicodeScalars {
                 if (scalar >= "a" && scalar <= "z") || (scalar >= "0" && scalar <= "9") {

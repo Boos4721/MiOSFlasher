@@ -191,12 +191,12 @@ public enum ThemeMarketParseError: Error, Equatable, Sendable {
     }
 }
 
-/// 市场主题 slug 校验：小写字母、数字与下划线，长度 ≤ 64（与 CI 校验一致）。
+/// 市场主题 slug 校验：大小写字母、数字、下划线与连字符，长度 ≤ 64（与社区 Worker / CI 校验一致）。
 public enum ThemeMarketSlug {
     public static func isValid(_ slug: String) -> Bool {
         guard !slug.isEmpty, slug.count <= 64 else { return false }
         return slug.utf8.allSatisfy { byte in
-            (byte >= 97 && byte <= 122) || (byte >= 48 && byte <= 57) || byte == 95
+            (byte >= 65 && byte <= 90) || (byte >= 97 && byte <= 122) || (byte >= 48 && byte <= 57) || byte == 95 || byte == 45
         }
     }
 }
