@@ -23,6 +23,8 @@ final class FakeTftLink: OtaLink {
     var alwaysRetransmit = false
     var writeDelay: TimeInterval = 0
     var withholdReplies = false
+    var rejectStatusOnce: UInt8?
+    var echoNonAckOnce = false
     private var acked = 0
 
     func write(_ bytes: [UInt8]) throws { writeQueue.append(contentsOf: bytes) }
@@ -76,6 +78,15 @@ final class FakeTftLink: OtaLink {
             if alternateRetransmit && writeAttempts % 2 == 1 {
                 reply(cmd: NinebotFrame.IapCmd.ack.rawValue, index: 5, payload: LE.u32(max(-1, acked - 1)))
                 return
+            }
+            if let status = rejectStatusOnce, acked >= 3 {
+                rejectStatusOnce = nil
+                reply(cmd: NinebotFrame.IapCmd.ack.rawValue, index: status, payload: LE.u32(acked - 1))
+                return
+            }
+            if echoNonAckOnce {
+                echoNonAckOnce = false
+                reply(cmd: NinebotFrame.IapCmd.write.rawValue, index: 3, payload: [])
             }
             acked += 1
             writePackets.append(acked - 1)
@@ -223,6 +234,34 @@ final class TftOtaSessionTests: XCTestCase {
         let writeAcks = link.received.filter { $0.cmd == NinebotFrame.IapCmd.write.rawValue }.count
         let totalPackets = (firmware.count + 127) / 128
         XCTAssertEqual(writeAcks, totalPackets)
+    }
+
+
+    /// issue #5: 1.7.0 WRITE 在 packet=31615 被 status=3 拒绝后整包中止。
+    /// status=3/4 应按 ack 载荷回退有界重试，恢复后继续刷完。
+    func testWriteStatus3RecoversByRollbackRetry() throws {
+        let link = FakeTftLink()
+        link.rejectStatusOnce = 3
+        let firmware = smallFirmware(2_000)
+        let session = TftOtaSession(link: link, firmware: firmware, packageInfo: makeInfo(firmware))
+        var stages = [String]()
+        try session.run(stage: { stages.append($0) }, progress: { _ in })
+        XCTAssertTrue(link.resetSeen)
+        XCTAssertTrue(stages.contains { $0.contains("status=3") }, stages.joined(separator: " | "))
+    }
+
+    /// 非 ack 帧（write 回声，index=包序）不得被误认成状态拒绝。
+    func testNonAckEchoFrameIsIgnored() throws {
+        let link = FakeTftLink()
+        link.echoNonAckOnce = true
+        let firmware = smallFirmware(600)
+        let session = TftOtaSession(link: link, firmware: firmware, packageInfo: makeInfo(firmware))
+        try session.run(stage: { _ in }, progress: { _ in })
+        XCTAssertTrue(link.resetSeen)
+    }
+
+    func testStatusHintCoversStatus3() {
+        XCTAssertTrue(NinebotFrame.statusHint(3).contains("/data"))
     }
 
     private func makeInfo(_ firmware: [UInt8]) -> FirmwareValidator.PackageInfo {

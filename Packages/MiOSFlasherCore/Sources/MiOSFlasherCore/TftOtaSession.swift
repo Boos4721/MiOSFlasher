@@ -110,7 +110,7 @@ public final class TftOtaSession {
             if needAck {
                 try link.flush()
                 let ack = try readAck(timeout: 15, stage: "TFT Wi-Fi WRITE #\(packetIndex)", isCancelled: isCancelled)
-                if ack.index == 5 {
+                if ack.index == 5 || ack.index == 3 || ack.index == 4 {
                     totalRetransmits += 1
                     if totalRetransmits > limits.maxTotalRetransmits {
                         throw NinebotError.rejected("车机请求重传次数超过上限（\(limits.maxTotalRetransmits) 次），已中止刷机；请保持供电，稍后重新开始（支持断点续传）")
@@ -119,10 +119,17 @@ public final class TftOtaSession {
                         throw NinebotError.rejected("车机连续请求重传超过上限（\(limits.maxConsecutiveRetransmits) 次），已中止刷机；请检查 Wi-Fi 与仪表状态后重试")
                     }
                     retryCount += 1
-                    let acked = ack.payload.count >= 4 ? Int(ack.payload.i32le(at: 0)) : packetIndex
-                    let next = (acked < -1 || acked >= totalPackets) ? 0 : acked + 1
-                    stage(String(format: "车机请求重传 (%d/%d，累计 %d/%d): 回退至第 %d 包 (acked=%d)",
-                                 retryCount, limits.maxConsecutiveRetransmits,
+                    // status=5 包序不连续；3/4 为车机写入失败/未就绪（issue #5：
+                    // 1.7.0 在 packet=31615 被 status=3 拒绝后整包中止）。
+                    // 三者都按断点回退有界重试，而不是直接失败：优先用 ack
+                    // 载荷里的已确认包号，无载荷时回退到当前批量起点。
+                    let reported = ack.payload.count >= 4 ? Int(ack.payload.i32le(at: 0)) : Int.min
+                    let batchStart = Swift.max(0, packetIndex - Swift.max(1, responsePackCount) + 1)
+                    let acked = (reported >= -1 && reported < packetIndex) ? reported : batchStart - 1
+                    let next = acked + 1
+                    if ack.index != 5 { Thread.sleep(forTimeInterval: 0.2) }
+                    stage(String(format: "车机请求重传 status=%d (%d/%d，累计 %d/%d): 回退至第 %d 包 (acked=%d)",
+                                 ack.index, retryCount, limits.maxConsecutiveRetransmits,
                                  totalRetransmits, limits.maxTotalRetransmits, next, acked))
                     packetIndex = next
                     // 回滚后重置速率基线，负向回退不会产生负数速率/负数已发送字节。
@@ -199,8 +206,9 @@ public final class TftOtaSession {
             if isCancelled() { throw NinebotError.transport("用户取消了刷机") }
             if let popped = NinebotFrame.popIapFrame(rxBuffer) {
                 rxBuffer.removeFirst(popped.consumed)
-                if popped.frame.cmd == NinebotFrame.IapCmd.ack.rawValue
-                    || (popped.frame.cmd >= NinebotFrame.IapCmd.begin.rawValue && popped.frame.cmd <= NinebotFrame.IapCmd.reset.rawValue) {
+                // 只认 ack(11)：begin/write/crc/reset 是请求命令，车机回声或
+                // 串扰帧的 index 是包序而非状态，误认会把正常传输判成被拒绝。
+                if popped.frame.cmd == NinebotFrame.IapCmd.ack.rawValue {
                     return popped.frame
                 }
                 continue

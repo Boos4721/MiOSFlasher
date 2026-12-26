@@ -105,7 +105,10 @@ public enum NinebotFrame {
     public static func statusHint(_ status: UInt8) -> String {
         switch status {
         case 1: return " (固件体积超限或参数错误)"
+        case 2: return " (车机状态错误，请保持静止通电后重试)"
+        case 3: return " (车机写入失败：可能是 /data 空间不足或 OTA 会话失效；请在主题页清理残留、保持静止通电后重试，支持断点续传)"
         case 4: return " (OTA 未处于就绪状态，请重试)"
+        case 10: return " (车机内部错误，请重启仪表后重试)"
         case 5: return " (包序不连续)"
         case 6: return " (CRC 校验失败)"
         case 7: return " (固件 D2X5 头部格式校验未通过)"
