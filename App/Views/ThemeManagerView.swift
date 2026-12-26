@@ -59,6 +59,9 @@ struct ThemeManagerView: View {
     @State private var comparePickerRequest: ComparePickerRequest?
     @State private var showThemeMarket = UIDemo.marketDemoOpen
     @State private var showCleanOrphansConfirm = false
+    @State private var batchSelecting = false
+    @State private var batchSelectedPaths: Set<String> = []
+    @State private var showBatchDeleteConfirm = false
 
     private var hasHost: Bool {
         !model.tftIP.trimmingCharacters(in: .whitespaces).isEmpty
@@ -165,6 +168,15 @@ struct ThemeManagerView: View {
                 Text("将回收未被主题槽位引用的旧 A/B 主题与 stage.tmp 残留。已安装和正在使用的主题不受影响。")
             }
         }
+        .confirmationDialog("批量删除 \(batchSelectedPaths.count) 个本机主题文件？",
+                            isPresented: $showBatchDeleteConfirm, titleVisibility: .visible) {
+            Button("批量删除", role: .destructive) {
+                let entries = model.localThemeFiles.filter { batchSelectedPaths.contains($0.path) }
+                model.deleteThemeFiles(entries)
+                batchSelectedPaths.removeAll(); batchSelecting = false
+            }
+            Button("取消", role: .cancel) {}
+        } message: { Text("此操作不可撤销；已载入内存的主题也会清除。") }
         .sheet(item: $comparePickerRequest) { request in
             ThemeComparePickerView(themeATitle: request.source.displayName,
                                    excludedKey: request.source.key) { picked in
@@ -190,8 +202,34 @@ struct ThemeManagerView: View {
                 onCancel: {
                     showThemePicker = false
                     model.log("已取消选择主题")
+                },
+                allowsMultipleSelection: true,
+                onPickMultiple: { urls in
+                    showThemePicker = false
+                    model.pickThemeFiles(urls: urls)
                 }
             )
+        }
+    }
+
+    private var batchBar: some View {
+        HStack(spacing: 8) {
+            AppButton(title: batchSelecting ? "完成" : "批量选择", icon: "checklist",
+                      tone: .neutral, compact: true) {
+                batchSelecting.toggle()
+                if !batchSelecting { batchSelectedPaths.removeAll() }
+            }
+            if batchSelecting {
+                AppButton(title: "全选", icon: "checkmark.circle", tone: .secondary, compact: true) {
+                    batchSelectedPaths = Set(filteredLocalThemeFiles.map(\.path))
+                }
+                AppButton(title: "批量删除（\(batchSelectedPaths.count)）", icon: "trash",
+                          tone: .warning, compact: true,
+                          disabled: batchSelectedPaths.isEmpty) {
+                    showBatchDeleteConfirm = true
+                }
+            }
+            Spacer(minLength: 0)
         }
     }
 
@@ -395,6 +433,10 @@ struct ThemeManagerView: View {
                                            sortOrder: $localSortOrder)
                     .cardStackRow()
 
+                if !model.localThemeFiles.isEmpty {
+                    batchBar.cardStackRow()
+                }
+
                 if model.localThemeFilesLoading && model.localThemeFiles.isEmpty {
                     LoadingStateCard(title: "正在扫描本机主题文件…",
                                      message: "后台读取 Documents（含 Inbox）并校验 NTM1 包头与 CRC32。")
@@ -418,6 +460,19 @@ struct ThemeManagerView: View {
                         .cardStackRow()
                 } else {
                     ForEach(filteredLocalThemeFiles) { entry in
+                      VStack(alignment: .leading, spacing: 6) {
+                        if batchSelecting {
+                            Button {
+                                if batchSelectedPaths.contains(entry.path) { batchSelectedPaths.remove(entry.path) }
+                                else { batchSelectedPaths.insert(entry.path) }
+                            } label: {
+                                Label(batchSelectedPaths.contains(entry.path) ? "已选" : "选择",
+                                      systemImage: batchSelectedPaths.contains(entry.path) ? "checkmark.circle.fill" : "circle")
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundColor(Palette.toneB)
+                            }
+                            .accessibilityLabel("批量选择 \(entry.fileName)")
+                        }
                         LocalThemeFileCard(entry: entry,
                                            thumbnailStore: thumbnailStore,
                                            busy: model.themeBusy,
@@ -435,6 +490,7 @@ struct ThemeManagerView: View {
                                            onRename: { renameTarget = entry },
                                            onShare: { fileSheet = .share(entry) },
                                            onDelete: { pendingDeletion = .file(entry) })
+                      }
                             .cardStackRow()
                     }
                 }
@@ -579,7 +635,7 @@ struct ThemeOverviewCard: View {
                               disabled: model.themeBusy || model.themeConflictReason != nil) {
                         model.refreshCatalog()
                     }
-                    AppButton(title: "导入 .ntm", icon: "square.and.arrow.down", tone: .neutral) {
+                    AppButton(title: "批量导入 .ntm", icon: "square.and.arrow.down", tone: .neutral) {
                         model.log("正在打开系统文件选择器…")
                         showThemePicker = true
                     }
@@ -599,7 +655,7 @@ struct ThemeOverviewCard: View {
                               disabled: model.themeBusy || !hasHost || model.themeConflictReason != nil) {
                         model.refreshCatalog()
                     }
-                    AppButton(title: "导入 .ntm", icon: "square.and.arrow.down", tone: .neutral) {
+                    AppButton(title: "批量导入 .ntm", icon: "square.and.arrow.down", tone: .neutral) {
                         model.log("正在打开系统文件选择器…")
                         showThemePicker = true
                     }

@@ -116,6 +116,8 @@ final class ThemeMarketSubmissionTests: XCTestCase {
         XCTAssertEqual(submission.validationMessage, "请先勾选原创声明")
         submission.originalDeclared = true
         XCTAssertNil(submission.validationMessage)
+        submission.description = ""
+        XCTAssertNil(submission.validationMessage) // 简介可忽略
         submission.slug = "Bad Slug"
         XCTAssertNotNil(submission.validationMessage)
 

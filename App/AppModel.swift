@@ -2649,6 +2649,61 @@ final class AppModel: ObservableObject {
         }
     }
 
+    /// 批量导入 .ntm：逐个校验复制，汇总成功/失败，不因单个坏包中断。
+    func pickThemeFiles(urls: [URL]) {
+        guard !urls.isEmpty else { return }
+        if urls.count == 1, let first = urls.first { pickThemeFile(url: first); return }
+        Task {
+            var ok: [String] = []
+            var bad: [String] = []
+            for url in urls {
+                if url.hasDirectoryPath { bad.append("\(url.lastPathComponent)：是文件夹"); continue }
+                let outcome = await Task.detached(priority: .userInitiated) {
+                    AppModel.importThemeFile(from: url)
+                }.value
+                switch outcome {
+                case .success(let result):
+                    if let entry = result.entry { self.replaceLocalThemeFile(entry) }
+                    if result.validation.packageInfo != nil { ok.append(result.name) }
+                    else { bad.append("\(result.name)：校验无效") }
+                case .tooLarge(let size):
+                    bad.append("\(url.lastPathComponent)：过大 \(size) B")
+                case .failure(let detail):
+                    bad.append("\(url.lastPathComponent)：\(detail)")
+                }
+            }
+            self.refreshLocalThemeFiles()
+            var message = "批量导入完成：成功 \(ok.count) 个"
+            if !bad.isEmpty { message += "，失败 \(bad.count) 个（\(bad.joined(separator: "；"))）" }
+            self.log(message)
+            self.notice = message
+        }
+    }
+
+    /// 批量删除本机主题文件。
+    func deleteThemeFiles(_ entries: [ThemeFileEntry]) {
+        guard !entries.isEmpty else { return }
+        Task {
+            let paths = entries.map(\.path)
+            let failures: [String] = await Task.detached(priority: .userInitiated) {
+                paths.compactMap { path in
+                    do { try FileManager.default.removeItem(atPath: path); return nil }
+                    catch { return "\(URL(fileURLWithPath: path).lastPathComponent)：\(error.localizedDescription)" }
+                }
+            }.value
+            let failedPaths = Set(failures.map { String($0.split(separator: "：").first ?? "") })
+            let removed = entries.filter { !failedPaths.contains($0.fileName) }
+            if let imported = self.importedThemePath, removed.contains(where: { $0.path == imported }) {
+                self.importedThemeData = nil; self.importedThemeName = nil; self.importedThemePath = nil
+            }
+            let removedPaths = Set(removed.map(\.path))
+            self.localThemeFiles.removeAll { removedPaths.contains($0.path) }
+            var message = "已批量删除 \(removed.count) 个本机主题文件"
+            if !failures.isEmpty { message += "，失败 \(failures.count) 个（\(failures.joined(separator: "；"))）" }
+            self.log(message); self.notice = message
+        }
+    }
+
     func uploadTheme(builtinTheme: BuiltinTheme? = nil) {
         let source: ThemeUploadSource = builtinTheme.map { .builtin($0) } ?? .imported
         startThemeUpload(source: source)

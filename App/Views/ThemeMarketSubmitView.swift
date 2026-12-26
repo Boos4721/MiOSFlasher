@@ -25,6 +25,8 @@ struct ThemeMarketSubmitView: View {
     @State private var workerURLText = CommunityMarketConfig.storedBaseURLString
     @State private var manageTokenText = CommunityMarketTokenStore.load()
     @State private var submitting = false
+    @State private var selectedPaths: Set<String> = []
+    @State private var batchProgress = ""
     @State private var resultMessage: String?
     @State private var errorMessage: String?
     private let renderer = ThemeThumbnailRenderer(
@@ -43,8 +45,16 @@ struct ThemeMarketSubmitView: View {
                               originalDeclared: originalDeclared)
     }
 
+    private var batchEntries: [ThemeFileEntry] {
+        validLocalThemes.filter { selectedPaths.contains($0.path) }
+    }
+    private var isBatch: Bool { batchEntries.count > 1 }
     private var canSubmit: Bool {
-        !submitting && themeData != nil && previewData != nil
+        if isBatch {
+            return !submitting && originalDeclared && CommunityMarketConfig.isConfigured
+                && !author.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        }
+        return !submitting && themeData != nil && previewData != nil
             && (previewData?.count ?? 0) <= 1_048_576
             && submission.validationMessage == nil
             && CommunityMarketConfig.isConfigured
@@ -93,7 +103,7 @@ struct ThemeMarketSubmitView: View {
     }
 
     private var intro: some View {
-        Text("选一个本机主题，预览图由模拟器自动渲染，填好信息即可一键投稿到社区市场，上架后在列表里带「社区投稿」角标。原来的分享二维码（catbox 等节点）和仓库 PR 投稿都保留备用。")
+        Text("可多选本机主题批量投稿，预览图由模拟器自动渲染；简介可不填。单个投稿可改名称/slug，批量时按各主题原名与包内 slug 投稿。")
             .font(.caption)
             .foregroundColor(Palette.textSecondary)
             .fixedSize(horizontal: false, vertical: true)
@@ -108,10 +118,16 @@ struct ThemeMarketSubmitView: View {
                              icon: "doc.on.doc")
             ForEach(validLocalThemes) { entry in
                 Button {
-                    select(entry)
+                    if selectedPaths.contains(entry.path) {
+                        selectedPaths.remove(entry.path)
+                        if selectedEntry?.path == entry.path { selectedEntry = nil; themeData = nil; previewData = nil; previewImage = nil }
+                    } else {
+                        selectedPaths.insert(entry.path)
+                        select(entry)
+                    }
                 } label: {
                     HStack(spacing: 8) {
-                        Image(systemName: selectedEntry?.path == entry.path
+                        Image(systemName: selectedPaths.contains(entry.path)
                               ? "checkmark.circle.fill" : "circle")
                             .foregroundColor(Palette.toneB)
                         VStack(alignment: .leading, spacing: 1) {
@@ -133,7 +149,7 @@ struct ThemeMarketSubmitView: View {
                         .fill(Palette.surface))
                     .overlay(RoundedRectangle(cornerRadius: Layout.innerRadius,
                                               style: .continuous)
-                        .stroke(selectedEntry?.path == entry.path
+                        .stroke(selectedPaths.contains(entry.path)
                                 ? Palette.toneB : Palette.border, lineWidth: 1))
                 }
                 .buttonStyle(PressableButtonStyle())
@@ -179,12 +195,19 @@ struct ThemeMarketSubmitView: View {
     private var formSection: some View {
         VStack(alignment: .leading, spacing: 8) {
             ListSectionTitle(title: "投稿信息", icon: "square.and.pencil")
-            field("主题名称", text: $name, placeholder: "如：极简橙蓝")
+            if !isBatch {
+                field("主题名称", text: $name, placeholder: "如：极简橙蓝")
+            } else {
+                Text("已选 \(batchEntries.count) 个主题，将逐个渲染预览并投稿（名称/slug 用各主题自己的）")
+                    .font(.caption).foregroundColor(Palette.textSecondary)
+            }
             field("作者", text: $author, placeholder: "你的署名")
-            field("简介", text: $description, placeholder: "一句话介绍这个主题")
+            field("简介（可选）", text: $description, placeholder: "可不填")
             field("版本", text: $version, placeholder: "如 1.0")
-            field("slug（英文标识，可修改，≤19）", text: $slug,
-                  placeholder: "大小写字母/数字/下划线/连字符")
+            if !isBatch {
+                field("slug（英文标识，可修改，≤19）", text: $slug,
+                      placeholder: "大小写字母/数字/下划线/连字符")
+            }
             Toggle(isOn: $originalDeclared) {
                 Text("原创声明：这是我原创或已获授权的主题，同意在社区市场公开下载")
                     .font(.footnote)
@@ -280,7 +303,7 @@ struct ThemeMarketSubmitView: View {
 
     private var submitButton: some View {
         VStack(alignment: .leading, spacing: 6) {
-            AppButton(title: submitting ? "投稿中…" : "一键投稿到社区市场",
+            AppButton(title: submitting ? (batchProgress.isEmpty ? "投稿中…" : batchProgress) : (isBatch ? "批量投稿 \(batchEntries.count) 个主题" : "一键投稿到社区市场"),
                       icon: "paperplane.fill", tone: .accent, filled: true,
                       disabled: !canSubmit, showsProgress: submitting) {
                 submit()
@@ -295,6 +318,11 @@ struct ThemeMarketSubmitView: View {
 
     private var submitHint: String? {
         if submitting { return nil }
+        if isBatch {
+            if author.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return "请填写作者" }
+            if !originalDeclared { return "请先勾选原创声明" }
+            return "每日投稿上限以服务端为准，失败的会逐个列出"
+        }
         if selectedEntry == nil { return "先选择一个本地主题" }
         if let previewData, previewData.count > 1_048_576 {
             return "预览图超过 1 MiB 上限，无法投稿"
@@ -338,6 +366,7 @@ struct ThemeMarketSubmitView: View {
             errorMessage = "所选文件不是有效的 .ntm 主题包：\(entry.failureReason ?? "校验未通过")"
             return
         }
+        selectedPaths.insert(entry.path)
         select(entry)
     }
 
@@ -355,8 +384,7 @@ struct ThemeMarketSubmitView: View {
                 forKey: "themeMarket.submitAuthor") ?? "")
         name = prefill.name
         author = prefill.author
-        description = prefill.description
-        version = prefill.version
+        if selectedPaths.count <= 1 { description = prefill.description; version = prefill.version }
         // 原创声明针对单个主题，切换后必须重新勾选；ownerToken 字段跟随新主题 slug 的令牌，不残留旧的。
         originalDeclared = false
         manageTokenText = CommunityMarketTokenStore.load(
@@ -393,6 +421,7 @@ struct ThemeMarketSubmitView: View {
     }
 
     private func submit() {
+        if isBatch { batchSubmit(); return }
         guard let entry = selectedEntry, let themeData, let previewData else { return }
         // 高级设置未点保存也先生效（build61）：粘贴令牌/改地址后直接投稿是最自然的操作，不能用旧值投稿吃 409。
         let trimmedWorker = workerURLText.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -419,6 +448,53 @@ struct ThemeMarketSubmitView: View {
             case .failure(let failure):
                 errorMessage = failure.message
             }
+        }
+    }
+
+    private func renderPreview(data: Data) async -> Data? {
+        await withCheckedContinuation { cont in
+            renderer.render(key: ThemeShareDigest.sha256Hex(of: data), data: data) { _, png in
+                cont.resume(returning: png)
+            }
+        }
+    }
+
+    private func batchSubmit() {
+        let trimmedWorker = workerURLText.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmedWorker.isEmpty, CommunityMarketEndpoint.normalizedBaseURL(trimmedWorker) == nil {
+            errorMessage = "Worker 地址无效（须为 https 地址），已取消投稿"; return
+        }
+        CommunityMarketConfig.storedBaseURLString = workerURLText
+        submitting = true; errorMessage = nil; resultMessage = nil
+        UserDefaults.standard.set(author, forKey: "themeMarket.submitAuthor")
+        let entries = batchEntries
+        Task { @MainActor in
+            var ok: [String] = []; var bad: [String] = []
+            for (index, entry) in entries.enumerated() {
+                batchProgress = "批量投稿 \(index + 1)/\(entries.count)：\(entry.displayName)"
+                let data = await Task.detached(priority: .userInitiated) { try? Data(contentsOf: entry.url) }.value
+                guard let data, !data.isEmpty else { bad.append("\(entry.displayName)：读取失败"); continue }
+                guard let preview = await renderPreview(data: data), preview.count <= 1_048_576 else {
+                    bad.append("\(entry.displayName)：预览渲染失败"); continue
+                }
+                let itemSlug = ThemeMarketSubmission.derivedSlug(packageSlug: entry.slugSubtitle, fileName: entry.fileName)
+                let item = ThemeMarketSubmission(
+                    name: entry.displayName, author: author, description: description,
+                    slug: itemSlug, version: version,
+                    firmware: AppModel.bundledAssetsManifest?.firmwareVersion ?? "",
+                    originalDeclared: originalDeclared)
+                if let message = item.validationMessage { bad.append("\(entry.displayName)：\(message)"); continue }
+                let outcome = await model.submitCommunityTheme(
+                    submission: item, themeFileName: entry.fileName,
+                    themeData: data, previewData: preview)
+                switch outcome {
+                case .success: ok.append(entry.displayName)
+                case .failure(let failure): bad.append("\(entry.displayName)：\(failure.message)")
+                }
+            }
+            submitting = false; batchProgress = ""
+            resultMessage = "批量投稿完成：成功 \(ok.count) 个" + (ok.isEmpty ? "" : "（\(ok.joined(separator: "、"))）")
+            if !bad.isEmpty { errorMessage = "失败 \(bad.count) 个：\(bad.joined(separator: "；"))" }
         }
     }
 }

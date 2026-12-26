@@ -73,9 +73,6 @@ public struct ThemeMarketSubmission: Equatable, Sendable {
         if author.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             return "请填写作者"
         }
-        if description.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            return "请填写主题简介"
-        }
         // 投稿 slug 要写回包头 20 字节字段，上限 19（市场索引解析仍接受 ≤64 的既有条目，见 ThemeMarketSlug）。
         if !ThemeMarketSlug.isValid(slug) || slug.count > NtmPackage.maxSlugLength {
             return "slug 只能是大小写字母、数字、下划线与连字符（≤\(NtmPackage.maxSlugLength)），请修改"
