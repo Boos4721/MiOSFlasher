@@ -21,10 +21,19 @@ import Foundation
 ///   返回一次）, indexUrl, downloadUrl, previewUrl}`，App 把
 ///   ownerToken 存入本机钥匙串；错误 `{ok:false,error,message}`。
 public enum CommunityMarketEndpoint {
-    /// 社区投稿 Worker 正式地址（2026-12-23 上线）。
-    /// 投稿页高级设置里手动填写的地址优先于此常量（保存在本机）。
-    public static let defaultWorkerBaseURLString =
-        "https://ntm-theme-market.boos6.workers.dev"
+    /// 社区投稿 Worker 种子地址（build70）：workers.dev 国内经常
+    /// 连不上，主域名改 market.kto.cc.cd，其余为备用。种子只负责
+    /// 第一次拉到热配置（/config.json），之后域名列表以服务端
+    /// 下发为准，换域名不用发新 IPA。投稿页高级设置手动填写的
+    /// 地址仍优先（保存在本机）。
+    public static let seedBaseURLStrings = [
+        "https://market.kto.cc.cd",
+        "https://market.boos.lat",
+        "https://market.aibo.lol",
+        "https://market.boos6.cc.cd",
+        "https://ntm-theme-market.boos6.workers.dev",
+    ]
+    public static let defaultWorkerBaseURLString = seedBaseURLStrings[0]
 
     /// 规范化 Worker 基地址：必须 https、有 host；去掉尾斜杠与空白。
     public static func normalizedBaseURL(_ raw: String) -> URL? {
@@ -44,6 +53,10 @@ public enum CommunityMarketEndpoint {
 
     public static func indexURL(base: URL) -> URL {
         base.appendingPathComponent("market").appendingPathComponent("index.json")
+    }
+
+    public static func configURL(base: URL) -> URL {
+        base.appendingPathComponent("config.json")
     }
 
     public static func submitURL(base: URL) -> URL {

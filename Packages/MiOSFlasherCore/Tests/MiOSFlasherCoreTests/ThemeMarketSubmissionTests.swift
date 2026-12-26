@@ -110,7 +110,7 @@ final class ThemeMarketSubmissionTests: XCTestCase {
         XCTAssertEqual(CommunityMarketEndpoint.submitURL(base: base!).absoluteString,
                        "https://worker.example/market/submit")
         XCTAssertEqual(CommunityMarketEndpoint.defaultWorkerBaseURLString,
-                       "https://ntm-theme-market.boos6.workers.dev")
+                       "https://market.kto.cc.cd")
     }
 
     func testSubmissionValidationAndSlug() {

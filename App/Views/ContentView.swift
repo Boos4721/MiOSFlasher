@@ -60,12 +60,21 @@ struct ContentView: View {
             RoadTestCompositeProbe.runIfRequested()
             #endif
             model.autoCheckAppUpdateIfNeeded()
+            model.refreshRemoteConfig()
         }
-        .alert(AntiResaleNotice.title,
-               isPresented: $showAntiResaleNotice) {
-            Button("知道了") { showAntiResaleNotice = false }
+        .alert(model.remoteConfig.announcement.title,
+               isPresented: Binding(
+                   get: { showAntiResaleNotice && model.shouldShowAnnouncement },
+                   set: { if !$0 { showAntiResaleNotice = false } })) {
+            Button(model.remoteConfig.announcement.buttonTitle) {
+                model.markAnnouncementShown()
+                showAntiResaleNotice = false
+            }
         } message: {
-            Text(AntiResaleNotice.resolved(remote: model.remoteAnnouncement))
+            // 热配置正文优先；配置为默认文案时 update.json 公告仍可覆盖。
+            Text(model.remoteConfig.announcement.message == AntiResaleNotice.body
+                 ? AntiResaleNotice.resolved(remote: model.remoteAnnouncement)
+                 : model.remoteConfig.announcement.message)
         }
         .alert("导入结果",
                isPresented: Binding(get: { model.notice != nil },

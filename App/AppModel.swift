@@ -418,6 +418,9 @@ final class AppModel: ObservableObject {
     @Published var appUpdateState: AppUpdateState = .idle
     /// 远程公告文案（update.json announcement 热更新，缓存跨启动）；nil 用内置兜底。
     @Published var remoteAnnouncement: String?
+    /// 热更新配置（build70）：启动弹窗/市场域名/投稿开关/市场横幅，
+    /// 启动读缓存同步生效，后台拉 /config.json 更新。
+    @Published var remoteConfig: RemoteAppConfig = RemoteConfigStore.cached()
     @Published var appUpdatePrompt: AppUpdatePromptRequest?
     @Published var appUpdateDownload: AppUpdateDownloadState = .idle
     @Published var appUpdateAutoCheck = true

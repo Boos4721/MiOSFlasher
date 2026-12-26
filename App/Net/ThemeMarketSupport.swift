@@ -40,6 +40,7 @@ extension AppModel {
     /// 拉取最新索引（绕缓存新鲜度判断），列表更新到最新并标记
     /// 新增/新版本条目；刷新失败保留旧列表并提示离线。
     func openThemeMarket() {
+        refreshRemoteConfig()
         loadMarketCacheIfNeeded()
         marketFetchedAt = UserDefaults.standard.object(forKey: marketFetchedAtKey) as? Date
         // build63：60 秒内刚拉过就直接用缓存，不重复打 CF/GitHub；
@@ -81,7 +82,7 @@ extension AppModel {
         marketLoading = true
         marketError = nil
         let candidates = ThemeMarketEndpoint.indexCandidates
-        let communityBase = CommunityMarketConfig.baseURL
+        let communityBases = CommunityMarketConfig.baseURLs(config: remoteConfig)
         let cachedETag = UserDefaults.standard.string(forKey: communityETagKey)
         let cachedCommunityData = communityIndexCacheURL.flatMap { try? Data(contentsOf: $0) }
         let previousIndex = marketIndex
@@ -99,7 +100,7 @@ extension AppModel {
                 group.addTask { .repo(await Self.raceMarketIndex(candidates: candidates)) }
                 group.addTask {
                     .community(await Self.fetchCommunityIndex(
-                        base: communityBase, etag: cachedETag,
+                        bases: communityBases, etag: cachedETag,
                         cachedData: cachedCommunityData))
                 }
                 for await event in group {
@@ -190,11 +191,22 @@ extension AppModel {
 
     /// 拉取社区投稿索引（build63）：带 ETag 条件请求，304 用落盘
     /// 缓存解析；未配置 Worker 或失败返回 nil（仓库列表照常）。
-    private static func fetchCommunityIndex(base: URL?, etag: String?,
+    private static func fetchCommunityIndex(bases: [URL], etag: String?,
                                             cachedData: Data?) async -> CommunityFetch? {
-        guard let base else { return nil }
+        // build70：热配置域名依次尝试，国内连不上主域名自动切备用。
+        for base in bases {
+            if let fetched = await fetchCommunityIndex(base: base, etag: etag,
+                                                       cachedData: cachedData) {
+                return fetched
+            }
+        }
+        return nil
+    }
+
+    private static func fetchCommunityIndex(base: URL, etag: String?,
+                                            cachedData: Data?) async -> CommunityFetch? {
         var request = URLRequest(url: CommunityMarketEndpoint.indexURL(base: base))
-        request.timeoutInterval = 10
+        request.timeoutInterval = 8
         request.cachePolicy = .reloadIgnoringLocalCacheData
         if let etag { request.setValue(etag, forHTTPHeaderField: "If-None-Match") }
         for (field, value) in ThemeShareDownloadPolicy.requestHeaders() {

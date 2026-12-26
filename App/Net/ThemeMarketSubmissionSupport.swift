@@ -23,13 +23,21 @@ enum CommunityMarketConfig {
         }
     }
 
-    /// 当前生效的 Worker 基地址；nil 表示尚未配置（投稿禁用，
-    /// 市场只显示仓库条目，现有分享/下载节点照常）。
-    static var baseURL: URL? {
-        CommunityMarketEndpoint.normalizedBaseURL(storedBaseURLString)
-            ?? CommunityMarketEndpoint.normalizedBaseURL(
-                CommunityMarketEndpoint.defaultWorkerBaseURLString)
+    /// 当前生效的 Worker 基地址列表（build70 热配置）：手动填写
+    /// 地址优先，其后是服务端下发域名 + 内置种子兜底，依次切换。
+    static func baseURLs(config: RemoteAppConfig) -> [URL] {
+        var urls: [URL] = []
+        if let manual = CommunityMarketEndpoint.normalizedBaseURL(storedBaseURLString) {
+            urls.append(manual)
+        }
+        for url in config.marketBaseURLs
+        where !urls.contains(where: { $0.absoluteString == url.absoluteString }) {
+            urls.append(url)
+        }
+        return urls
     }
+
+    static var baseURL: URL? { baseURLs(config: RemoteConfigStore.cached()).first }
 
     static var isConfigured: Bool { baseURL != nil }
 }
@@ -107,9 +115,13 @@ extension AppModel {
                               themeFileName: String,
                               themeData: Data,
                               previewData: Data) async -> Result<String, FailureMessage> {
-        guard let base = CommunityMarketConfig.baseURL else {
+        let bases = CommunityMarketConfig.baseURLs(config: remoteConfig)
+        guard !bases.isEmpty else {
             return .failure(FailureMessage(
                 message: "投稿服务地址尚未配置：请在投稿页「高级设置」填写 Worker 地址后重试。"))
+        }
+        guard remoteConfig.market.submitEnabled else {
+            return .failure(FailureMessage(message: "社区投稿暂时关闭，请稍后再试。"))
         }
         if let message = submission.validationMessage {
             return .failure(FailureMessage(message: message))
@@ -131,6 +143,15 @@ extension AppModel {
         }
         let sha256 = ThemeShareDigest.sha256Hex(of: [UInt8](uploadData))
         let boundary = "MiOSFlasher-\(UUID().uuidString)"
+        let token = CommunityMarketTokenStore.load(slug: submission.slug)
+        let body = ThemeMarketSubmissionMultipart.body(
+            submission: submission, themeFileName: uploadFileName,
+            themeData: uploadData, previewData: previewData,
+            sha256: sha256, ownerToken: token, boundary: boundary)
+        // build70：域名依次切换——只有传输层失败（连不上）才换下一个
+        // 域名重试，服务端已明确回复（成功/拒绝）不重试防重复投稿。
+        var lastTransportError: Error?
+        for base in bases {
         var request = URLRequest(url: CommunityMarketEndpoint.submitURL(base: base))
         request.httpMethod = "POST"
         request.timeoutInterval = 60
@@ -138,17 +159,13 @@ extension AppModel {
                          forHTTPHeaderField: "Content-Type")
         request.setValue(ThemeShareDownloadPolicy.userAgent,
                          forHTTPHeaderField: "User-Agent")
-        let token = CommunityMarketTokenStore.load(slug: submission.slug)
         if !token.isEmpty {
             request.setValue(token, forHTTPHeaderField: "X-Owner-Token")
             // 同一令牌也作管理员令牌发送（build61）：填管理员令牌
             // 时可绕过保留 slug/限频，普通 ownerToken 不受影响。
             request.setValue(token, forHTTPHeaderField: "X-Admin-Token")
         }
-        request.httpBody = ThemeMarketSubmissionMultipart.body(
-            submission: submission, themeFileName: uploadFileName,
-            themeData: uploadData, previewData: previewData,
-            sha256: sha256, ownerToken: token, boundary: boundary)
+        request.httpBody = body
         log("主题市场投稿：\(submission.name)（\(uploadData.count) B · slug \(submission.slug)）→ \(base.host ?? "")")
         do {
             let (data, response) = try await URLSession.shared.data(for: request)
@@ -183,9 +200,13 @@ extension AppModel {
             refreshThemeMarketIndex(force: true)
             return .success(message)
         } catch {
-            log("[ERR] 主题市场投稿失败: \(error.localizedDescription)")
-            return .failure(FailureMessage(
-                message: "投稿失败：\(error.localizedDescription)"))
+            lastTransportError = error
+            log("[WARN] 主题市场投稿域名 \(base.host ?? "") 连不上，切换下一个: \(error.localizedDescription)")
+            continue
         }
+        }
+        let reason = lastTransportError?.localizedDescription ?? "无可用域名"
+        log("[ERR] 主题市场投稿失败: \(reason)")
+        return .failure(FailureMessage(message: "投稿失败：\(reason)"))
     }
 }

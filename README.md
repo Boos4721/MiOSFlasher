@@ -78,7 +78,7 @@ App「主题」页内置市场，数据托管在本仓库 [`themes/`](themes/REA
 | ktm_990 v1.0.2 | douyin哈哈哈哈哈 | 橙黑赛道仪表：大字车速、黑白配色切换、ECF/EDS 档位、双轮胎压与 NOS 余量 |
 | Ranger · 墨色简约 v1.2.5 | Jov3 | 纸墨配色：中央大数字车速与 PARKING 横幅、手绘公路与小车、电量/胎压/挡位/总里程、投屏导航卡片、充电呼吸带与来电横幅 |
 
-**投稿**：Fork 本仓库 → 在 `themes/<slug>/` 放 `<slug>.ntm` + `preview.png`（854×480 真实渲染帧）+ `theme.json` → 条目追加到 `themes/index.json` → 跑 `python3 themes/validate_themes.py` → 开 PR。CI（`validate-themes`）自动校验 NTM1 头、体积 ≤1 MiB、SHA-256/CRC32 一致性；给 AI agent 的说明见 [`themes/AGENTS.md`](themes/AGENTS.md)，详见 [themes/README.md](themes/README.md)。App 市场页「提交我的主题」可一键选本地主题投稿到社区市场（build60：预览图模拟器自动渲染、原创声明勾选、ownerToken 本机钥匙串保存；投稿经服务端校验后自动公开进市场（slug 先到先得，同一 IP 每日成功投稿上限 5 个）；社区条目合并进列表带「社区投稿」角标，下载主链+备用链竞速。build63 起社区索引落盘缓存 + ETag 条件请求，打开市场先合并双缓存秒开、双源增量刷新，60 秒内不重复拉取。仓库 PR 投稿与旧分享节点（catbox / filebin / uguu）全部保留备用。
+**投稿**：Fork 本仓库 → 在 `themes/<slug>/` 放 `<slug>.ntm` + `preview.png`（854×480 真实渲染帧）+ `theme.json` → 条目追加到 `themes/index.json` → 跑 `python3 themes/validate_themes.py` → 开 PR。CI（`validate-themes`）自动校验 NTM1 头、体积 ≤1 MiB、SHA-256/CRC32 一致性；给 AI agent 的说明见 [`themes/AGENTS.md`](themes/AGENTS.md)，详见 [themes/README.md](themes/README.md)。App 市场页「提交我的主题」可一键选本地主题投稿到社区市场（build60：预览图模拟器自动渲染、原创声明勾选、ownerToken 本机钥匙串保存；投稿经服务端校验后自动公开进市场（slug 先到先得，同一 IP 每日成功投稿上限 5 个）；社区条目合并进列表带「社区投稿」角标，下载主链+备用链竞速。build63 起社区索引落盘缓存 + ETag 条件请求，打开市场先合并双缓存秒开、双源增量刷新，60 秒内不重复拉取。仓库 PR 投稿与旧分享节点（catbox / filebin / uguu）全部保留备用。build70 起社区市场主域名改 `market.kto.cc.cd`（workers.dev 国内经常连不上），且启动弹窗文案、市场域名列表、投稿开关、市场横幅走服务端热配置 `/config.json`：管理页改完保存即生效，App 下次启动拉取，不用发新 IPA；域名连不上自动依次切换备用域名。
 
 ## 🖥️ 网页主题编辑器
 

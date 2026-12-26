@@ -90,6 +90,10 @@ struct ThemeMarketView: View {
                 MessageBanner(tone: .success, message: notice)
                     .cardRow()
             }
+            if !model.remoteConfig.market.notice.isEmpty {
+                MessageBanner(tone: .info, message: model.remoteConfig.market.notice)
+                    .cardRow()
+            }
             if let error = model.marketError {
                 MessageBanner(tone: .error, message: error)
                     .cardRow()
