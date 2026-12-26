@@ -120,7 +120,7 @@ public final class TftOtaSession {
                     }
                     retryCount += 1
                     // status=5 包序不连续；3/4 为车机写入失败/未就绪（issue #5：
-                    // 1.7.0 在 packet=31615 被 status=3 拒绝后整包中止）。
+                    // 新版固件在 packet=31615 被 status=3 拒绝后整包中止）。
                     // 三者都按断点回退有界重试，而不是直接失败：优先用 ack
                     // 载荷里的已确认包号，无载荷时回退到当前批量起点。
                     let reported = ack.payload.count >= 4 ? Int(ack.payload.i32le(at: 0)) : Int.min

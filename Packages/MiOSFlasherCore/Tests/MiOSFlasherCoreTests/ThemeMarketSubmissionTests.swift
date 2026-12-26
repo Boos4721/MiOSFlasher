@@ -78,7 +78,7 @@ final class ThemeMarketSubmissionTests: XCTestCase {
 
     func testCommunityParserSkipsBadEntriesAndDefaults() {
         let data = communityJSON(themes: [
-            ["id": "Bad-ID", "name": "坏条目",
+            ["id": "Bad ID", "name": "坏条目",
              "downloadUrl": "https://worker.example/x.ntm",
              "previewUrl": "https://worker.example/x.png"],
             ["id": "ok_theme", "name": "好主题",
