@@ -1,8 +1,7 @@
 import Foundation
 import MiOSFlasherCore
 
-/// 只读 BLE 遥测流水线（F6 / W1）：先「探测」候选寄存器，只轮询应答的寄存器；
-/// 录制与实时副仪表模式，**绝不写入任何寄存器**。
+/// 只读 BLE 遥测流水线（F6 / W1）：先「探测」候选寄存器，只轮询应答的寄存器；录制与实时副仪表模式，**绝不写入任何寄存器**。
 @MainActor
 final class TelemetryPipeline: ObservableObject {
     typealias RegisterReader = (UInt8, UInt8, Int, TimeInterval) async throws -> [UInt8]
@@ -24,7 +23,6 @@ final class TelemetryPipeline: ObservableObject {
         case cancelled
     }
 
-    // Auto-stop / safety thresholds.
     static let autoStopEmptyPollLimit = 15
     static let checkpointSampleInterval = 300
     static let headroomCheckPollInterval = 50
@@ -33,9 +31,7 @@ final class TelemetryPipeline: ObservableObject {
     static let emptyPollsAutoStopReason = "连续 \(autoStopEmptyPollLimit) 次轮询未返回遥测数据，已自动保存并停止"
     static let maxSamplesAutoStopReason = "采样数已达上限，已自动保存并停止"
     static let probeTimeout: TimeInterval = 0.8
-    /// BMS/BFG meter board (0x10) answers slower than DIS/TFT (NinebotDebug
-    /// allows 4 s per BFG read); a short window made the charge register
-    /// miss probing and fall back to wrong data. Probe it patiently.
+    /// BMS/BFG meter board (0x10) answers slower than DIS/TFT (NinebotDebug allows 4 s per BFG read); a short window…
     static let bmsProbeTimeout: TimeInterval = 3.0
     static let probeRetryDelay: TimeInterval = 0.12
     static let pollReadTimeout: TimeInterval = 0.6
@@ -63,16 +59,14 @@ final class TelemetryPipeline: ObservableObject {
     @Published private(set) var scanSkippedBoards: [String] = []
     @Published private(set) var scanStatusText = ""
 
-    /// Called every `checkpointSampleInterval` samples (and once on auto-stop)
-    /// with a snapshot that keeps the stable `sessionID` (same-id overwrite).
+    /// Called every `checkpointSampleInterval` samples (and once on auto-stop) with a snapshot that keeps the stable…
     var checkpointHandler: ((TelemetryRecording) -> Void)?
     /// Called on auto-stop with the human-readable reason.
     var autoStopHandler: ((String) -> Void)?
 
     private var reader: RegisterReader?
     private var pollTask: Task<Void, Never>?
-    /// Session zero: set synchronously in `start` before probing so telemetry
-    /// `t` and GPS `t` share the same origin.
+    /// Session zero: set synchronously in `start` before probing so telemetry `t` and GPS `t` share the same origin.
     private var sessionStartedAt: Date?
     private var startedAt: Date?
     private var sessionName = ""
@@ -102,8 +96,7 @@ final class TelemetryPipeline: ObservableObject {
                headroomProvider: (() async -> Int)? = nil) {
         guard self.mode == .idle || self.mode == .recording || self.mode == .live else { return }
         stopPolling()
-        // Session zero is fixed synchronously before the probe so telemetry t
-        // and GPS t share the same origin.
+        // Session zero is fixed synchronously before the probe so telemetry t and GPS t share the same origin.
         let startDate = sessionStart ?? Date()
         self.sessionStartedAt = startDate
         self.startedAt = startDate
@@ -133,7 +126,6 @@ final class TelemetryPipeline: ObservableObject {
                   let probe = self.probeResult,
                   !probe.verified.isEmpty else {
                 if !Task.isCancelled, self.probeResult?.verified.isEmpty == true {
-                    // Never enter recording/live when nothing answered the probe.
                     self.mode = .idle
                 }
                 return
@@ -162,8 +154,7 @@ final class TelemetryPipeline: ObservableObject {
         gps = track
     }
 
-    /// Stop polling and return the completed recording (nil if nothing recorded).
-    /// Still returns the recording after an auto-stop (mode already `.idle`).
+    /// Stop polling and return the completed recording (nil if nothing recorded).Still returns the recording after an…
     @discardableResult
     func stop(name: String? = nil, vehicleSN: String? = nil) -> TelemetryRecording? {
         stopPolling()
@@ -210,8 +201,7 @@ final class TelemetryPipeline: ObservableObject {
         for candidate in TelemetryRegisterTable.candidates {
             responses[candidate.key] = nil
         }
-        // Grouped reads: one physical read per (board, register, length),
-        // one retry after a 120 ms drain delay on failure.
+        // Grouped reads: one physical read per (board, register, length),one retry after a 120 ms drain delay on failure…
         for group in TelemetryRegisterProbe.readGroups() {
             if Task.isCancelled { return }
             let bytes = await readWithRetry(reader: reader,
@@ -249,10 +239,8 @@ final class TelemetryPipeline: ObservableObject {
                 let bytes = try await reader(board, register, length, timeout)
                 if !bytes.isEmpty { return bytes }
             } catch {
-                // Fall through to the drain delay and single retry.
             }
             if attempt == 0 {
-                // 120 ms drain delay before retrying a failed probe read.
                 try? await Task.sleep(nanoseconds: UInt64(Self.probeRetryDelay * 1_000_000_000))
                 if Task.isCancelled { return nil }
             }
@@ -267,7 +255,6 @@ final class TelemetryPipeline: ObservableObject {
         let pollStart = Date()
         pollCount += 1
         var values: [TelemetryRegisterCandidate.Field: Double] = [:]
-        // One BLE read per group (e.g. DIS 0x44 decodes five bit fields).
         for group in TelemetryRegisterProbe.readGroups(verifiedCandidates) {
             if Task.isCancelled { return }
             do {
@@ -315,7 +302,6 @@ final class TelemetryPipeline: ObservableObject {
                 }
             }
         }
-        // Encryption counter headroom: checked every 50 polls.
         if pollCount % Self.headroomCheckPollInterval == 0, let headroomProvider = headroomProvider {
             let headroom = await headroomProvider()
             if Task.isCancelled { return }
@@ -361,9 +347,7 @@ final class TelemetryPipeline: ObservableObject {
 
     // MARK: - Discovery scan (two-pass, read-only)
 
-    /// Pass 1: collect a baseline of every candidate board/register. When this
-    /// returns with `.awaitingSecondPass`, the UI should prompt the user to
-    /// shift gear / spin the wheel and call `runDiscoverySecondPass()`.
+    /// Pass 1: collect a baseline of every candidate board/register.
     func startDiscoveryScan(reader: @escaping RegisterReader) async {
         guard mode == .idle else {
             scanStatusText = "录制或实时副仪表进行中，无法同时扫描寄存器。"
@@ -389,8 +373,7 @@ final class TelemetryPipeline: ObservableObject {
         scanStatusText = "第一遍基线完成（\(result.readings.count) 个寄存器）。请切换档位或转动车轮后点击「第二遍扫描」。"
     }
 
-    /// Pass 2: re-read the same map, diff against the baseline and publish
-    /// the changed registers. Never writes registers.
+    /// Pass 2: re-read the same map, diff against the baseline and publish the changed registers.
     func runDiscoverySecondPass() async {
         guard scanPhase == .awaitingSecondPass,
               let reader = scanReader,
@@ -420,18 +403,6 @@ final class TelemetryPipeline: ObservableObject {
         if scanPhase == .awaitingSecondPass {
             finishDiscoveryCancelled()
         }
-    }
-
-    func resetDiscoveryScan() {
-        guard !isDiscoveryScanActive else { return }
-        scanCancelled = false
-        scanReader = nil
-        scanBaseline = nil
-        scanChangedRegisters = []
-        scanSkippedBoards = []
-        scanProgress = 0
-        scanPhase = .idle
-        scanStatusText = ""
     }
 
     private func finishDiscoveryCancelled() {
@@ -505,8 +476,7 @@ final class TelemetryPipeline: ObservableObject {
     }
 
     #if DEBUG
-    /// DEBUG-only screenshot/preview hook (env `MIOS_UI_DEMO_TELEMETRY_DEMO`).
-    /// Never used by Release/Hotspot builds; injects presentation state only.
+    /// DEBUG-only screenshot/preview hook (env `MIOS_UI_DEMO_TELEMETRY_DEMO`).Never used by Release/Hotspot builds; i…
     func applyDemoState(_ name: String) {
         let demoNow = Date()
         switch name {

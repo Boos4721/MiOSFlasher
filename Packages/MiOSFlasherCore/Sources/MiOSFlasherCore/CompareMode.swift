@@ -6,12 +6,7 @@ public enum CompareSide: String, Equatable, Sendable {
     case b
 }
 
-/// Pure divider state for the simulator A/B wipe comparison.
-///
-/// The divider is normalized 0...1 across the canvas width. Touches within
-/// `handleHalfWidthPoints` of the divider line are owned by the divider handle
-/// (priority over canvas gesture driving); touches elsewhere keep driving
-/// throttle/brake/swipe/long-press on both engines identically.
+/// Pure divider state for the simulator A/B wipe comparison.The divider is normalized 0...1 across the canvas wid…
 public struct CompareDividerState: Equatable, Sendable {
     public static let defaultFraction: Double = 0.5
     public static let minFraction: Double = 0.04
@@ -74,14 +69,8 @@ public struct CompareDividerState: Equatable, Sendable {
     }
 }
 
-/// Perf guard for running two WKWebView engines in lockstep.
-///
-/// When sustained frame intervals fall below 20 fps (average interval
-/// >= 1/20 s over the last `windowSize` host ticks), the monitor engages the
-/// fallback: side B is stepped at 15 fps fixed-dt (`1/15` s) capture frames
-/// instead of a live WKWebView.
+/// Perf guard for running two WKWebView engines in lockstep.When sustained frame intervals fall below 20 fps (ave…
 public struct ComparePerformanceMonitor: Equatable, Sendable {
-    public static let fallbackFPS: Double = 15
     public static let fallbackFrameInterval: Double = 1.0 / 15.0
     public static let fallbackFixedDt: Double = 1.0 / 15.0
     /// Average interval at or above this (<= 20 fps) counts as dropped frames.

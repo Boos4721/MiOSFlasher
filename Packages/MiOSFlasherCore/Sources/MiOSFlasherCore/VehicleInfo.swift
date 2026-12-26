@@ -40,9 +40,7 @@ public enum VehicleModelCatalog {
     public static func displayName(serial: String?) -> String? {
         guard let serial = serial else { return nil }
         let normalized = serial.trimmingCharacters(in: .whitespaces).uppercased()
-        // Only a bare 4-character catalog prefix or a full 14-character serial
-        // resolves; malformed shapes (13/15 chars, symbols, inner spaces) are
-        // rejected even when their first four characters hit the catalog.
+        // Only a bare 4-character catalog prefix or a full 14-character serial resolves; malformed shapes (13/15 chars,…
         guard normalized.count == 4 || isSerialShaped(normalized) else { return nil }
         let prefix = String(normalized.prefix(4))
         if let names = models[prefix], !names.isEmpty {
@@ -65,8 +63,7 @@ public enum VehicleModelCatalog {
         if isSerialShaped(upper) {
             return true
         }
-        // Bare catalog prefixes (exactly 4 chars) still count as Ninebot
-        // names; longer strings must be serial-shaped (handled above).
+        // Bare catalog prefixes (exactly 4 chars) still count as Ninebot names; longer strings must be serial-shaped (ha…
         guard upper.count == 4 else { return false }
         return models[upper] != nil
     }
@@ -82,7 +79,6 @@ public enum NinebotVersion {
     }
 
     public static let tft215Raw = 607 // 0x025F
-    public static let tft215Boot = "TFT 2.5.15"
 }
 
 public struct VehicleIdentity: Equatable, Sendable {
@@ -95,8 +91,7 @@ public struct VehicleIdentity: Equatable, Sendable {
         return VehicleModelCatalog.displayName(serial: serial)
     }
 
-    /// Builds the identity from a 0x5B handshake reply, tolerating dashboards
-    /// whose SN segment is missing or shifted (see `NinebotText.resolveSerial`).
+    /// Builds the identity from a 0x5B handshake reply, tolerating dashboards whose SN segment is missing or shifted…
     public static func make(savedKeyOnVehicle: Bool,
                             authParameter: [UInt8],
                             responseFrame: [UInt8],
@@ -137,8 +132,7 @@ public struct TftWifiInfo: Equatable, Sendable {
 }
 
 public enum NinebotText {
-    /// Normalises a candidate SN: drops NUL padding, trims, upper-cases and
-    /// requires exactly 14 `[A-Z0-9]` characters (Android's `[A-Z0-9]{14}` rule).
+    /// Normalises a candidate SN: drops NUL padding, trims, upper-cases and requires exactly 14 `[A-Z0-9]` characters…
     public static func normalizedSerial(_ raw: [UInt8]) -> String? {
         var text = ""
         for byte in raw where byte != 0 {
@@ -152,13 +146,7 @@ public enum NinebotText {
         return trimmed
     }
 
-    /// Resolves the vehicle SN from the 0x5B handshake reply.
-    ///
-    /// The Android app reads it at `frame[23..<37]` and fails hard when it is
-    /// not a valid 14-character SN. Real dashboards do not always honour that
-    /// layout: some truncate the reply before the SN segment, and Ninebot BLE
-    /// advertisements carry the SN as the device name (e.g. `23DAB2611J4580`).
-    /// Resolution order: documented offset → scan the reply → advertised name.
+    /// Resolves the vehicle SN from the 0x5B handshake reply.The Android app reads it at `frame[23..<37]` and fails h…
     public static func resolveSerial(responseFrame: [UInt8], deviceName: String) -> (bytes: [UInt8], source: String)? {
         if responseFrame.count >= 37, let serial = normalizedSerial(Array(responseFrame[23..<37])) {
             return (Array(serial.utf8), "0x5B 应答")
@@ -172,10 +160,7 @@ public enum NinebotText {
         return nil
     }
 
-    /// Scans from just before the documented SN offset so a ±2 byte shift
-    /// caused by a trailer-length mismatch still resolves. The auth parameter
-    /// (`frame[7..<23]`) is deliberately excluded: it is random data, but a
-    /// scanner that starts inside it could mistake an ASCII-looking run for an SN.
+    /// Scans from just before the documented SN offset so a ±2 byte shift caused by a trailer-length mismatch still r…
     private static func scannedSerial(_ frame: [UInt8]) -> String? {
         guard frame.count >= 35 else { return nil }
         var run = [UInt8]()

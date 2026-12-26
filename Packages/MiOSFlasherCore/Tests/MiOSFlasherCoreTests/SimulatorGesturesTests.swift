@@ -4,13 +4,10 @@ import XCTest
 final class SimulatorGesturesTests: XCTestCase {
     func testVerticalDragMapsToThrottleAndBrakeTarget() {
         var controller = SimulatorGestureController(initialSpeedKmh: 0)
-        // Drag up 120 pt = half sweep = +60 km/h target.
         controller.applyVerticalDrag(dyPoints: -120)
         XCTAssertEqual(controller.targetSpeedKmh, 60, accuracy: 0.001)
-        // Drag down brakes.
         controller.applyVerticalDrag(dyPoints: 60)
         XCTAssertEqual(controller.targetSpeedKmh, 30, accuracy: 0.001)
-        // Clamp high and low.
         controller.applyVerticalDrag(dyPoints: -1000)
         XCTAssertEqual(controller.targetSpeedKmh, 120, accuracy: 0.001)
         controller.applyVerticalDrag(dyPoints: 5000)
@@ -22,7 +19,6 @@ final class SimulatorGesturesTests: XCTestCase {
         controller.applyVerticalDelta(0.5) // target 60
         XCTAssertEqual(controller.targetSpeedKmh, 60, accuracy: 0.001)
         var previous = 0.0
-        // 0.1 s tick -> +4.8 km/h (throttleRate 48/s)
         let first = controller.tick(dt: 0.1)
         XCTAssertEqual(first, 4.8, accuracy: 0.001)
         XCTAssertGreaterThan(first, previous)
@@ -36,7 +32,6 @@ final class SimulatorGesturesTests: XCTestCase {
         XCTAssertTrue(controller.isSettled, "reaches target within 2s")
         XCTAssertEqual(controller.speedKmh, 60, accuracy: 0.001)
 
-        // Braking is faster than throttle (brakeRate 96/s).
         controller.applyVerticalDelta(-0.5) // target 0
         let brake = controller.tick(dt: 0.1)
         XCTAssertEqual(brake, 60 - 9.6, accuracy: 0.001)
@@ -61,12 +56,10 @@ final class SimulatorGesturesTests: XCTestCase {
         controller.applySwipe(to: &state, direction: -1)
         XCTAssertFalse(state.turnLeft)
         XCTAssertTrue(state.turnRight)
-        // Swipe while hazard clears hazard.
         state.hazard = true
         controller.applySwipe(to: &state, direction: 1)
         XCTAssertFalse(state.hazard)
         XCTAssertTrue(state.turnLeft)
-        // Direction 0 is a no-op.
         let snapshot = state
         controller.applySwipe(to: &state, direction: 0)
         XCTAssertEqual(state, snapshot)

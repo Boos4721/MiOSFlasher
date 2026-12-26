@@ -1,8 +1,6 @@
 import Foundation
 
 /// 持久化「我的车」：只保存车架号（SN），不保存任何密钥或敏感数据。
-/// 自动连接开关默认开启（build3 起：扫描到我的车自动连接→自动认证→自动读 Wi-Fi→自动连热点）；
-/// 用户显式关闭后保持关闭。
 public struct VehicleMemoryStore {
     public static let serialKey = "mios.rememberedVehicleSerial"
     public static let autoConnectKey = "mios.autoConnectRememberedVehicle"
@@ -66,8 +64,7 @@ public enum VehicleMemory {
         return pinned + rest
     }
 
-    /// 自动连接门控：自动连接开启 + 空闲（操作互斥锁空闲）+ 本轮尚未尝试过 +
-    /// 已记住的车出现在扫描结果中。返回应当自动连接的 SN；不满足则 nil。
+    /// 自动连接门控：自动连接开启 + 空闲（操作互斥锁空闲）+ 本轮尚未尝试过 +已记住的车出现在扫描结果中。
     public static func shouldAutoConnect(autoConnectEnabled: Bool,
                                          rememberedSerial: String?,
                                          advertisedNames: [String],

@@ -2,15 +2,7 @@
 import Foundation
 import MiOSFlasherCore
 
-/// DEBUG-only hook: render fixed NTM scenes through the bundled WKWebView VM and
-/// write PNG frames + the exact telemetry/options manifest to Documents/simcapture.
-/// Used for parity checks against the Python toolchain renderer and for screenshots.
-///
-/// Includes:
-/// - stateless fixed scenes (cockpit/night/navi/call/volume/settings/music/battery/phone/gears A,E,S)
-/// - stateful boot sequence (PROG_BOOT timing → cockpit handoff, and skip)
-/// - stateful settings edit-pulse sequence (rows 14/16/17/19 before/pulse/after)
-/// - stateful tour keyframes (reverse / boost / gear progression / volume steps)
+/// DEBUG-only hook: render fixed NTM scenes through the bundled WKWebView VM and write PNG frames + the exact tel…
 @MainActor
 final class SimulatorDebugCapture {
     static let shared = SimulatorDebugCapture()
@@ -167,8 +159,7 @@ final class SimulatorDebugCapture {
         }
     }
 
-    // Live-path probe: drive the REAL engine.apply -> applyState -> rAF loop
-    // (not the capture session VM) and snapshot the live canvas.
+    // Live-path probe: drive the REAL engine.apply -> applyState -> rAF loop (not the capture session VM) and snapsh…
     private func runLivePanelProbe(engine: ThemeSimulatorEngine, outDir: URL, completion: @escaping () -> Void) {
         let layout = engine.themeInfo?.dockLayout
             ?? ThemeSimulatorDockProbe.probe(programs: [], flags: 0)
@@ -425,7 +416,6 @@ final class SimulatorDebugCapture {
             if entry.kind == .music { opened.musicPlaying = true }
             scenes.append(Scene(name: "\(SimulatorDebugCapture.dockSlug(entry))_page", state: opened, frames: 8))
         }
-        // Dynamic tour dock scenes (open each probed page briefly at t=1.0s).
         let tourSteps = PreviewTour.buildSteps(baseState: base)
         for (index, step) in tourSteps.enumerated() {
             guard let entry = step.dockEntry else { continue }
@@ -459,7 +449,6 @@ final class SimulatorDebugCapture {
             return next
         }
 
-        // Wheel down → cursor moves; confirm → opens page; back → cockpit.
         let moved = eventState(base, .wheelDown)
         let opened = eventState(moved, .confirm)
         let back = eventState(opened, .back)
@@ -474,7 +463,6 @@ final class SimulatorDebugCapture {
                         note: "active=\(back.activeDockEntry?.title ?? "home") cursor=\(back.dockCursorEntry?.title ?? "")")
         ])
 
-        // Canvas swipe left (wheel down) moves cursor; release confirm opens page.
         let swipeMove = eventState(base, SimulatorInputInjector.dockSwipeEvent(direction: -1))
         let swipeOpened = eventState(swipeMove, .confirm)
         let swipeSequence = Sequence(name: "dock_swipe_open", steps: [
@@ -523,8 +511,7 @@ final class SimulatorDebugCapture {
         ])
     }
 
-    /// Same frame count / elapsed time as the boot sequences but without PROG_BOOT,
-    /// so cockpit frames after handoff/skip can be diffed against a clean reference.
+    /// Same frame count / elapsed time as the boot sequences but without PROG_BOOT,so cockpit frames after handoff/sk…
     private func bootControlSequence() -> Sequence {
         var state = ThemeSimulatorState.cockpitDefault
         state.powerState = .on
@@ -546,7 +533,6 @@ final class SimulatorDebugCapture {
     }
 
     private func settingsPulseSequences() -> [Sequence] {
-        // cat3 rows: 0=主题风格(global 14), 2=氮气触发延时(16), 3=背景风格(17), last=退出设置(19)
         let rows: [(row: Int, tag: String)] = [
             (14, "theme_style"),
             (16, "nitro_delay"),
@@ -581,8 +567,7 @@ final class SimulatorDebugCapture {
                 CaptureStep(name: "\(prefix)_cockpit_after", state: afterCockpit, frames: 5, dt: dt),
             ])
         }
-        // Regression: panel tap while canvas is on cockpit (pulse queued
-        // until the settings modal opens), then open settings.
+        // Regression: panel tap while canvas is on cockpit (pulse queued until the settings modal opens), then open sett…
         var panelBase = ThemeSimulatorState.cockpitDefault
         panelBase.weatherFlag = 0
         panelBase.weatherType = 1
@@ -598,7 +583,6 @@ final class SimulatorDebugCapture {
             CaptureStep(name: "settings_panel_open_after", state: panelOpen, frames: 6, dt: dt,
                         note: "queued pulse fires on modal open"),
         ]))
-        // Regression: wheel ticks inside an edit session step once per tick.
         var editBase = ThemeSimulatorState.cockpitDefault
         editBase.weatherFlag = 0
         editBase.weatherType = 1

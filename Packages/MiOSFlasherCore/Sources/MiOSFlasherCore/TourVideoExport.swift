@@ -51,13 +51,7 @@ public struct VideoExportFPSPreference {
     }
 }
 
-/// Pure frame sequencing for exporting the one-tap preview tour as MP4.
-///
-/// Deterministic fixed-dt stepping mirrors `captureFrame`: frame `n` is at
-/// `n * dt`, the tour advances by `dt` per frame, and the captions follow the
-/// scene boundary at the same timestamps. `fps` is honored end-to-end: the VM
-/// fixed step is `1/fps`, the AVAssetWriter presentation times use timescale
-/// `fps`, and `frameCount == round(duration * fps)`.
+/// Pure frame sequencing for exporting the one-tap preview tour as MP4.Deterministic fixed-dt stepping mirrors `c…
 public struct TourVideoPlan: Equatable, Sendable {
     public static let width = 854
     public static let height = 480
@@ -122,7 +116,6 @@ public struct TourVideoPlan: Equatable, Sendable {
         self.sceneDuration = total / Double(durations.count)
         self.fps = safeFPS
         self.includeCaptions = includeCaptions
-        // Rounded frame count so duration == frameCount / fps exactly.
         self.frameCount = max(1, Int((total * Double(safeFPS)).rounded()))
         self.duration = Double(self.frameCount) / Double(safeFPS)
     }
@@ -159,8 +152,7 @@ public struct TourVideoPlan: Equatable, Sendable {
         Double(frame) * frameInterval
     }
 
-    /// AVAssetWriter presentation time for `frame`: timescale is always the
-    /// chosen `fps`, so frame `n` lands at `n / fps` seconds.
+    /// AVAssetWriter presentation time for `frame`: timescale is always the chosen `fps`, so frame `n` lands at `n /…
     public func presentationTime(forFrame frame: Int) -> CMTime {
         CMTime(value: CMTimeValue(frame), timescale: CMTimeScale(fps))
     }

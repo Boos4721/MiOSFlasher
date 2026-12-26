@@ -1,8 +1,7 @@
 import SwiftUI
 import MiOSFlasherCore
 
-/// Strong banner + resume status shown while FlashGuard is active or after
-/// the app returns from background during a guarded operation.
+/// Strong banner + resume status shown while FlashGuard is active or after the app returns from background during…
 struct FlashGuardBanner: View {
     @EnvironmentObject private var model: AppModel
 

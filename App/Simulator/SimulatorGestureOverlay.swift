@@ -3,8 +3,6 @@ import UIKit
 import MiOSFlasherCore
 
 /// 透明手势捕获层：画布上的垂直拖动 / 水平滑动 / 长按。
-/// 只处理手势本身，不绘制界面；桥接层不拦截画布外控件。
-/// N2 对比模式：靠近中间分隔线的触摸由分隔线手柄优先接管，其余区域仍可驱动主题。
 struct SimulatorGestureOverlay: UIViewRepresentable {
     var divider: CompareDividerState? = nil
     var onDividerDrag: (Double, Bool) -> Void = { _, _ in }
@@ -102,7 +100,6 @@ struct SimulatorGestureOverlay: UIViewRepresentable {
                 lastTranslation = .zero
                 horizontalSwiped = false
                 if isOnDividerHandle(location, in: view) {
-                    // Divider handle has priority over driving gestures.
                     draggingDivider = true
                     onDividerDrag(Double(location.x) / width, true)
                     return

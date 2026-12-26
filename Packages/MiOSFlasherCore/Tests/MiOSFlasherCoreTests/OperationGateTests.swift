@@ -9,7 +9,6 @@ final class OperationGateTests: XCTestCase {
         XCTAssertFalse(gate.canBegin(.theme))
         XCTAssertFalse(gate.canBegin(.wifi))
         XCTAssertFalse(gate.begin(.connecting))
-        // Ending a different operation must not release the active one.
         gate.end(.wifi)
         XCTAssertEqual(gate.current, .flashing)
         gate.end(.flashing)

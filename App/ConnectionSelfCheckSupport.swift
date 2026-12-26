@@ -3,13 +3,9 @@ import CoreBluetooth
 import CoreLocation
 import MiOSFlasherCore
 
-/// 连接自查向导（build59）：采集系统状态组装 Core 快照，判定全在
-/// `ConnectionSelfCheck.evaluate` 纯函数里；这里只做采集与 16869 实测。
-/// 16869 探测复用主题通道（UDP 优先、TCP 兜底，hello 只读），并走
-/// 现有 operation 互斥锁，其他操作进行中时跳过探测不抢占。
+/// 连接自查向导（build59）：采集系统状态组装 Core 快照，判定全在`ConnectionSelfCheck.evaluate` 纯函数里；这里只做采集与 16869 实测。
 
-/// 定位权限采集/请求。单独持有 CLLocationManager，避免请求弹窗时
-/// manager 被释放导致回调丢失。
+/// 定位权限采集/请求。
 @MainActor
 final class ConnectionSelfCheckLocationProbe: NSObject, CLLocationManagerDelegate {
     static let shared = ConnectionSelfCheckLocationProbe()
@@ -81,7 +77,6 @@ extension AppModel {
     func runConnectionSelfCheck() {
         guard !connectionSelfCheckRunning else { return }
         let host = tftIP.trimmingCharacters(in: .whitespaces)
-        // 先出清单（16869 标为检测中），探测回来再刷新，避免整页空白等待。
         connectionSelfCheckItems = ConnectionSelfCheck.evaluate(
             selfCheckSnapshot(themePort: host.isEmpty ? .noTarget : .probing(target: host)))
         connectionSelfCheckCheckedAt = Date()

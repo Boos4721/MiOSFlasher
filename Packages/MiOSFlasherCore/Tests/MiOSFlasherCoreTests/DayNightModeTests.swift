@@ -15,7 +15,6 @@ final class DayNightModeTests: XCTestCase {
     }
 
     func testBoundariesOfNightWindow() {
-        // 18:59 day, 19:00 night, 06:59 night, 07:00 day.
         XCTAssertEqual(DayNightMode.defaultFlag(date: date(hour: 18, minute: 59), calendar: utc), 1)
         XCTAssertEqual(DayNightMode.defaultFlag(date: date(hour: 19, minute: 0), calendar: utc), 0)
         XCTAssertEqual(DayNightMode.defaultFlag(date: date(hour: 6, minute: 59), calendar: utc), 0)
@@ -29,18 +28,15 @@ final class DayNightModeTests: XCTestCase {
         XCTAssertEqual(session.flag, 0)
         XCTAssertFalse(session.userOverrode)
 
-        // Time passes into morning: not overridden yet, follows time.
         session.refreshForTime(date: date(hour: 8), calendar: utc)
         XCTAssertEqual(session.flag, 1)
 
-        // User toggles to night -> override sticks even at midday.
         session.setUserFlag(0)
         XCTAssertTrue(session.userOverrode)
         XCTAssertEqual(session.flag, 0)
         session.refreshForTime(date: date(hour: 12), calendar: utc)
         XCTAssertEqual(session.flag, 0, "manual override must stick")
 
-        // Reopening simulator = new session, follows time again.
         let reopened = DayNightSession(date: date(hour: 12), calendar: utc)
         XCTAssertEqual(reopened.flag, 1)
         XCTAssertFalse(reopened.userOverrode)

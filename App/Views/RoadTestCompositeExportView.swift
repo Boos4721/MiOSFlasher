@@ -6,8 +6,7 @@ private struct RoadTestShareItem: Identifiable {
     let url: URL
 }
 
-/// 路测合成视频导出面板：地图轨迹 + 仪表帧合成 1280×720，帧率 30/60（默认 60，
-/// 与演示视频共用偏好），进度/取消，完成后保存到相册或分享，并读回验证帧率。
+/// 路测合成视频导出面板：地图轨迹 + 仪表帧合成 1280×720，帧率 30/60（默认 60，与演示视频共用偏好），进度/取消，完成后保存到相册或分享，并读回验证帧率。
 struct RoadTestCompositeExportView: View {
     let recording: TelemetryRecording
     let themeName: String

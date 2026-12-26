@@ -2,7 +2,6 @@ import Foundation
 import MiOSFlasherCore
 
 /// 只读车况页（build47）：汇总连接、版本、链路与只读遥测采样。
-/// 全程只读：版本/RSSI/候选寄存器/主题目录均只读取，绝不写入车辆。
 @MainActor
 extension AppModel {
 
@@ -21,7 +20,6 @@ extension AppModel {
     }
 
     /// 未连接且当前无实时快照时，恢复上次连接车辆的落盘快照（标注缓存与捕获时间）。
-    /// 已有实时快照不覆盖；无缓存保持原空状态。
     func restoreCachedVehicleStatusIfNeeded() {
         guard vehicleStatusSnapshot == nil, !authenticated,
               let url = AppModel.vehicleStatusCacheURL,
@@ -50,11 +48,9 @@ extension AppModel {
             let result = await collectVehicleStatusSnapshot()
             guard self.vehicleStatusRequestID == requestID else { return }
             if result.cacheable {
-                // 认证探测成功：显示实时快照并落盘为「上次连接」缓存。
                 self.vehicleStatusSnapshot = result.snapshot
                 self.cacheVehicleStatusSnapshot(result.snapshot)
             } else if !self.authenticated, let cached = self.vehicleStatusSnapshot, cached.isCachedLastConnected {
-                // 未连接：保留上次连接缓存，不被空的未连接快照覆盖。
             } else {
                 self.vehicleStatusSnapshot = result.snapshot
             }
@@ -85,7 +81,6 @@ extension AppModel {
         var source = "本次只读探测"
         var readings: VehicleInfoReadings?
 
-        // 刷写/主题传输进行中不探测 BLE，避免与正在进行的操作抢占链路。
         let canProbe = authenticated && !flashing && !themeBusy && operation == .idle
         if canProbe {
             let versions = await telemetryVehicleSession.probeVersions()
@@ -101,7 +96,6 @@ extension AppModel {
             headroom = await telemetryVehicleSession.encryptionCounterHeadroom()
 
             if telemetryPipeline.mode != .idle {
-                // 录制/实时副仪表进行中：直接使用当前采样，不额外发 BLE 请求。
                 sample = telemetryPipeline.latestSample
                 sampleAge = telemetryPipeline.lastSampleAt.map { capturedAt.timeIntervalSince($0) }
                 verified = telemetryPipeline.probeResult?.verifiedFields ?? []
@@ -114,8 +108,7 @@ extension AppModel {
                 missing = probe.result.missing
                 sampleAge = sample == nil ? nil : 0
                 source = "本次只读探测"
-                // 乐干面只读寄存器（容量/电池电压/仪表电量/版本/骑行模式）：
-                // 仅在无录制抢占时顺带读取，全部只读。
+                // 乐干面只读寄存器（容量/电池电压/仪表电量/版本/骑行模式）：仅在无录制抢占时顺带读取，全部只读。
                 readings = await AppModel.probeVehicleInfoReadings(session: telemetryVehicleSession)
             }
         } else if authenticated {
@@ -159,13 +152,11 @@ extension AppModel {
                                        history: vehicleInfoHistory)
         let snapshot = VehicleStatusBuilder.build(input)
         recordVehicleInfoHistory(snapshot: snapshot, sample: sample, readings: readings, at: capturedAt)
-        // 只有认证后真实探测的快照才可落盘为「上次连接」缓存；
-        // 操作进行中的已知状态、未连接空快照都不覆盖缓存。
+        // 只有认证后真实探测的快照才可落盘为「上次连接」缓存；操作进行中的已知状态、未连接空快照都不覆盖缓存。
         return (snapshot, canProbe)
     }
 
-    /// 一次性只读探测：与遥测流水线同一候选表/分组读/解码规则，
-    /// BMS 板给足 3 秒，其余 0.8 秒，失败重试一次。只读，不写入。
+    /// 一次性只读探测：与遥测流水线同一候选表/分组读/解码规则，BMS 板给足 3 秒，其余 0.8 秒，失败重试一次。
     private nonisolated static func probeVehicleStatusSample(session: VehicleSession)
         async -> (sample: TelemetrySample?, result: TelemetryProbeResult) {
         var responses: [String: [UInt8]?] = [:]
@@ -210,8 +201,7 @@ extension AppModel {
         return nil
     }
 
-    /// 乐干面只读寄存器探测：逐个只读（BMS 3 秒、其余 1.2 秒，失败重试一次），
-    /// 解码与合理性守卫在 Core（VehicleInfoRegisterDecoder）。
+    /// 乐干面只读寄存器探测：逐个只读（BMS 3 秒、其余 1.2 秒，失败重试一次），解码与合理性守卫在 Core（VehicleInfoRegisterDecoder）。
     private nonisolated static func probeVehicleInfoReadings(session: VehicleSession) async -> VehicleInfoReadings {
         var responses: [VehicleInfoField: [UInt8]?] = [:]
         for field in VehicleInfoField.allCases {

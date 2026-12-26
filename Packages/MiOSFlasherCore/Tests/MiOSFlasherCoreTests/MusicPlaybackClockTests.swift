@@ -16,7 +16,6 @@ final class MusicPlaybackClockTests: XCTestCase {
         for _ in 0..<20 { clock.tick(dt: 0.5) }
         XCTAssertEqual(clock.progress, 20.5, accuracy: 0.001)
         XCTAssertTrue(clock.isPlaying)
-        // Invalid deltas are ignored.
         clock.tick(dt: 0)
         clock.tick(dt: -1)
         clock.tick(dt: .nan)

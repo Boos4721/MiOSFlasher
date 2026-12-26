@@ -20,7 +20,6 @@ final class SimulatorInputInjectionTests: XCTestCase {
         XCTAssertEqual(down.state.settings.globalRow, 1)
         let up = SimulatorInputInjector.inject(.wheelUp, into: down.state)
         XCTAssertEqual(up.state.settings.globalRow, 0)
-        // Wheel up at the first row clamps.
         let clamped = SimulatorInputInjector.inject(.wheelUp, into: up.state)
         XCTAssertEqual(clamped.state.settings.globalRow, 0)
 
@@ -44,7 +43,6 @@ final class SimulatorInputInjectionTests: XCTestCase {
         state.settings.moveRow(by: 1) // 能量回收
         state.settings.setEditing(true)
         let before = state.settings.value(forRow: 1)
-        // Host panel uses cycleCurrentValue; injector confirm while editing exits edit.
         var next = state
         next.settings.cycleCurrentValue(by: 1)
         XCTAssertNotEqual(next.settings.value(forRow: 1), before)
@@ -67,7 +65,6 @@ final class SimulatorInputInjectionTests: XCTestCase {
         XCTAssertFalse(reject.state.incomingCall)
         XCTAssertEqual(reject.state.callContact, "")
         XCTAssertTrue(reject.actionSummary.contains("拒接"))
-        // Confirm while ringing has no mapping here -> falls through to page behavior.
         let confirm = SimulatorInputInjector.inject(.confirm, into: state)
         XCTAssertEqual(confirm.state.callState, 1)
     }
@@ -172,8 +169,7 @@ final class SimulatorInputInjectionTests: XCTestCase {
     }
 
     func testStateRoundTripsThroughCoreStateEquality() {
-        // Ensure injected outcomes remain valid ThemeSimulatorState values that
-        // the bridge can encode for the VM (no hidden state).
+        // Ensure injected outcomes remain valid ThemeSimulatorState values that the bridge can encode for the VM (no hid…
         let outcome = SimulatorInputInjector.inject(.confirm, into: .cockpitDefault)
         let encoded = ThemeSimulatorBridge.encodeState(outcome.state)
         XCTAssertFalse(encoded.telemetryJSON.isEmpty)

@@ -3,10 +3,6 @@ import CoreGraphics
 import CoreMedia
 
 /// 路测视频合成（build35）：纯逻辑层 —— 画布布局、帧时序、相机跟随/重定位判定、叠加条格式化。
-///
-/// 画布 1280×720：左侧 426×720 为地图面板（轨迹折线 + 起点/终点 + 移动标记），
-/// 右侧 854×480 为原生仪表画面（垂直居中，上下为深色留边），
-/// 底部留边 854×120 为叠加条（速度 / 档位 / 已用时间）。
 public struct RoadTestCompositeLayout: Equatable, Sendable {
     public static let canvasWidth: CGFloat = 1280
     public static let canvasHeight: CGFloat = 720
@@ -92,7 +88,6 @@ public enum RoadTestMapFollow {
         let paddedLat = max(rangeLat * 1.4, minimumLatitudeDelta)
         let paddedLon = max(rangeLon * 1.4, minimumLatitudeDelta)
         let aspect = Double(RoadTestCompositeLayout.mapWidth / RoadTestCompositeLayout.canvasHeight)
-        // 面板等比例：lonDelta * lonScale / latDelta = width / height。
         let latFromLon = paddedLon * lonScale / aspect
         let latitudeDelta = max(paddedLat, latFromLon)
         let longitudeDelta = latitudeDelta * aspect / lonScale
@@ -235,9 +230,6 @@ public enum RoadTestVideoError: Error, Equatable, LocalizedError, Sendable {
 }
 
 /// 路测合成视频帧计划：固定 dt = 1/fps。
-/// 录制段帧数 = round(录制时长 × fps)；可选在片尾追加静态数据图表页
-/// （build47，默认 4 秒），`frameCount` 为含数据页的总帧数，
-/// `duration` 为总时长（录制 + 数据页）。
 public struct RoadTestVideoPlan: Equatable, Sendable {
     public static let fps = TourVideoPlan.fps
     /// 片尾数据图表页默认停留秒数。
@@ -308,8 +300,7 @@ public struct RoadTestVideoPlan: Equatable, Sendable {
         includeDataPage && frame >= recordingFrameCount && frame < frameCount
     }
 
-    /// 录制时间（秒）：录制段内为 frame / fps；数据页帧钳制到录制末尾，
-    /// 使采样/GPS 停留在最后一帧而不是越界。
+    /// 录制时间（秒）：录制段内为 frame / fps；数据页帧钳制到录制末尾，使采样/GPS 停留在最后一帧而不是越界。
     public func time(forFrame frame: Int) -> Double {
         let clamped = min(max(0, frame), max(0, recordingFrameCount - 1))
         return Double(clamped) / Double(fps)

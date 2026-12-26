@@ -1,9 +1,7 @@
 import ActivityKit
 import Foundation
 
-/// Live Activity attributes shared by the app and the widget extension
-/// (build54). This file is compiled into both targets; ActivityKit matches
-/// the activity by this type, so the definition must stay identical in both.
+/// Live Activity attributes shared by the app and the widget extension (build54).
 @available(iOS 16.1, *)
 struct FlashActivityAttributes: ActivityAttributes {
     struct ContentState: Codable, Hashable {

@@ -46,8 +46,7 @@ struct SimulatorPresetShareItem: Identifiable {
     let url: URL
 }
 
-/// 模拟器「场景预设」面板（build65）：顶部「＋ 新建自定义预设」主按钮，列表分
-/// 「我的自定义预设」与「内置预设」两个分区；点击应用，长按播放演示/重命名/删除/导出。
+/// 模拟器「场景预设」面板（build65）：顶部「＋ 新建自定义预设」主按钮，列表分「我的自定义预设」与「内置预设」两个分区；点击应用，长按播放演示/重命名/删除/导出。
 struct SimulatorPresetsPanel: View {
     let presets: [SimulatorPreset]
     let appliedPresetID: UUID?

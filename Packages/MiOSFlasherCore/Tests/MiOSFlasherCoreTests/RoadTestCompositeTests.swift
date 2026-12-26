@@ -20,9 +20,7 @@ final class RoadTestCompositeTests: XCTestCase {
         XCTAssertFalse(layout.mapPanel.intersects(layout.rightColumn))
         XCTAssertFalse(layout.dashboardRect.intersects(layout.overlayStrip))
         XCTAssertFalse(layout.dashboardRect.intersects(layout.topLetterbox))
-        // 仪表垂直居中
         XCTAssertEqual(layout.dashboardRect.midY, layout.canvas.midY, accuracy: 0.001)
-        // 右侧三块无缝拼接
         XCTAssertEqual(layout.topLetterbox.maxY, layout.dashboardRect.minY)
         XCTAssertEqual(layout.dashboardRect.maxY, layout.overlayStrip.minY)
         XCTAssertEqual(layout.overlayStrip.maxY, layout.canvas.maxY)
@@ -139,7 +137,6 @@ final class RoadTestCompositeTests: XCTestCase {
         XCTAssertTrue(RoadTestMapFollow.shouldRecenter(camera: testCamera,
                                                        latitude: 22.5431 - 0.0008,
                                                        longitude: 114.0579))
-        // 负方向同样触发
         XCTAssertTrue(RoadTestMapFollow.shouldRecenter(camera: testCamera,
                                                        latitude: 22.5431,
                                                        longitude: 114.0579 - 0.0006))
@@ -157,7 +154,6 @@ final class RoadTestCompositeTests: XCTestCase {
         XCTAssertEqual(moved.centerLongitude, 114.0579, accuracy: 1e-9)
         XCTAssertEqual(moved.latitudeDelta, testCamera.latitudeDelta, "重定位保持固定跨度")
         XCTAssertEqual(moved.longitudeDelta, testCamera.longitudeDelta)
-        // 自定义边距
         XCTAssertFalse(RoadTestMapFollow.shouldRecenter(camera: testCamera,
                                                         latitude: 22.5431 + 0.0007,
                                                         longitude: 114.0579,
@@ -173,7 +169,6 @@ final class RoadTestCompositeTests: XCTestCase {
         let lonRange = points.map(\.longitude).max()! - points.map(\.longitude).min()!
         XCTAssertGreaterThanOrEqual(span.latitudeDelta, latRange)
         XCTAssertGreaterThanOrEqual(span.longitudeDelta, lonRange)
-        // 面板纵横比 426/720
         let centerLat = points.map(\.latitude).reduce(0, +) / Double(points.count)
         let lonScale = cos(centerLat * .pi / 180)
         let aspect = Double(RoadTestCompositeLayout.mapWidth / RoadTestCompositeLayout.canvasHeight)
@@ -185,7 +180,6 @@ final class RoadTestCompositeTests: XCTestCase {
         XCTAssertEqual(camera.latitudeDelta, span.latitudeDelta)
         XCTAssertNil(RoadTestMapFollow.fixedSpan(for: TelemetryGPSTrack(points: [])))
         XCTAssertNil(RoadTestMapFollow.initialCamera(for: TelemetryGPSTrack(points: [])))
-        // 极短轨迹仍保持最小跨度
         let tiny = TelemetryGPSTrack(points: [.init(t: 0, latitude: 22.5, longitude: 114.0),
                                               .init(t: 1, latitude: 22.5, longitude: 114.0)])
         let tinySpan = try! XCTUnwrap(RoadTestMapFollow.fixedSpan(for: tiny))
@@ -211,7 +205,6 @@ final class RoadTestCompositeTests: XCTestCase {
             camera = next
         }
         XCTAssertGreaterThan(recenters, 0, "长轨迹应触发相机重定位")
-        // 合成轨迹向东移动 0.000432°，lonDelta 约 0.0015 -> 至少重定位一次
     }
 
     func testCameraCacheKeyAndPanelProjection() {
@@ -223,7 +216,6 @@ final class RoadTestCompositeTests: XCTestCase {
                                                   camera: camera, panelSize: panel)
         XCTAssertEqual(center.x, 213, accuracy: 0.001)
         XCTAssertEqual(center.y, 360, accuracy: 0.001)
-        // 北（纬度增大）在面板上方（y 更小）；东（经度增大）在右侧
         let north = RoadTestMapFollow.panelPoint(latitude: 22.5005, longitude: 114.0,
                                                  camera: camera, panelSize: panel)
         XCTAssertLessThan(north.y, center.y)
@@ -232,7 +224,6 @@ final class RoadTestCompositeTests: XCTestCase {
                                                 camera: camera, panelSize: panel)
         XCTAssertGreaterThan(east.x, center.x)
         XCTAssertEqual(east.x, 319.5, accuracy: 0.001)
-        // 平移相机后同一坐标反向移动
         let shifted = RoadTestMapCamera(centerLatitude: 22.5, centerLongitude: 114.0005,
                                         latitudeDelta: 0.002, longitudeDelta: 0.002)
         let reprojected = RoadTestMapFollow.panelPoint(latitude: 22.5, longitude: 114.0005,
@@ -252,13 +243,10 @@ final class RoadTestCompositeTests: XCTestCase {
         XCTAssertEqual(overlay.batteryText, "86%")
         XCTAssertEqual(overlay.progressText, "12.4 / 24.0 s")
 
-        // 档位回退：无字符串标签时用 gearCode
         let codeOnly = TelemetrySample(t: 1, gearCode: 5)
         XCTAssertEqual(RoadTestOverlayFormatter.gearText(sample: codeOnly), "X1")
-        // 字符串标签优先且大写
         let labeled = TelemetrySample(t: 1, gear: "x2", gearCode: 3)
         XCTAssertEqual(RoadTestOverlayFormatter.gearText(sample: labeled), "X2")
-        // 缺失值
         XCTAssertEqual(RoadTestOverlayFormatter.speedText(nil), "-- km/h")
         XCTAssertEqual(RoadTestOverlayFormatter.speedText(.nan), "-- km/h")
         XCTAssertEqual(RoadTestOverlayFormatter.gearText(sample: nil), "-")
@@ -271,7 +259,6 @@ final class RoadTestCompositeTests: XCTestCase {
         XCTAssertEqual(RoadTestOverlayFormatter.elapsedText(-3), "0:00.0")
         XCTAssertEqual(RoadTestOverlayFormatter.elapsedText(.nan), "0:00.0")
 
-        // 合成录制中段采样（t=9s：巡航段 f=1/6，电量 85.6 - 0.05 = 85.55 → 86%）
         let recording = SyntheticTelemetryRecording.make()
         let plan = try! RoadTestVideoPlan(recording: recording, fps: 60)
         let midSample = plan.sample(in: recording, forFrame: 9 * 60)
@@ -298,13 +285,11 @@ final class RoadTestCompositeTests: XCTestCase {
         XCTAssertTrue(plan.isDataPageFrame(120))
         XCTAssertTrue(plan.isDataPageFrame(359))
         XCTAssertFalse(plan.isDataPageFrame(360))
-        // 录制时间在数据页钳制到录制末尾，总时间轴继续前进。
         XCTAssertEqual(plan.time(forFrame: 300), 119.0 / 60.0, accuracy: 0.001)
         XCTAssertEqual(plan.totalTime(forFrame: 300), 5.0, accuracy: 0.001)
         XCTAssertEqual(plan.presentationTime(forFrame: 120), CMTime(value: 120, timescale: 60))
         XCTAssertEqual(plan.progress(forFrame: 180), 0.5, accuracy: 0.0001)
 
-        // 未启用时行为与旧版一致。
         let plain = try! RoadTestVideoPlan(duration: 2.0, fps: 60)
         XCTAssertFalse(plain.includeDataPage)
         XCTAssertEqual(plain.dataPageFrameCount, 0)
@@ -321,7 +306,6 @@ final class RoadTestCompositeTests: XCTestCase {
         XCTAssertEqual(plan.dataPageFrameCount, 60)
         XCTAssertEqual(plan.frameCount, 780)
         XCTAssertEqual(plan.duration, 26, accuracy: 0.001)
-        // 数据页帧采样停留在录制最后一帧。
         let tailSample = plan.sample(in: recording, forFrame: 750)
         XCTAssertEqual(tailSample?.t ?? -1, 719.0 / 30.0, accuracy: 0.001, "钳制到最后一帧录制时间")
         XCTAssertEqual(tailSample?.gear, "P")

@@ -39,8 +39,7 @@ struct ReplayMapView: UIViewRepresentable {
                 map.addOverlay(polyline)
                 lastPointCount = points.count
                 if !didFit {
-                    // Fit the whole route via its bounding rect with padding
-                    // instead of only the first/last point midpoint.
+                    // Fit the whole route via its bounding rect with padding instead of only the first/last point midpoint.
                     let rect = polyline.boundingMapRect
                     if !rect.isNull, !rect.isEmpty, rect.size.width.isFinite, rect.size.height.isFinite {
                         let padded = rect.insetBy(dx: -max(rect.size.width * 0.15, 60),

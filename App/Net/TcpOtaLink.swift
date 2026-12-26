@@ -18,8 +18,7 @@ final class TcpOtaLink: OtaLink {
 
     func write(_ bytes: [UInt8]) throws {
         pending.append(contentsOf: bytes)
-        // Keep the pipe busy during a 4 MB flash: one send per 32 KB is much
-        // cheaper than one send per 137-byte frame.
+        // Keep the pipe busy during a 4 MB flash: one send per 32 KB is much cheaper than one send per 137-byte frame.
         if pending.count >= 32768 {
             try flush()
         }

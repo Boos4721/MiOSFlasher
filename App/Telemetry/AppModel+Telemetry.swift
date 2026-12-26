@@ -6,8 +6,7 @@ extension AppModel {
 
     // MARK: - Recording session (BLE read-only)
 
-    /// Start a read-only telemetry recording against the currently authenticated vehicle.
-    /// `sessionStart` is the shared zero for telemetry `t` and GPS `t`.
+    /// Start a read-only telemetry recording against the currently authenticated vehicle.`sessionStart` is the shared…
     func startTelemetryRecording(sessionStart: Date = Date()) {
         guard authenticated else {
             telemetryNotice = "请先连接并认证车辆后再开始录制（录制全程只读，不会写入任何寄存器）。"
@@ -86,8 +85,7 @@ extension AppModel {
         log("副仪表已关闭")
     }
 
-    /// Wire pipeline checkpoints/auto-stop to the recording store. Checkpoints
-    /// reuse the session id so they overwrite the same file.
+    /// Wire pipeline checkpoints/auto-stop to the recording store.
     private func configureTelemetryPipelineHandlers() {
         telemetryPipeline.checkpointHandler = { [weak self] recording in
             guard let self else { return }

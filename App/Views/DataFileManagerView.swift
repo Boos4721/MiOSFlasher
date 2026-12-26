@@ -1,9 +1,7 @@
 import SwiftUI
 import MiOSFlasherCore
 
-/// /data 文件管理器（build59）：从主题页 /data 容量卡进入，
-/// 浏览 /data 与 /data/mios（FS_LIST 分页由 Core 完成）、进子目录/返回上级、
-/// 删除文件（二次确认 + 保护名单，见 Core `DataFilePolicy`）。
+/// /data 文件管理器（build59）：从主题页 /data 容量卡进入，浏览 /data 与 /data/mios（FS_LIST 分页由 Core 完成）、进子目录/返回上级、删除文件（二次确认 + 保护名单，见…
 struct DataFileManagerView: View {
     @EnvironmentObject private var model: AppModel
     @Environment(\.dismiss) private var dismiss

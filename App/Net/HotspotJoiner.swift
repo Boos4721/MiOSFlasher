@@ -4,19 +4,6 @@ import UIKit
 import MiOSFlasherCore
 
 /// 一键加入车机 Wi-Fi 热点，并**实测**是否真的连上。
-///
-/// iOS 没有公开 API 能直接切换 Wi-Fi，唯一的公开途径是 `NEHotspotConfigurationManager`，
-/// 它要求**最终安装包的签名**里带 `com.apple.developer.networking.HotspotConfiguration`
-/// entitlement。本 App 的包由使用者自行重签，entitlement 未必存在，所以做了兜底：
-/// 自动复制密码并回调 fallback（App 显示 SSID/密码与「打开 Wi-Fi 设置」按钮），
-/// 同时在后台做有界轮询，检测到用户手动连上后继续验证 TCP 并完成流程。
-///
-/// 两个坑：
-/// 1. `apply` 返回「已在这个网络上」(错误码 13) **不等于手机真的连上了**——iOS 只要在
-///    已知网络列表里见过这个 SSID 就会直接返回 13，什么都不做。13 之后必须实测，
-///    不通就删掉旧配置重新申请，强制真正加入。
-/// 2. `apply` 成功返回时 iOS 往往**还没完成关联 + DHCP**，立刻探测必报 ENETUNREACH。
-///    所以先轮询 en0 是否真的拿到车机网段的地址（真连上才有 IP），再测 TCP 端口。
 final class HotspotJoiner: @unchecked Sendable {
 
     struct Outcome {
@@ -64,7 +51,6 @@ final class HotspotJoiner: @unchecked Sendable {
     }
 
     /// joined == true 表示手机确实在车机热点上（TCP 实测可达）。
-    /// 回调保证在主线程。
     func join(ssid: String, password: String, host: String, port: Int,
               completion: @escaping (Outcome) -> Void) {
         let name = ssid.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -96,7 +82,6 @@ final class HotspotJoiner: @unchecked Sendable {
             guard let self, !self.cancelled else { return }
             guard let error = error else {
                 self.emit("系统已接受加入请求，正在等待 Wi-Fi 关联与地址分配...")
-                // 系统接受了加入请求，但关联 + DHCP 要几秒，先等 Wi-Fi 真正起来。
                 self.startPolling(ssid: name, host: trimmedHost, port: port, timeout: 25) { result in
                     self.handleInitialResult(result, ssid: name, password: password,
                                              host: trimmedHost, port: port, completion: completion)
@@ -105,7 +90,6 @@ final class HotspotJoiner: @unchecked Sendable {
             }
 
             if HotspotJoiner.isAlreadyAssociated(error) {
-                // 13：可能真连着，也可能只是“记得这个 SSID”。等 Wi-Fi 起来再实测。
                 self.emit("系统提示已记录该热点，正在确认 Wi-Fi 地址和 OTA 端口...")
                 self.startPolling(ssid: name, host: trimmedHost, port: port, timeout: 6) { result in
                     switch result {
@@ -118,7 +102,6 @@ final class HotspotJoiner: @unchecked Sendable {
                             self.reapply(ssid: name, password: password, host: trimmedHost, port: port,
                                          completion: completion)
                         } else {
-                            // 已有关联地址但端口不通：进入兜底并继续验证，避免误删 Wi-Fi 重连。
                             self.handleInitialResult(result, ssid: name, password: password,
                                                      host: trimmedHost, port: port, completion: completion)
                         }
@@ -192,8 +175,7 @@ final class HotspotJoiner: @unchecked Sendable {
         }
     }
 
-    /// 自动加入失败后的统一兜底：复制密码 → 通知 App 展示 SSID/密码/打开设置按钮 →
-    /// 有界轮询检测用户手动连接，连上后继续验证 TCP 并完成流程。
+    /// 自动加入失败后的统一兜底：复制密码 → 通知 App 展示 SSID/密码/打开设置按钮 →有界轮询检测用户手动连接，连上后继续验证 TCP 并完成流程。
     private func enterFallback(ssid: String, password: String, host: String, port: Int,
                                classification: HotspotJoinClassification, reason: String,
                                completion: @escaping (Outcome) -> Void) {
@@ -288,8 +270,7 @@ final class HotspotJoiner: @unchecked Sendable {
         }
     }
 
-    /// fallback 状态下的有界轮询：持续检测手动连接，发现同网段地址后验证 TCP；
-    /// 在 deadline 内成功则回调 connected，否则回调失败分类。
+    /// fallback 状态下的有界轮询：持续检测手动连接，发现同网段地址后验证 TCP；在 deadline 内成功则回调 connected，否则回调失败分类。
     private func startManualPolling(ssid: String, host: String, port: Int, timeout: TimeInterval,
                                     fallbackClassification: HotspotJoinClassification,
                                     completion: @escaping (LinkResult) -> Void) {
@@ -411,7 +392,6 @@ final class HotspotJoiner: @unchecked Sendable {
 
     private static func apply(ssid: String, password: String, completion: @escaping (Error?) -> Void) {
         let config = NEHotspotConfiguration(ssid: ssid, passphrase: password, isWEP: false)
-        // joinOnce = false：把热点记进系统已知网络，切到后台也不掉线，刷机期间更稳。
         config.joinOnce = false
         let once = ApplyOnce()
         let finish: (Error?) -> Void = { error in
@@ -419,7 +399,6 @@ final class HotspotJoiner: @unchecked Sendable {
             DispatchQueue.main.async { completion(error) }
         }
         NEHotspotConfigurationManager.shared.apply(config, completionHandler: finish)
-        // 系统回调丢失时兜底，避免 AppModel.wifiBusy 永久卡在 true。
         DispatchQueue.main.asyncAfter(deadline: .now() + applyTimeout) {
             finish(NSError(domain: applyTimeoutDomain,
                            code: 1,
@@ -439,7 +418,6 @@ final class HotspotJoiner: @unchecked Sendable {
         }
     }
 
-    // NEHotspotConfigurationErrorDomain 的错误码（避免直接引用枚举 case，兼容各 SDK 版本）。
     private static func isAlreadyAssociated(_ error: Error) -> Bool {
         let ns = error as NSError
         return ns.domain == HotspotJoinClassifier.hotspotErrorDomain && ns.code == 13
@@ -464,7 +442,6 @@ final class HotspotJoiner: @unchecked Sendable {
     }
 
     static func openWifiSettings() {
-        // App-Prefs 是私有 scheme，能直达无线局域网页；打不开时退回 App 自己的设置页。
         guard let prefs = URL(string: "App-Prefs:root=WIFI") else { return }
         UIApplication.shared.open(prefs, options: [:]) { success in
             if !success { openAppSettings() }

@@ -2,7 +2,6 @@ import SwiftUI
 import MiOSFlasherCore
 
 /// 只读车况页（build47）：连接、版本、电量、里程、档位与当前主题汇总。
-/// 只读取车辆状态，不写入任何寄存器；未应答字段显示「未读取」。
 struct VehicleStatusView: View {
     @EnvironmentObject private var model: AppModel
     @Environment(\.dismiss) private var dismiss
@@ -62,7 +61,6 @@ struct VehicleStatusView: View {
             }
             .onAppear {
                 #if DEBUG
-                // 截图用：MIOS_UI_DEMO_VEHICLE_ANCHOR=battery/history 时滚到对应分区。
                 if let anchor = ProcessInfo.processInfo.environment["MIOS_UI_DEMO_VEHICLE_ANCHOR"], !anchor.isEmpty {
                     DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
                         withAnimation(.none) { proxy.scrollTo(anchor, anchor: .top) }
@@ -330,7 +328,6 @@ struct VehicleStatusView: View {
 
     private func timeText(_ date: Date) -> String {
         let formatter = DateFormatter()
-        // 缓存快照可能是昨天捕获的，跨天时带上日期，避免误读为今天。
         formatter.dateFormat = Calendar.current.isDateInToday(date) ? "HH:mm:ss" : "MM-dd HH:mm"
         return formatter.string(from: date)
     }

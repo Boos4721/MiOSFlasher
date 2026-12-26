@@ -1,10 +1,8 @@
 import Foundation
 
-/// Port of the Android `NinebotEncryption2` link-layer cipher used by the
-/// TFT dashboard (protocol id 62, board 35).
+/// Port of the Android `NinebotEncryption2` link-layer cipher used by the TFT dashboard (protocol id 62, board 35…
 public final class NinebotEncryption2 {
-    /// Constant baked into the Android APK; mixes the BLE local name into the
-    /// fallback (pre-pairing) password.
+    /// Constant baked into the Android APK; mixes the BLE local name into the fallback (pre-pairing) password.
     private static let apkConstant: [UInt8] = Hex.decode("97CFB802844143DE56002B3B34780A5D")
 
     private let fallbackPassword: [UInt8]
@@ -29,7 +27,6 @@ public final class NinebotEncryption2 {
         initialMask = AES128(key: key).encrypt(NinebotEncryption2.apkConstant)
     }
 
-    public var hasSession: Bool { sessionKey != nil && authParameter != nil }
 
     public func establish(password16: [UInt8], auth16: [UInt8]) throws {
         guard password16.count == 16 else { throw NinebotError.crypto("password must be 16 bytes") }

@@ -19,8 +19,7 @@ final class RoadTestAnalyticsTests: XCTestCase {
     // MARK: - Summary basics
 
     func testSummaryComputesDistanceSpeedAndBatteryFromRealSamples() {
-        // 10 s, 1 Hz: speed ramps 0 -> 36 km/h, battery 90 -> 88,
-        // odometer advances exactly 0.05 km (18 km/h average over 10 s).
+        // 10 s, 1 Hz: speed ramps 0 -> 36 km/h, battery 90 -> 88,odometer advances exactly 0.05 km (18 km/h average over…
         var samples: [TelemetrySample] = []
         for i in 0...10 {
             let t = Double(i)
@@ -39,7 +38,6 @@ final class RoadTestAnalyticsTests: XCTestCase {
         XCTAssertEqual(summary.distanceKm ?? -1, 0.05, accuracy: 0.0001)
         XCTAssertEqual(summary.distanceSource, .odometer)
         XCTAssertEqual(summary.maxSpeedKmh ?? -1, 36, accuracy: 0.001)
-        // Average from distance/duration: 0.05 km / 10 s = 18 km/h.
         XCTAssertEqual(summary.averageSpeedKmh ?? -1, 18, accuracy: 0.001)
         XCTAssertEqual(summary.batteryStartPercent ?? -1, 90, accuracy: 0.001)
         XCTAssertEqual(summary.batteryEndPercent ?? -1, 88, accuracy: 0.001)
@@ -71,7 +69,6 @@ final class RoadTestAnalyticsTests: XCTestCase {
         XCTAssertFalse(summary.hasSpeedData)
         XCTAssertFalse(summary.hasBatteryData)
         XCTAssertFalse(summary.hasDistance)
-        // Gear time is honestly "unknown", not assigned to a real gear.
         XCTAssertEqual(summary.gearShares.count, 1)
         XCTAssertEqual(summary.gearShares.first?.gear, "未知")
         XCTAssertEqual(summary.gearShares.first?.fraction ?? -1, 1, accuracy: 0.001)
@@ -80,7 +77,6 @@ final class RoadTestAnalyticsTests: XCTestCase {
     }
 
     func testBatteryChargingSegmentsAreSeparatedFromConsumption() {
-        // Discharge 90 -> 88, then charge 88 -> 95: consumed 2, charged 7, net +5.
         let samples = [
             TelemetrySample(t: 0, batteryPercent: 90),
             TelemetrySample(t: 1, batteryPercent: 89),
@@ -114,7 +110,6 @@ final class RoadTestAnalyticsTests: XCTestCase {
     // MARK: - Distance sources
 
     func testDistanceFallsBackToGPSThenSpeedIntegration() {
-        // GPS: 0.01° latitude over 100 s ≈ 1.112 km, sampled every 10 s.
         let track = TelemetryGPSTrack(points: (0...10).map {
             .init(t: Double($0 * 10), latitude: 22.5 + Double($0) * 0.001, longitude: 114.0)
         })
@@ -124,7 +119,6 @@ final class RoadTestAnalyticsTests: XCTestCase {
         XCTAssertEqual(gpsSummary.distanceSource, .gps)
         XCTAssertEqual(gpsSummary.distanceKm ?? -1, 1.112, accuracy: 0.01)
 
-        // Speed integration: constant 36 km/h for 100 s = 1.0 km.
         var samples: [TelemetrySample] = []
         for i in 0...10 { samples.append(TelemetrySample(t: Double(i * 10), speedKmh: 36)) }
         let speedSummary = RoadTestAnalytics.summary(for: recording(samples: samples, duration: 100, interval: 10))
@@ -157,14 +151,12 @@ final class RoadTestAnalyticsTests: XCTestCase {
             TelemetrySample(t: 4, gear: "D", gearCode: 3),
             TelemetrySample(t: 10, gear: "D", gearCode: 3)
         ]
-        // interval 1 s -> gap threshold 5 s: the 4->10 segment is a gap -> unknown.
         let summary = RoadTestAnalytics.summary(for: recording(samples: samples, duration: 10))
         let byGear = Dictionary(uniqueKeysWithValues: summary.gearShares.map { ($0.gear, $0) })
         XCTAssertEqual(byGear["E"]?.seconds ?? -1, 4, accuracy: 0.001)
         XCTAssertEqual(byGear["未知"]?.seconds ?? -1, 6, accuracy: 0.001)
         XCTAssertNil(byGear["D"], "the D sample starts a gap segment, counted as unknown")
         XCTAssertEqual(summary.gearShares.map(\.fraction).reduce(0, +), 1, accuracy: 0.001)
-        // Canonical order: E before unknown.
         XCTAssertEqual(summary.gearShares.map(\.gear), ["E", "未知"])
     }
 
@@ -200,7 +192,6 @@ final class RoadTestAnalyticsTests: XCTestCase {
         XCTAssertEqual(points[2].y, 0, accuracy: 0.001, "value 100 sits at chart top")
         XCTAssertTrue(RoadTestChartGeometry.normalizedPoints(series: [], duration: 10).isEmpty)
         XCTAssertTrue(RoadTestChartGeometry.normalizedPoints(series: series, duration: 0).isEmpty)
-        // Flat series does not divide by zero.
         let flat = RoadTestChartGeometry.normalizedPoints(
             series: [RoadTestSeriesPoint(t: 0, value: 42), RoadTestSeriesPoint(t: 1, value: 42)],
             duration: 1)
@@ -228,7 +219,6 @@ final class RoadTestAnalyticsTests: XCTestCase {
         XCTAssertEqual(comparisons[0].distanceDeltaKm ?? 0, 0.1, accuracy: 0.001)
         XCTAssertEqual(comparisons[0].maxSpeedDeltaKmh ?? 0, 20, accuracy: 0.001)
         XCTAssertEqual(comparisons[0].averageSpeedDeltaKmh ?? 0, 20, accuracy: 0.001, "平均速按速度采样时间加权（50-30）")
-        // newer: 2% / 0.2 km = 10 %/km; older: 1% / 0.1 km = 10 %/km -> delta 0.
         XCTAssertEqual(comparisons[0].consumptionDeltaPercentPerKm ?? -1, 0, accuracy: 0.001)
         XCTAssertNil(comparisons[1].distanceDeltaKm)
     }

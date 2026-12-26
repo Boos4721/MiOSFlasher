@@ -57,20 +57,15 @@ final class BackgroundLocationPolicyTests: XCTestCase {
     // MARK: - Escalation walk (toggle on, grants arrive step by step)
 
     func testEscalationWalkReachesBackgroundUpdatesOnlyAtAlways() {
-        // notDetermined -> prompt when-in-use
         XCTAssertTrue(decide(.notDetermined, true).requestWhenInUse)
-        // granted when-in-use -> escalate, background still off
         let escalated = decide(.whenInUse, true)
         XCTAssertTrue(escalated.requestAlways)
         XCTAssertFalse(escalated.allowsBackgroundUpdates)
-        // granted always -> background updates on, no further prompts
         let granted = decide(.always, true)
         XCTAssertTrue(granted.allowsBackgroundUpdates)
         XCTAssertFalse(granted.requestWhenInUse)
         XCTAssertFalse(granted.requestAlways)
-        // user later downgrades to when-in-use in Settings -> background off
         XCTAssertFalse(decide(.whenInUse, true).allowsBackgroundUpdates)
-        // user revokes entirely -> background off, no prompt loop
         let revoked = decide(.deniedOrRestricted, true)
         XCTAssertFalse(revoked.allowsBackgroundUpdates)
         XCTAssertFalse(revoked.requestWhenInUse)

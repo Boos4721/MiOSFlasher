@@ -1,7 +1,6 @@
 import Foundation
 
-/// Very small read-only ZIP reader: enough to walk the central directory of the
-/// firmware OTA container and pull individual entries out (stored or deflated).
+/// Very small read-only ZIP reader: enough to walk the central directory of the firmware OTA container and pull i…
 public struct ZipArchive {
     public struct Entry {
         public let name: String
@@ -36,7 +35,6 @@ public struct ZipArchive {
     public init(_ bytes: [UInt8]) throws {
         self.bytes = bytes
         guard bytes.count > 22 else { throw Failure.notAZip }
-        // Locate End Of Central Directory (max comment length 65535).
         var eocd = -1
         let lowest = Swift.max(0, bytes.count - 22 - 65535)
         var cursor = bytes.count - 22

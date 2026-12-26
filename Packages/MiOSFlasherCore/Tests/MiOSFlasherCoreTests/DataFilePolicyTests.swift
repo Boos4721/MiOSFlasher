@@ -53,7 +53,6 @@ final class DataFilePolicyTests: XCTestCase {
                                               activeSlot: 2, usedSlots: [2])
         XCTAssertTrue(d.isForbidden)
         XCTAssertTrue(d.reason?.contains("正在使用") == true)
-        // 槽位子目录里的文件同样受保护。
         let nested = DataFilePolicy.deleteDecision(path: "/data/mios/slot_2/theme.ntm",
                                                    isDirectory: false,
                                                    activeSlot: 2, usedSlots: [2])

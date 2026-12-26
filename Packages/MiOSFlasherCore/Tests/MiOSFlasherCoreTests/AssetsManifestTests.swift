@@ -57,8 +57,7 @@ final class AssetsManifestTests: XCTestCase {
         XCTAssertTrue(manifest.firmwareTitle.contains(manifest.upstream.release))
     }
 
-    /// 防回归：App 与 Core 源码不得硬编码上游版本号字面量（如 "1.6.1"），
-    /// 版本号只能来自 assets.json / Info.plist 派生。TFT 版本 "2.5.15" 不在拦截范围。
+    /// 防回归：App 与 Core 源码不得硬编码上游版本号字面量（如 "1.6.1"），版本号只能来自 assets.json / Info.plist 派生。
     func testNoHardcodedUpstreamVersionLiteralsInSources() throws {
         let repoRoot = URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent()
@@ -72,7 +71,6 @@ final class AssetsManifestTests: XCTestCase {
             let dir = repoRoot.appendingPathComponent(root)
             guard let walker = FileManager.default.enumerator(at: dir, includingPropertiesForKeys: nil) else { continue }
             for case let url as URL in walker where url.pathExtension == "swift" {
-                // FirmwareCatalog 是降级回退版本目录数据本身，版本号即其内容，豁免。
                 if url.lastPathComponent == "FirmwareCatalog.swift" { continue }
                 let text = try String(contentsOf: url, encoding: .utf8)
                 if pattern.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)) != nil {
@@ -83,8 +81,7 @@ final class AssetsManifestTests: XCTestCase {
         XCTAssertTrue(offenders.isEmpty, "硬编码版本号字面量出现在: \(offenders.joined(separator: ", "))")
     }
 
-    /// 防回归（build34）：用户可见文案统一用「模拟器」，不得再出现旧称「模拟预览」
-    /// （与「演示视频」区分：模拟器=手动调参，演示视频=自动播放）。扫描 App/Core 源码与 README。
+    /// 防回归（build34）：用户可见文案统一用「模拟器」，不得再出现旧称「模拟预览」（与「演示视频」区分：模拟器=手动调参，演示视频=自动播放）。
     func testNoLegacySimulatorPreviewWordingInSources() throws {
         let repoRoot = URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent()

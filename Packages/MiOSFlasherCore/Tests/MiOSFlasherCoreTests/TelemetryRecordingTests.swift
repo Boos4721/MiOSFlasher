@@ -6,7 +6,6 @@ final class TelemetryRecordingTests: XCTestCase {
         let fields = Set(TelemetryRegisterTable.candidates.map(\.field))
         XCTAssertEqual(fields, Set(TelemetryRegisterCandidate.Field.allCases))
         XCTAssertFalse(TelemetryRegisterTable.candidates.isEmpty)
-        // Keys unique per board+register.
         let keys = TelemetryRegisterTable.candidates.map(\.key)
         XCTAssertEqual(Set(keys).count, keys.count)
     }
@@ -44,7 +43,6 @@ final class TelemetryRecordingTests: XCTestCase {
         XCTAssertNil(TelemetryRegisterProbe.decode(candidate: u8, bytes: []))
 
         let speed = TelemetryRegisterCandidate(field: .speedKmh, board: "DIS", boardAddress: 1, register: 1, length: 2, decode: .u16le, scale: 0.1)
-        // 420 -> 42.0 km/h little endian: A4 01
         XCTAssertEqual(TelemetryRegisterProbe.decode(candidate: speed, bytes: [0xA4, 0x01]) ?? -1, 42.0, accuracy: 0.001)
         XCTAssertNil(TelemetryRegisterProbe.decode(candidate: speed, bytes: [0xA4]))
 
@@ -105,7 +103,6 @@ final class TelemetryRecordingTests: XCTestCase {
         XCTAssertEqual(Set(result.missing), [.speedKmh, .odometerKm, .charging])
         XCTAssertEqual(result.verified.first?.rawHex, "03")
 
-        // A short first candidate falls through to the next candidate for the field.
         let fallback = [
             TelemetryRegisterCandidate(field: .speedKmh, board: "DIS", boardAddress: 1, register: 0x10, length: 2, decode: .u16le),
             TelemetryRegisterCandidate(field: .speedKmh, board: "DIS", boardAddress: 1, register: 0x20, length: 2, decode: .u16le)
@@ -117,9 +114,7 @@ final class TelemetryRecordingTests: XCTestCase {
     }
 
     func testBMSIsTheOnlyBatteryCandidate() {
-        // build46: the DIS 0x37 heuristic fallback answered 9 on a vehicle
-        // at 89% charge; battery now comes only from the evidence-based
-        // BMS/BFG register (NinebotDebug BFGRegister.charge).
+        // build46: the DIS 0x37 heuristic fallback answered 9 on a vehicle at 89% charge; battery now comes only from th…
         let battery = TelemetryRegisterTable.candidates(for: .batteryPercent)
         XCTAssertEqual(battery.count, 1)
         XCTAssertEqual(battery.first?.board, "BMS")
@@ -136,13 +131,11 @@ final class TelemetryRecordingTests: XCTestCase {
         XCTAssertEqual(verified.verified.first?.rawHex, "59")
         XCTAssertTrue(verified.missing.isEmpty)
 
-        // No BMS answer -> battery is missing, never invented from DIS.
         let noAnswer = TelemetryRegisterProbe.filter(candidates: battery,
                                                      responses: ["BMS2:batteryPercent": nil])
         XCTAssertTrue(noAnswer.verified.isEmpty)
         XCTAssertEqual(noAnswer.missing, [.batteryPercent])
 
-        // BFG sentinel 255 (no-meter/swap models) is not a percentage.
         let sentinel = TelemetryRegisterProbe.filter(candidates: battery,
                                                      responses: ["BMS2:batteryPercent": [255]])
         XCTAssertTrue(sentinel.verified.isEmpty)
@@ -161,7 +154,6 @@ final class TelemetryRecordingTests: XCTestCase {
                        [.charging, .turnLeft, .turnRight, .hazard, .beamOn])
         XCTAssertEqual(groups.filter { $0.boardAddress == 1 && $0.register == 0x44 }.count, 1,
                        "DIS 0x44 is read once per poll")
-        // Group order preserves candidate order; each (board, register, length) appears once.
         let keys = groups.map { "\($0.boardAddress):\($0.register):\($0.length)" }
         XCTAssertEqual(Set(keys).count, keys.count)
         XCTAssertEqual(groups.first?.boardAddress, 0x10, "BMS battery group comes first")
@@ -175,28 +167,22 @@ final class TelemetryRecordingTests: XCTestCase {
         XCTAssertEqual(values[.beamOn], 0)
         XCTAssertEqual(values.count, 5)
 
-        // A short payload decodes nothing for the group.
         XCTAssertTrue(TelemetryRegisterProbe.values(fromGroupBytes: [], group: shared!).isEmpty)
     }
 
     func testPollScheduleDeadlineMathAndResync() {
         let start = Date(timeIntervalSince1970: 1_000)
         var schedule = TelemetryPollSchedule(start: start, interval: 0.2)
-        // First deadline is start itself -> no sleep, advance to index 1.
         XCTAssertEqual(schedule.nextSleep(now: start), 0, accuracy: 0.0001)
         XCTAssertEqual(schedule.pollIndex, 1)
-        // On time for index 1: sleep until start + 0.2.
         XCTAssertEqual(schedule.nextSleep(now: start.addingTimeInterval(0.05)), 0.15, accuracy: 0.0001)
         XCTAssertEqual(schedule.pollIndex, 2)
-        // Index 2 deadline is start + 0.4.
         XCTAssertEqual(schedule.nextSleep(now: start.addingTimeInterval(0.2)), 0.2, accuracy: 0.0001)
         XCTAssertEqual(schedule.pollIndex, 3)
 
-        // Behind by exactly one interval does not resync.
         var behind = TelemetryPollSchedule(start: start, interval: 0.2, pollIndex: 1)
         XCTAssertEqual(behind.nextSleep(now: start.addingTimeInterval(0.4)), 0, accuracy: 0.0001)
         XCTAssertEqual(behind.pollIndex, 2)
-        // Behind by more than one interval resyncs to ceil(elapsed / interval).
         XCTAssertEqual(behind.nextSleep(now: start.addingTimeInterval(1.0)), 0, accuracy: 0.0001)
         XCTAssertEqual(behind.pollIndex, 6, "resynced to ceil(1.0 / 0.2) = 5 then advanced")
         XCTAssertEqual(behind.nextSleep(now: start.addingTimeInterval(1.05)), 0.15, accuracy: 0.0001)
@@ -250,7 +236,6 @@ final class TelemetryRecordingTests: XCTestCase {
         XCTAssertTrue(decoded.hasGPS)
         XCTAssertEqual(decoded.gpsTrack?.points.count, recording.samples.count)
 
-        // Schema rejection and empty-sample rejection.
         var wrongSchema = recording
         wrongSchema.schema = 99
         XCTAssertThrowsError(try TelemetryRecording.decodeJSON(wrongSchema.encodeJSON()))
@@ -262,19 +247,16 @@ final class TelemetryRecordingTests: XCTestCase {
     func testSyntheticRecordingHasExpectedSegments() throws {
         let recording = SyntheticTelemetryRecording.make()
         XCTAssertEqual(recording.samples.count, 121, "24s at 5 Hz inclusive")
-        // Accel segment: starts at 0 and ramps to 42.
         XCTAssertEqual(recording.samples.first?.speedKmh ?? -1, 0, accuracy: 0.001)
         let at8 = TelemetryReplayInterpolator.sample(in: recording, at: 8.0)!
         XCTAssertEqual(at8.speedKmh ?? -1, 42, accuracy: 0.5)
         XCTAssertEqual(at8.gear, "D")
-        // Turn segments
         let at15 = TelemetryReplayInterpolator.sample(in: recording, at: 15.0)!
         XCTAssertEqual(at15.turnLeft, true)
         XCTAssertEqual(at15.turnRight, false)
         let at17 = TelemetryReplayInterpolator.sample(in: recording, at: 17.0)!
         XCTAssertEqual(at17.turnRight, true)
         XCTAssertEqual(at17.beamOn, true)
-        // Charge segment
         let at24 = TelemetryReplayInterpolator.sample(in: recording, at: 24.0)!
         XCTAssertEqual(at24.gear, "P")
         XCTAssertEqual(at24.charging, true)
@@ -321,8 +303,7 @@ final class TelemetryRecordingTests: XCTestCase {
     }
 
     func testReplayStateKeepsManualDefaultsForClockOdoTripVoltage() {
-        // A sample without odo/trip/voltage/clock must leave the manual state's
-        // defaults untouched (clock 15:07, odo 23720, trip 25.5, batVoltV nil).
+        // A sample without odo/trip/voltage/clock must leave the manual state's defaults untouched (clock 15:07, odo 237…
         let manual = ThemeSimulatorState(speedKmh: 12, gear: .a, batteryPercent: 55)
         XCTAssertEqual(manual.clockHour, 15)
         XCTAssertEqual(manual.clockMinute, 7)
@@ -338,7 +319,6 @@ final class TelemetryRecordingTests: XCTestCase {
         XCTAssertEqual(mapped.tripKm, 25.5, accuracy: 0.001)
         XCTAssertNil(mapped.batVoltV)
 
-        // Recorded values do map through, clock still untouched by the pure mapper.
         let full = TelemetrySample(t: 2, voltageV: 50.4, odometerKm: 24_000.5, tripKm: 30.25)
         let fullState = TelemetryReplayInterpolator.state(from: full, base: manual)
         XCTAssertEqual(fullState.odoKm, 24_000.5, accuracy: 0.001)
@@ -378,7 +358,6 @@ final class TelemetryRecordingTests: XCTestCase {
         clock.scrub(to: 50)
         XCTAssertEqual(clock.time, 10, accuracy: 0.001)
 
-        // Zero / negative duration stops playback instead of spinning.
         var zero = TelemetryReplayClock(duration: 0, isPlaying: true)
         XCTAssertFalse(zero.tick(dt: 1))
         XCTAssertFalse(zero.isPlaying)
@@ -388,7 +367,6 @@ final class TelemetryRecordingTests: XCTestCase {
     }
 
     func testGapInterpolationHoldsSampleAForTelemetryAndGPS() {
-        // sampleInterval 0.2 -> gap threshold max(2.0, 1.0) = 2.0 s.
         let recording = TelemetryRecording(name: "gap", sampleIntervalSeconds: 0.2, samples: [
             TelemetrySample(t: 0, speedKmh: 10, gear: "D", gearCode: 3, batteryPercent: 80, voltageV: 48, odometerKm: 100),
             TelemetrySample(t: 10, speedKmh: 100, gear: "X1", gearCode: 5, batteryPercent: 50, voltageV: 60, odometerKm: 120)
@@ -402,7 +380,6 @@ final class TelemetryRecordingTests: XCTestCase {
         XCTAssertEqual(held.voltageV ?? -1, 48, accuracy: 0.001)
         XCTAssertEqual(held.odometerKm ?? -1, 100, accuracy: 0.001)
 
-        // Gap threshold scales with sample interval: 0.5 s -> max(2.0, 2.5) = 2.5 s.
         let scaled = TelemetryRecording(name: "scaled", sampleIntervalSeconds: 0.5, samples: [
             TelemetrySample(t: 0, speedKmh: 10),
             TelemetrySample(t: 2.6, speedKmh: 20)
@@ -414,7 +391,6 @@ final class TelemetryRecordingTests: XCTestCase {
         ])
         XCTAssertEqual(TelemetryReplayInterpolator.sample(in: shortGap, at: 1.2)?.speedKmh ?? -1, 15, accuracy: 0.001)
 
-        // GPS gap > 10 s holds the last position instead of interpolating.
         let track = TelemetryGPSTrack(points: [
             .init(t: 0, latitude: 1, longitude: 2),
             .init(t: 20, latitude: 11, longitude: 12)
@@ -488,12 +464,10 @@ final class TelemetryRecordingTests: XCTestCase {
             XCTAssertEqual(state.batVoltV ?? -1, 48.2, accuracy: 0.001)
         }
 
-        // Legacy string gear labels still parse (N -> A, R -> R, C/F included).
         XCTAssertEqual(TelemetryReplayInterpolator.parseGear("N"), .a)
         XCTAssertEqual(TelemetryReplayInterpolator.parseGear("R"), .r)
         XCTAssertEqual(TelemetryReplayInterpolator.parseGear("C"), .c)
         XCTAssertEqual(TelemetryReplayInterpolator.parseGear("F"), .f)
-        // gearCode wins over a conflicting legacy string.
         let coded = TelemetryReplayInterpolator.state(from: TelemetrySample(t: 0, gear: "P", gearCode: 4))
         XCTAssertEqual(coded.gear, .s)
         let legacy = TelemetryReplayInterpolator.state(from: TelemetrySample(t: 0, gear: "C"))
@@ -533,7 +507,6 @@ final class TelemetryRecordingTests: XCTestCase {
         XCTAssertEqual(changed[2].afterHex, "0500")
         XCTAssertEqual(changed.count, 3, "unchanged and unreadable registers are not reported")
 
-        // ScanResult overload delegates to readings.
         let resultChanged = TelemetryDiscoveryScan.changedRegisters(
             baseline: TelemetryDiscoveryScan.ScanResult(readings: baseline, skippedBoards: ["TFT"]),
             second: TelemetryDiscoveryScan.ScanResult(readings: second)

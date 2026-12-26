@@ -1,16 +1,6 @@
 import Foundation
 
-/// Pure decision logic for the GPS track recorder's authorization handling.
-///
-/// The recorder maps `CLAuthorizationStatus` onto `Authorization` and applies
-/// the returned `Decision` verbatim. Keeping the decision pure lets every
-/// authorization state be unit-tested without CoreLocation.
-///
-/// Crash background: setting `CLLocationManager.allowsBackgroundLocationUpdates`
-/// to `true` requires the `location` entry in `UIBackgroundModes`; without it
-/// iOS throws `NSInternalInconsistencyException`. The policy therefore only
-/// enables background updates under `.always`, and the app's Info.plist
-/// declares the `location` background mode.
+/// Pure decision logic for the GPS track recorder's authorization handling.The recorder maps `CLAuthorizationStat…
 public enum BackgroundLocationPolicy {
     public enum Authorization: Equatable {
         case notDetermined
@@ -45,16 +35,13 @@ public enum BackgroundLocationPolicy {
         }
         switch authorization {
         case .notDetermined:
-            // Ask for when-in-use first; iOS only escalates to "always"
-            // after that grant, at which point the recorder re-applies
-            // this policy and requests the escalation.
+            // Ask for when-in-use first; iOS only escalates to "always"after that grant, at which point the recorder re-appl…
             return Decision(requestWhenInUse: true,
                             requestAlways: false,
                             allowsBackgroundUpdates: false,
                             showsBackgroundIndicator: false)
         case .deniedOrRestricted:
-            // Never prompt again from here; the UI surfaces the
-            // "allow in Settings" hint and recording stays foreground-off.
+            // Never prompt again from here; the UI surfaces the"allow in Settings" hint and recording stays foreground-off.
             return Decision(requestWhenInUse: false,
                             requestAlways: false,
                             allowsBackgroundUpdates: false,

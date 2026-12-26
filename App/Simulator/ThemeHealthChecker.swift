@@ -2,8 +2,7 @@ import Foundation
 import UIKit
 import MiOSFlasherCore
 
-/// F5 主题体检执行器：用离线 WKWebView VM 逐个向量跑矩阵、抓帧、统计、
-/// 生成报告。全部判定是警告，不会修改主题或阻止导入/刷写。
+/// F5 主题体检执行器：用离线 WKWebView VM 逐个向量跑矩阵、抓帧、统计、生成报告。
 @MainActor
 final class ThemeHealthChecker: ObservableObject {
     @Published private(set) var running = false

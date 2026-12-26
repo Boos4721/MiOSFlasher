@@ -233,8 +233,7 @@ final class AppModel: ObservableObject {
     @Published var wifiInfo: TftWifiInfo?
     @Published var tftIP = "" {
         didSet {
-            // 手动改 IP 后旧车目录/容量//data 条目全部失效（build61），
-            // 防拿旧车统计在新 IP 上执行删除/清理。
+            // 手动改 IP 后旧车目录/容量//data 条目全部失效（build61），防拿旧车统计在新 IP 上执行删除/清理。
             guard oldValue != tftIP else { return }
             catalog = nil
             dataStat = nil
@@ -418,8 +417,7 @@ final class AppModel: ObservableObject {
     @Published var appUpdateState: AppUpdateState = .idle
     /// 远程公告文案（update.json announcement 热更新，缓存跨启动）；nil 用内置兜底。
     @Published var remoteAnnouncement: String?
-    /// 热更新配置（build70）：启动弹窗/市场域名/投稿开关/市场横幅，
-    /// 启动读缓存同步生效，后台拉 /config.json 更新。
+    /// 热更新配置（build70）：启动弹窗/市场域名/投稿开关/市场横幅，启动读缓存同步生效，后台拉 /config.json 更新。
     @Published var remoteConfig: RemoteAppConfig = RemoteConfigStore.cached()
     @Published var appUpdatePrompt: AppUpdatePromptRequest?
     @Published var appUpdateDownload: AppUpdateDownloadState = .idle
@@ -511,11 +509,7 @@ final class AppModel: ObservableObject {
     nonisolated static var hasBundledStock: Bool {
         bundledAssetsManifest?.rollbackAsset != nil && bundledURL(stockAsset.resourceName, "bin") != nil
     }
-    /// 随 App 内置的自制主题清单（builtin-themes/builtin-themes.json），
-    /// 与上游 assets.json 分开维护：上游清单管固件与上游主题，本清单管自制内置主题。
-    /// 清单同时记录内置版本、SHA-256 与 CRC32，供主题卡显示与发布一致性测试使用。
-    /// 内置主题 URL（上游小米澎湃 OS/EVA/BMW/KTM，随固件资源内置；小米置顶）。
-    /// 简约等社区主题不再随包内置，改从主题市场下载（build44）。
+    /// 随 App 内置的自制主题清单（builtin-themes/builtin-themes.json），与上游 assets.json 分开维护：上游清单管固件与上游主题，本清单管自制内置主题。
     nonisolated static func effectiveBuiltinThemeURL(for theme: BuiltinTheme) -> URL? {
         bundledURL(theme.rawValue, "ntm")
     }
@@ -573,7 +567,6 @@ final class AppModel: ObservableObject {
         flashGuardObserver.onBatteryLevel = { [weak self] percent in
             self?.handleBatteryLevel(percent)
         }
-        // Evaluate the current battery state right away (simulators report -1).
         handleBatteryLevel(flashGuardObserver.currentBatteryPercent)
         session.start()
         savedKeyCount = keyStore.count()
@@ -683,11 +676,8 @@ final class AppModel: ObservableObject {
         return "build \(version)"
     }
 
-    var appBuildNumber: Int { AppModel.appBuild }
 
     /// 扫描 App 自己的 Documents（含 Inbox）目录，列出可直接导入的 .bin / .ntm。
-    /// Info.plist 里 UIFileSharingEnabled = true，所以用户可以在
-    /// 「文件 → 我的 iPhone → MIOS Flasher」里放文件，这条路不依赖系统选择器。
     func refreshLocalFiles() {
         Task {
             let found = await Task.detached(priority: .utility) {
@@ -736,9 +726,7 @@ final class AppModel: ObservableObject {
         }
     }
 
-    /// build62 删除本机文件（Documents/Inbox 内的 .bin/.ntm）：此前 bin
-    /// 列表只有导入入口、无删除入口。路径必须落在 App Documents 内，
-    /// 防止误删沙盒外文件；删掉当前已载入固件/主题时同步清载入状态。
+    /// build62 删除本机文件（Documents/Inbox 内的 .bin/.ntm）：此前 bin列表只有导入入口、无删除入口。
     func deleteLocalFile(_ file: LocalFile) {
         guard !flashing, !themeBusy else {
             notice = "刷机/主题传输进行中，不能删除本机文件"
@@ -787,8 +775,7 @@ final class AppModel: ObservableObject {
         }
     }
 
-    /// build62 重命名本机文件（管理本地固件/主题）：保留扩展名，
-    /// 禁止路径分隔符与重名；已载入文件同步更新名称/路径标记。
+    /// build62 重命名本机文件（管理本地固件/主题）：保留扩展名，禁止路径分隔符与重名；已载入文件同步更新名称/路径标记。
     func renameLocalFile(_ file: LocalFile, to newBaseName: String) {
         guard !flashing, !themeBusy else {
             notice = "刷机/主题传输进行中，不能重命名本机文件"
@@ -1029,8 +1016,7 @@ final class AppModel: ObservableObject {
                               validation: validation)
     }
 
-    /// 后台执行：选择器/分享/AirDrop 传入的 .ntm 复制进 Documents（重名加时间戳后缀）；
-    /// 已在 Documents/Inbox 里的文件原地载入，不重复复制。
+    /// 后台执行：选择器/分享/AirDrop 传入的 .ntm 复制进 Documents（重名加时间戳后缀）；已在 Documents/Inbox 里的文件原地载入，不重复复制。
     nonisolated private static func importThemeFile(from url: URL) -> ThemeImportOutcome {
         let originalName = url.lastPathComponent
         let isNtm = url.pathExtension.lowercased() == "ntm"
@@ -1343,9 +1329,7 @@ final class AppModel: ObservableObject {
         }
     }
 
-    /// Pushes the current flash/theme progress to the Live Activity
-    /// (Dynamic Island / Lock Screen, build54). No-op when no guarded
-    /// operation is running; the controller throttles updates.
+    /// Pushes the current flash/theme progress to the Live Activity (Dynamic Island / Lock Screen, build54).
     private func syncLiveActivity() {
         guard let operation = flashGuardActive else { return }
         switch operation {
@@ -1358,12 +1342,7 @@ final class AppModel: ObservableObject {
         }
     }
 
-    /// Computes a guard warning for the current battery state (used by demo hooks).
-    func evaluateFlashGuardBattery(_ percent: Double) {
-        handleBatteryLevel(percent)
-    }
-
-    /// Clears the post-return resume banner once the user has acknowledged it.
+    /// Clears the post-return resume banner once acknowledged.
     func acknowledgeFlashGuardResume() {
         flashGuardResumeMessage = nil
         flashGuardResumeStatus = .idle
@@ -1505,7 +1484,6 @@ final class AppModel: ObservableObject {
     }
 
     /// 换车/断开后清空与上一台车绑定的状态，避免用旧车 IP/主题目录误操作。
-    /// 正在进行的刷机/主题传输状态不会被清掉；刷后冷却与核对提示也会保留。
     private func resetVehicleScopedState() {
         authenticated = false
         identity = nil
@@ -1663,7 +1641,6 @@ final class AppModel: ObservableObject {
     }
 
     /// build3：扫描到车机自动连接、自动认证后，自动读 Wi-Fi 参数并连热点，不用手动点。
-    /// 流水线/刷后核对期间不抢占；每轮认证只触发一次。
     private func maybeAutoReadWifiAfterAuth() {
         guard ScanAutoHotspotPolicy.shouldAutoReadWifiAfterAuth(
             autoJoinEnabled: autoJoinHotspotAfterRead,
@@ -1678,7 +1655,6 @@ final class AppModel: ObservableObject {
     }
 
     /// 配对成功后自动读 Wi-Fi 参数并加入热点，不用手动点「通过蓝牙读取车机 Wi-Fi 参数」。
-    /// 等认证回调与版本探测结束（操作互斥锁释放）后触发；不受每轮认证一次限制。
     private func scheduleAutoHotspotAfterPairing() {
         autoHotspotChainAttempted = false
         Task {
@@ -1850,7 +1826,6 @@ final class AppModel: ObservableObject {
     }
 
     /// 一键加入车机热点并实测是否真的连上（系统 API 需要签名带 HotspotConfiguration entitlement）。
-    /// 自动/手动加入共用同一条状态机：失败时自动复制密码并进入手动兜底，有界轮询检测手动连接。
     func joinHotspot() {
         guard let info = wifiInfo, !info.ssid.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             wifiStatus = "Wi-Fi 通道状态: 还没有车机 SSID，请先点「通过蓝牙读取车机 Wi-Fi 参数」"
@@ -2154,7 +2129,6 @@ final class AppModel: ObservableObject {
         }
         do {
             let loaded = try loadFirmware(choice, customData: customData, customName: customName)
-            // build62 强制刷入：不检查包头/结构/分区，仅整包 MD5。
             let info = force
                 ? try FirmwareValidator.forcedPackageInfo(loaded.data)
                 : try FirmwareValidator.validate(loaded.data)
@@ -2205,8 +2179,7 @@ final class AppModel: ObservableObject {
         }
     }
 
-    /// Parses + fully validates the selected firmware package and dumps the
-    /// partition table into the log, exactly like the Android 固件包生态链 check.
+    /// Parses + fully validates the selected firmware package and dumps the partition table into the log, exactly lik…
     func inspectFirmware() {
         if gate.current != .idle {
             let message = "\(operationTitle(gate.current))进行中，请等待完成后再校验固件"
@@ -2499,9 +2472,7 @@ final class AppModel: ObservableObject {
 
     // MARK: - Themes
 
-    /// 打开主题通道：与 Android `ThemeUploadClient.openSession(ctx, host, false)` 一致 ——
-    /// UDP 16869 优先、TCP 16869 兜底。旧版只走 TCP 且严格单帧校验，
-    /// 目录/切换/上传中途只要车机插入一个非常规包就整体失败。
+    /// 打开主题通道：与 Android `ThemeUploadClient.openSession(ctx, host, false)` 一致 ——UDP 16869 优先、TCP 16869 兜底。
     nonisolated private func openThemeChannel(host: String, probeTimeout: TimeInterval = 0.6) throws -> RpcChannel {
         let udp = UdpRpcChannel(host: host, attempts: 2)
         do {
@@ -2525,8 +2496,7 @@ final class AppModel: ObservableObject {
         }
     }
 
-    /// 每个会话都带 `channelFactory`：上传中途断链时重开通道并从已确认偏移续传，
-    /// 而不是像旧版那样在 52.1% 处直接失败。
+    /// 每个会话都带 `channelFactory`：上传中途断链时重开通道并从已确认偏移续传，而不是像旧版那样在 52.1% 处直接失败。
     nonisolated func makeThemeClient(host: String) throws -> MthClient {
         let client = MthClient(channel: try openThemeChannel(host: host))
         client.channelFactory = { [weak self] in
@@ -2553,7 +2523,6 @@ final class AppModel: ObservableObject {
                 do {
                     let client = try self.makeThemeClient(host: host)
                     let catalog = try client.catalog()
-                    // /data 容量是 新接口：旧固件失败只降级为不支持，不拖垮目录刷新。
                     let stat = try? client.fsStat()
                     client.close()
                     return .success((catalog, stat))
@@ -2582,7 +2551,6 @@ final class AppModel: ObservableObject {
 
 
     /// 一键清理 /data/mios 残留（旧 A/B 主题与 stage.tmp，FS_STAT cleanOrphans）。
-    /// 车机端只回收未被槽位引用的文件，不动已安装/启用中的主题。
     func cleanDataOrphans() {
         let host = tftIP.trimmingCharacters(in: .whitespaces)
         guard !host.isEmpty, !themeBusy else { return }
@@ -2691,8 +2659,7 @@ final class AppModel: ObservableObject {
         startThemeUpload(source: .file(entry))
     }
 
-    /// 一键刷入主题的前置连接状态（build61）：必须已蓝牙连接
-    /// 并认证车辆、且已读取车机 Wi-Fi 地址；手填 IP 不算连车。
+    /// 一键刷入主题的前置连接状态（build61）：必须已蓝牙连接并认证车辆、且已读取车机 Wi-Fi 地址；手填 IP 不算连车。
     var vehicleConnectedForOneTap: Bool {
         identity != nil && authenticated
             && !tftIP.trimmingCharacters(in: .whitespaces).isEmpty
@@ -2732,7 +2699,6 @@ final class AppModel: ObservableObject {
     }
 
     /// 在离线模拟器中打开本机 .ntm 文件：原样读取字节，由内置 VM 解析；无效包显示明确错误。
-    /// autoPlayTour 为 true 时在加载成功后自动播放「演示视频」场景演示。
     func openSimulator(file entry: ThemeFileEntry, autoPlayTour: Bool = false) {
         let url = entry.url
         let name = entry.displayName
@@ -2865,7 +2831,6 @@ final class AppModel: ObservableObject {
     }
 
     private func startThemeOneTap(source: ThemeUploadSource) {
-        // 体检确认期间车辆可能断开，真正执行前再拦一次。
         if let reason = oneTapBlockedReason {
             themeFailed = true
             themeProgress = 0
@@ -3897,10 +3862,6 @@ final class AppModel: ObservableObject {
             return ("TFT 版本核验: \(NinebotVersion.format(raw)) (0x025F) [已匹配 2.5.15，可安全刷入完整 4 分区 A/B 包]", Palette.green)
         }
         return ("警告: 检测到 TFT 版本 \(NinebotVersion.format(raw))，非 2.5.15！请先在官方 App 升级后再刷入！", Palette.red)
-    }
-
-    var isNinebotTarget: Bool {
-        identity != nil || authenticated
     }
 
     static func hex4(_ value: Int) -> String {

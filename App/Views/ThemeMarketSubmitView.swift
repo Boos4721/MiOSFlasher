@@ -2,11 +2,7 @@ import SwiftUI
 import UIKit
 import MiOSFlasherCore
 
-/// 主题市场投稿页（build60）：一键选本机主题 → 模拟器自动渲染
-/// 854×480 预览图 → 填名称/作者/简介 + 原创声明 → multipart
-/// 投稿到社区 Worker，合并进市场列表带「社区投稿」角标。
-/// 旧分享节点（catbox/litterbox/filebin/uguu）与仓库 PR 投稿
-/// 全部保留备用，本页只是新增一条更省事的路。
+/// 主题市场投稿页（build60）：一键选本机主题 → 模拟器自动渲染854×480 预览图 → 填名称/作者/简介 + 原创声明 → multipart投稿到社区 Worker，合并进市场列表带「社区投稿」角标。
 struct ThemeMarketSubmitView: View {
     @EnvironmentObject private var model: AppModel
     @Environment(\.dismiss) private var dismiss
@@ -264,7 +260,6 @@ struct ThemeMarketSubmitView: View {
                         .trimmingCharacters(in: .whitespacesAndNewlines)
                     if !trimmed.isEmpty,
                        CommunityMarketEndpoint.normalizedBaseURL(trimmed) == nil {
-                        // 无效地址不能静默回落官方地址还报已生效。
                         resultMessage = nil
                         errorMessage = "Worker 地址无效（须为 https 地址），未保存"
                         return
@@ -336,7 +331,6 @@ struct ThemeMarketSubmitView: View {
     private func pickFile(_ url: URL) {
         let entry = AppModel.probeThemeFile(url: url)
         guard entry.isValid else {
-            // 清掉旧选择（build61）：否则报错后仍可误投上一个主题。
             selectedEntry = nil
             themeData = nil
             previewImage = nil
@@ -351,9 +345,7 @@ struct ThemeMarketSubmitView: View {
         selectedEntry = entry
         errorMessage = nil
         resultMessage = nil
-        // 每次切换都刷新名称/作者（build61）：包内标题为名称，
-        // 作者按 slug/文件名匹配市场条目，无匹配回落上次署名；
-        // 不再只在名称为空时填，避免旧主题信息残留。
+        // 每次切换都刷新名称/作者（build61）：包内标题为名称，作者按 slug/文件名匹配市场条目，无匹配回落上次署名；不再只在名称为空时填，避免旧主题信息残留。
         let prefill = ThemeMarketSubmitPrefill.resolve(
             selectedDisplayName: entry.displayName,
             selectedSlug: entry.slugSubtitle,
@@ -365,8 +357,7 @@ struct ThemeMarketSubmitView: View {
         author = prefill.author
         description = prefill.description
         version = prefill.version
-        // 原创声明针对单个主题，切换后必须重新勾选；
-        // ownerToken 字段跟随新主题 slug 的令牌，不残留旧的。
+        // 原创声明针对单个主题，切换后必须重新勾选；ownerToken 字段跟随新主题 slug 的令牌，不残留旧的。
         originalDeclared = false
         manageTokenText = CommunityMarketTokenStore.load(
             slug: ThemeMarketSubmission.derivedSlug(
@@ -403,8 +394,7 @@ struct ThemeMarketSubmitView: View {
 
     private func submit() {
         guard let entry = selectedEntry, let themeData, let previewData else { return }
-        // 高级设置未点保存也先生效（build61）：粘贴令牌/改地址后
-        // 直接投稿是最自然的操作，不能用旧值投稿吃 409。
+        // 高级设置未点保存也先生效（build61）：粘贴令牌/改地址后直接投稿是最自然的操作，不能用旧值投稿吃 409。
         let trimmedWorker = workerURLText.trimmingCharacters(in: .whitespacesAndNewlines)
         if !trimmedWorker.isEmpty,
            CommunityMarketEndpoint.normalizedBaseURL(trimmedWorker) == nil {

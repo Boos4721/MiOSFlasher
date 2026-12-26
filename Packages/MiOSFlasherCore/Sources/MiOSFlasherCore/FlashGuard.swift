@@ -1,11 +1,6 @@
 import Foundation
 
-/// Pure, timer-free state machine that guards the app while a firmware flash
-/// or theme upload is running.
-///
-/// iOS does not let an app prevent the screen from locking, incoming calls or
-/// other system interruptions, so the guard only *observes* them, remembers
-/// what happened and produces honest copy for the UI / local notifications.
+/// Pure, timer-free state machine that guards the app while a firmware flash or theme upload is running.iOS does…
 public struct FlashGuard: Equatable, Sendable {
 
     public enum Operation: String, Equatable, Sendable {
@@ -137,8 +132,7 @@ public struct FlashGuard: Equatable, Sendable {
         return warning
     }
 
-    /// Call when the app returns to the foreground. Returns the honest session
-    /// state, and clears the background flag.
+    /// Call when the app returns to the foreground.
     @discardableResult
     public mutating func noteReturnedToForeground(at date: Date = Date()) -> ResumeStatus {
         isInBackground = false
@@ -155,8 +149,7 @@ public struct FlashGuard: Equatable, Sendable {
         return .idle
     }
 
-    /// Observes battery percentage (0...100). Negative values (unknown) are
-    /// ignored. Warns once when dropping below the threshold while guarding.
+    /// Observes battery percentage (0...100).
     @discardableResult
     public mutating func batteryLevelChanged(_ percent: Double, at date: Date = Date()) -> Warning? {
         guard percent >= 0 else { return nil }
@@ -176,8 +169,7 @@ public struct FlashGuard: Equatable, Sendable {
         return warning
     }
 
-    /// Marks the active operation as completed and returns the notification to
-    /// deliver (nil when nothing was active).
+    /// Marks the active operation as completed and returns the notification to deliver (nil when nothing was active).
     @discardableResult
     public mutating func complete(at date: Date = Date()) -> Notification? {
         guard let operation = activeOperation else { return nil }

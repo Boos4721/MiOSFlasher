@@ -31,7 +31,6 @@ final class VehicleHealthCheckTests: XCTestCase {
         XCTAssertEqual(item(report, .activeSlot).detail, "槽位 #3 · EVA 战术蜂窝")
         XCTAssertEqual(item(report, .charging).detail, "充电中")
         XCTAssertEqual(report.summary, "正常 5 · 警告 0 · 未验证 0 · 异常 0")
-        // build46: battery charge is not part of the health check at all.
         XCTAssertEqual(report.items.map(\.kind),
                        [.tftVersion, .linkQuality, .serialMatch, .activeSlot, .charging])
         XCTAssertFalse(report.items.contains { $0.title.contains("电量") })
@@ -68,7 +67,6 @@ final class VehicleHealthCheckTests: XCTestCase {
 
     func testBatteryIsNotCheckedForEitherPurpose() {
         // Pure 真机: 实际电量 89% 被误读为 9% 并硬阻止刷机，指示去掉电量检测。
-        // 体检不再读取电量寄存器：任何输入都不产生电量项、不因电量阻止/警告。
         for purpose in [VehicleHealthPurpose.firmwareFlash, .themeEnable] {
             let report = VehicleHealthEvaluator.evaluate(greenInput(purpose: purpose))
             XCTAssertEqual(report.items.count, 5)
@@ -110,17 +108,14 @@ final class VehicleHealthCheckTests: XCTestCase {
         XCTAssertTrue(mismatch.isBlocked)
         XCTAssertTrue(item(mismatch, .serialMatch).detail.contains("不一致"))
 
-        // Case / whitespace normalisation still matches.
         input.targetSN = "  2pde1234567890 "
         XCTAssertEqual(item(VehicleHealthEvaluator.evaluate(input), .serialMatch).status, .ok)
 
-        // Connected but no target SN: unverified, not blocked.
         input.targetSN = nil
         let missing = VehicleHealthEvaluator.evaluate(input)
         XCTAssertEqual(item(missing, .serialMatch).status, .unverified)
         XCTAssertFalse(missing.isBlocked)
-        // Not connected at all: hard block (build61, Pure: 没连车
-        // 还能一键刷入主题)。Blank SN counts as not connected.
+        // Not connected at all: hard block (build61, Pure: 没连车还能一键刷入主题)。
         input.connectedSN = "   "
         input.targetSN = "2PDE1234567890"
         let disconnected = VehicleHealthEvaluator.evaluate(input)
@@ -170,8 +165,7 @@ final class VehicleHealthCheckTests: XCTestCase {
     // MARK: Unverified handling + combined verdicts + logs
 
     func testAllUnverifiedBlocksBecauseNotConnected() {
-        // build61: 全未验证意味着没连车，SN 项硬阻止，
-        // 其余项仍未验证；不再是可确认放行的警告。
+        // build61: 全未验证意味着没连车，SN 项硬阻止，其余项仍未验证；不再是可确认放行的警告。
         let report = VehicleHealthEvaluator.evaluate(VehicleHealthInput(purpose: .firmwareFlash))
         XCTAssertTrue(report.isBlocked)
         XCTAssertEqual(report.items.count, 5)
@@ -193,7 +187,6 @@ final class VehicleHealthCheckTests: XCTestCase {
         XCTAssertTrue(report.isBlocked)
         XCTAssertEqual(report.blockingReasons.count, 1)
         XCTAssertTrue(report.blockingReasons[0].contains("SN 一致性"))
-        // Every item is still reported so the checklist is complete.
         XCTAssertEqual(item(report, .charging).status, .warning)
         XCTAssertEqual(item(report, .linkQuality).status, .unverified)
     }

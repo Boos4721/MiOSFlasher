@@ -238,7 +238,6 @@ final class TftOtaSessionTests: XCTestCase {
 
 
     /// issue #5: 1.7.0 WRITE 在 packet=31615 被 status=3 拒绝后整包中止。
-    /// status=3/4 应按 ack 载荷回退有界重试，恢复后继续刷完。
     func testWriteStatus3RecoversByRollbackRetry() throws {
         let link = FakeTftLink()
         link.rejectStatusOnce = 3
@@ -272,8 +271,7 @@ final class TftOtaSessionTests: XCTestCase {
                                       versionLabel: "2.5.15")
     }
 
-    /// Alternating successful ACKs and retransmit requests must still terminate
-    /// once the total retransmit budget is exhausted.
+    /// Alternating successful ACKs and retransmit requests must still terminate once the total retransmit budget is e…
     func testTotalRetransmitCapStopsAlternatingSuccessAndRetransmit() throws {
         let link = FakeTftLink()
         link.alternateRetransmit = true
@@ -288,7 +286,6 @@ final class TftOtaSessionTests: XCTestCase {
                           error.localizedDescription)
         }
         XCTAssertFalse(link.resetSeen)
-        // 4 allowed retransmits → 5th trips the cap; 2 writes per retransmit cycle.
         XCTAssertLessThanOrEqual(link.writeAttempts, 10)
     }
 

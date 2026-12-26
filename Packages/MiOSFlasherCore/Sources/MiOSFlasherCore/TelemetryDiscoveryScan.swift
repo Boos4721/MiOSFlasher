@@ -1,9 +1,6 @@
 import Foundation
 
-/// Pure model for the read-only telemetry discovery scan: sweep candidate
-/// boards/registers with plain reads and diff two passes to find registers
-/// whose bytes change (e.g. after shifting gear or spinning a wheel).
-/// The scan never writes any register.
+/// Pure model for the read-only telemetry discovery scan: sweep candidate boards/registers with plain reads and d…
 public enum TelemetryDiscoveryScan {
     public struct Board: Equatable, Sendable {
         public let name: String
@@ -71,9 +68,7 @@ public enum TelemetryDiscoveryScan {
     public static let readLength = 4
     public static let maxConsecutiveTimeoutsPerBoard = 48
 
-    /// Entries present in `second` whose bytes differ from `baseline` or that
-    /// appeared (baseline had no readable bytes). Unreadable second entries
-    /// are ignored.
+    /// Entries present in `second` whose bytes differ from `baseline` or that appeared (baseline had no readable byte…
     public static func changedRegisters(baseline: [RegisterReading],
                                         second: [RegisterReading]) -> [ChangedRegister] {
         var baselineByAddress: [String: String] = [:]

@@ -1,8 +1,6 @@
 import Foundation
 
-/// 只读车况页（build47）的纯展示模型：把连接状态、版本、BLE 链路与
-/// 只读遥测采样整理成可测试的行/分区。未应答或无效的采样一律显示
-/// 「未读取」，不推算、不补假值（与路测看板的数据诚实性规则一致）。
+/// 只读车况页（build47）的纯展示模型：把连接状态、版本、BLE 链路与只读遥测采样整理成可测试的行/分区。
 public enum VehicleStatusTone: String, Codable, Equatable, Sendable {
     case neutral
     case good
@@ -93,8 +91,7 @@ public struct VehicleStatusSnapshot: Codable, Equatable, Sendable {
         sourceLabel == Self.cachedLastConnectedSourceLabel
     }
 
-    /// 转成「上次连接」缓存展示态：保留捕获时间与全部读数，标记过期与缓存来源，
-    /// 避免把旧读数误认为实时数据。
+    /// 转成「上次连接」缓存展示态：保留捕获时间与全部读数，标记过期与缓存来源，避免把旧读数误认为实时数据。
     public func asCachedLastConnected() -> VehicleStatusSnapshot {
         VehicleStatusSnapshot(capturedAt: capturedAt,
                               headline: headline,

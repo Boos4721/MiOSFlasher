@@ -2,7 +2,6 @@ import SwiftUI
 import MiOSFlasherCore
 
 /// N3 刷前 / 一键启用前只读车辆体检结果清单。
-/// 绿色正常 / 黄色警告（需显式确认）/ 未验证（不硬阻止）/ 红色异常（阻止并给出原因）。
 struct VehicleHealthCheckView: View {
     @EnvironmentObject private var model: AppModel
     let request: VehicleHealthCheckRequest

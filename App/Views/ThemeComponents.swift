@@ -242,7 +242,6 @@ struct BuiltinThemeStyle {
             icon = "flag.checkered"
             caption = "KTM 赛道 · 大数字橙红风格"
         }
-        // 读取包内副本大小。
         if let url = AppModel.effectiveBuiltinThemeURL(for: theme),
            let values = try? url.resourceValues(forKeys: [.fileSizeKey]) {
             fileSize = values.fileSize

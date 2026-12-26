@@ -1,10 +1,7 @@
 import SwiftUI
 import MiOSFlasherCore
 
-/// 主题市场页（build44）：索引缓存秒开 + 竞速刷新；列表展示预览图/名称/
-/// 作者/体积，详情可模拟器预览、导入主题库、一键刷入；「提交我的主题」
-/// 打开 App 内一键投稿页（build60，社区投稿合并展示带角标，
-/// 仓库 PR 投稿与旧分享节点保留备用）。
+/// 主题市场页（build44）：索引缓存秒开 + 竞速刷新；列表展示预览图/名称/作者/体积，详情可模拟器预览、导入主题库、一键刷入；「提交我的主题」打开 App 内一键投稿页（build60，社区投稿合并展示带角标，仓库…
 struct ThemeMarketView: View {
     @EnvironmentObject private var model: AppModel
     @Environment(\.dismiss) private var dismiss

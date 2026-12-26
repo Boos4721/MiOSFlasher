@@ -142,7 +142,6 @@ final class InflateZipTests: XCTestCase {
     }
 
     func testLiteralOutputLimit() throws {
-        // Fixed Huffman literal 'A' (symbol 65 → 8-bit code 0x30 + 65), then EOB.
         let stream = fixedBlock { writer in
             writer.writeCode(0x30 + 65, 8)
             writer.writeCode(0, 7)
@@ -156,7 +155,6 @@ final class InflateZipTests: XCTestCase {
     }
 
     func testBackReferenceOutputLimit() throws {
-        // 'A' + length 3 (symbol 257) at distance 1 (symbol 0) + EOB.
         let stream = fixedBlock { writer in
             writer.writeCode(0x30 + 65, 8)
             writer.writeCode(1, 7)
@@ -182,7 +180,6 @@ final class InflateZipTests: XCTestCase {
                 return XCTFail("expected outputLimitExceeded, got \(error)")
             }
         }
-        // Sanity: the stream itself is valid when the limit is high enough.
         XCTAssertEqual(try? Inflate.decompress(stream).count, 65535 * 2 + 1024)
     }
 
@@ -211,18 +208,15 @@ final class InflateZipTests: XCTestCase {
                 return XCTFail("expected truncated, got \(error)")
             }
         }
-        // Stored block declares 10 bytes but provides none.
         XCTAssertThrowsError(try Inflate.decompress([0x01, 0x0A, 0x00, 0xF5, 0xFF])) { error in
             guard case Inflate.Failure.truncated = error else {
                 return XCTFail("expected truncated, got \(error)")
             }
         }
-        // Truncated in the middle of a fixed-Huffman code.
         XCTAssertThrowsError(try Inflate.decompress([0x07]))
     }
 
     func testInvalidBlockTypeThrows() {
-        // BFINAL=0, BTYPE=3 → 0b0000_0110
         XCTAssertThrowsError(try Inflate.decompress([0x06])) { error in
             guard case Inflate.Failure.invalidBlockType = error else {
                 return XCTFail("expected invalidBlockType, got \(error)")
@@ -231,7 +225,6 @@ final class InflateZipTests: XCTestCase {
     }
 
     func testInvalidBackReferenceDistanceThrows() {
-        // Length symbol 257 (length 3) with distance symbol 0 (distance 1) on empty output.
         let stream = fixedBlock { writer in
             writer.writeCode(1, 7)
             writer.writeCode(0, 5)
@@ -283,7 +276,6 @@ final class InflateZipTests: XCTestCase {
                                            payload: [1, 2, 3],
                                            uncompressedSize: 3,
                                            crc32: CRC32.checksum([1, 2, 3]))])
-        // Inflate the central-directory name length so it points past EOF.
         let eocd = zip.count - 22
         let directoryOffset = Int(zip.u32le(at: eocd + 16))
         zip[directoryOffset + 28] = 0xFF

@@ -63,8 +63,7 @@ struct SimulatorThemeInfo: Equatable {
         self.dockLabels = dockLabels
     }
 
-    /// True when the theme provides `program` (or when the program list is
-    /// unavailable and we cannot rule it out).
+    /// True when the theme provides `program` (or when the program list is unavailable and we cannot rule it out).
     func hasProgram(_ program: Int) -> Bool {
         programs.isEmpty || programs.contains(program)
     }
@@ -181,11 +180,6 @@ final class ThemeSimulatorEngine: NSObject, ObservableObject {
             ?? Bundle.main.url(forResource: "simulator", withExtension: "html")
     }
 
-    static func bundledScriptURL() -> URL? {
-        Bundle.main.url(forResource: "vm", withExtension: "js", subdirectory: "Simulator")
-            ?? Bundle.main.url(forResource: "vm", withExtension: "js")
-    }
-
     func loadTheme(data: Data, title: String, completion: ((Bool) -> Void)? = nil) {
         didSetExternalError = false
         currentThemeData = data
@@ -289,8 +283,7 @@ final class ThemeSimulatorEngine: NSObject, ObservableObject {
         }
     }
 
-    /// 批量帧捕获（build41）：一次 JS 往返渲染多帧，返回每帧原始 RGBA 像素
-    /// 的 base64；元素为 nil 表示该帧与上一帧像素相同（复用）。整体失败返回 nil。
+    /// 批量帧捕获（build41）：一次 JS 往返渲染多帧，返回每帧原始 RGBA 像素的 base64；元素为 nil 表示该帧与上一帧像素相同（复用）。
     func captureSessionBatch(telemetryJSONs: [String],
                              optionsJSONs: [String],
                              dt: Double = ThemeSimulatorBridge.defaultFrameInterval,

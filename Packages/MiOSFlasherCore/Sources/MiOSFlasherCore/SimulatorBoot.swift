@@ -1,11 +1,6 @@
 import Foundation
 
 /// 开机动画状态机（PROG_BOOT 真实时长 2.80s → 驾驶舱）。
-///
-/// 纯逻辑：App 层在主题载入后自动调用 `replay()`；`tick(dt:)` 推进计时，
-/// 到达 `maxDuration` 后进入 `.cockpit`；`skip()` 立即跳到驾驶舱并递增
-/// 跳过令牌供 VM 使用。`supportsBoot == false` 的主题（无 FLAG_HAS_BOOT
-/// 或缺少 PROG_BOOT）直接保持驾驶舱态。
 public struct SimulatorBootState: Equatable, Sendable {
     public enum Phase: String, Equatable, Sendable {
         case cockpit
@@ -98,10 +93,7 @@ public extension ThemeSimulatorState {
         settingsEditPulse += 1
     }
 
-    /// 设置页数值调整（芯片点选）：改值的同时发送确认脉冲，与固件
-    /// 「确认进入编辑」语义一致——主题靠 EXT_SET_EDIT 上升沿触发
-    /// 搭载行动作（如简约主题的主/副色调切换），只改值不发脉冲
-    /// 会让色调类调整在模拟器里看起来无效。
+    /// 设置页数值调整（芯片点选）：改值的同时发送确认脉冲，与固件「确认进入编辑」语义一致——主题靠 EXT_SET_EDIT 上升沿触发搭载行动作（如简约主题的主/副色调切换），只改值不发脉冲会让色调类调整在模拟器里看起来无效…
     mutating func setCurrentSettingsValue(_ value: Int) {
         guard settings.hasRow else { return }
         settings.setCurrentValue(value)

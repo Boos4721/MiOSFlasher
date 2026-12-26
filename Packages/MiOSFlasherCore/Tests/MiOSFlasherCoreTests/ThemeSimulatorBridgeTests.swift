@@ -40,7 +40,6 @@ final class ThemeSimulatorBridgeTests: XCTestCase {
 
         let a = ThemeSimulatorBridge.telemetry(for: make(.a))
         XCTAssertEqual(a.gearId, 1); XCTAssertEqual(a.ready, 1); XCTAssertEqual(a.speed, 30)
-        // build35：A 为助力推行，30 km/h 时辅助功率 = 基础功率 × 0.25
         XCTAssertEqual(a.powerW, 423.75, accuracy: 0.001, "A assist crawl power")
         XCTAssertEqual(a.nitroAct, 0)
 
@@ -79,7 +78,6 @@ final class ThemeSimulatorBridgeTests: XCTestCase {
         XCTAssertEqual(x2.gearId, 6); XCTAssertEqual(x2.ready, 1); XCTAssertEqual(x2.nitroAct, 1)
         XCTAssertEqual(x2.nosPct, 100)
 
-        // Per-gear power: A neutral = 0, E low < D normal < S high < X2 nitro.
         let speed = 42.0
         let pe = ThemeSimulatorBridge.telemetry(for: make(.e, speed: speed)).powerW
         let pd = ThemeSimulatorBridge.telemetry(for: make(.d, speed: speed)).powerW
@@ -154,7 +152,6 @@ final class ThemeSimulatorBridgeTests: XCTestCase {
         XCTAssertEqual(decoded.categories.map(\.rowCount), [9, 5, 0, 6])
         XCTAssertEqual(decoded.definitions.count, 20)
         XCTAssertEqual(decoded.definitions.map(\.index), Array(0..<20))
-        // Firmware cat3 row semantics: 主题风格=row0, 氮气触发延时=row2, 背景风格=row3, 退出设置=last.
         XCTAssertEqual(decoded.definitions[14].title, "主题风格")
         XCTAssertEqual(decoded.definitions[16].title, "氮气触发延时")
         XCTAssertEqual(decoded.definitions[17].title, "背景风格")
@@ -402,7 +399,6 @@ final class ThemeSimulatorBridgeTests: XCTestCase {
 
     func testSettingsValueCyclingPerKind() {
         var settings = ThemeSimulatorSettingsState()
-        // toggle (kind 0): 新国标 25 码 关闭/开启
         XCTAssertEqual(settings.value(forRow: 0), 0)
         settings.selectRow(0)
         settings.cycleCurrentValue(by: 1)
@@ -412,7 +408,6 @@ final class ThemeSimulatorBridgeTests: XCTestCase {
         XCTAssertEqual(settings.currentValue, 0)
         XCTAssertNil(settings.values[0], "回到默认值后不再保留覆盖")
 
-        // segmented (kind 1): 能量回收 关闭/弱/标准
         settings.selectRow(1)
         XCTAssertEqual(settings.currentValue, 1)
         settings.cycleCurrentValue(by: 1)
@@ -424,7 +419,6 @@ final class ThemeSimulatorBridgeTests: XCTestCase {
         settings.cycleCurrentValue(by: -1)
         XCTAssertEqual(settings.currentValue, 1)
 
-        // stepper (kind 2): 自动关机 6 options
         settings.selectRow(5)
         XCTAssertEqual(settings.currentOptionCount, 6)
         for _ in 0..<5 { settings.cycleCurrentValue(by: 1) }
@@ -432,7 +426,6 @@ final class ThemeSimulatorBridgeTests: XCTestCase {
         settings.cycleCurrentValue(by: -1)
         XCTAssertEqual(settings.currentValue, 0)
 
-        // TCS / ABS toggles and brightness
         settings.setValue(0, forRow: 4)
         XCTAssertEqual(settings.value(forRow: 4), 0)
         settings.setValue(0, forRow: 7)
@@ -442,7 +435,6 @@ final class ThemeSimulatorBridgeTests: XCTestCase {
         settings.setValue(9, forRow: 9)
         XCTAssertEqual(settings.value(forRow: 9), 4, "brightness wraps modulo option count")
 
-        // stepper row 18 (external theme, 2 options) and action rows
         settings.selectCategory(3)
         settings.selectRow(4) // row 18
         XCTAssertEqual(settings.globalRow, 18)
@@ -456,7 +448,6 @@ final class ThemeSimulatorBridgeTests: XCTestCase {
         settings.selectRow(-100) // clamp inside category
         XCTAssertEqual(settings.rowInCategory, 0)
         XCTAssertEqual(settings.globalRow, 14)
-        // action kind with 12 options (row 8 自定义按键) still cycles via host table
         settings.selectCategory(0)
         settings.selectRow(8)
         XCTAssertEqual(ThemeSimulatorSettingsCatalog.definitions[8].kind, .action)
@@ -515,8 +506,7 @@ final class ThemeSimulatorBridgeTests: XCTestCase {
         XCTAssertEqual(clampedLow.musicRatio, 0, accuracy: 0.0001)
     }
 
-    /// build35：C/F 档位全通路——选择器发送固件 GEAR_ID 3/4，
-    /// 回放解析接受 C/F 字母，A 档为助力推行（有低速辅助功率，非空挡）。
+    /// build35：C/F 档位全通路——选择器发送固件 GEAR_ID 3/4，回放解析接受 C/F 字母，A 档为助力推行（有低速辅助功率，非空挡）。
     func testCFGearMappingAndAssistPower() {
         XCTAssertEqual(ThemeSimulatorGear.c.gearId, 3)
         XCTAssertEqual(ThemeSimulatorGear.f.gearId, 4)
@@ -544,8 +534,7 @@ final class ThemeSimulatorBridgeTests: XCTestCase {
                              ThemeSimulatorBridge.telemetry(for: coast).powerW)
     }
 
-    /// build35：READY 默认随档位（P/H 关、骑行档开），手动覆盖优先，
-    /// 未 READY 时车速与功率归零；H 档可覆盖为 READY（坡道驻车就绪态）。
+    /// build35：READY 默认随档位（P/H 关、骑行档开），手动覆盖优先，未 READY 时车速与功率归零；H 档可覆盖为 READY（坡道驻车就绪态）。
     func testReadyDefaultsOverrideAndClamp() {
         var state = ThemeSimulatorState.cockpitDefault // D 档
         XCTAssertTrue(state.effectiveReady)
@@ -570,8 +559,7 @@ final class ThemeSimulatorBridgeTests: XCTestCase {
         XCTAssertEqual(hillReady.gearId, 0)
     }
 
-    /// build35：桥接载荷的 odo/trip/bat_volt_v/时钟来自 state，默认值保持旧行为，
-    /// batVoltV 为 nil 时不输出 bat_volt_v 键。
+    /// build35：桥接载荷的 odo/trip/bat_volt_v/时钟来自 state，默认值保持旧行为，batVoltV 为 nil 时不输出 bat_volt_v 键。
     func testBridgePayloadCarriesOdoTripVoltageAndClockFromState() {
         var state = ThemeSimulatorState.cockpitDefault
         state.odoKm = 12345.6
@@ -650,7 +638,6 @@ extension ThemeSimulatorBridgeTests {
         let auto = telem(.auto)
         XCTAssertEqual(auto.beamOn, 1); XCTAssertEqual(auto.indBeamMode, 4)
         XCTAssertEqual(auto.indPosLight, 1); XCTAssertEqual(auto.indAutoLight, 1)
-        // 编码键名与 vm.js indMap 对齐。
         let data = try! JSONEncoder().encode(auto)
         let json = try! JSONSerialization.jsonObject(with: data) as! [String: Any]
         XCTAssertEqual(json["ind_beam_mode"] as? Int, 4)

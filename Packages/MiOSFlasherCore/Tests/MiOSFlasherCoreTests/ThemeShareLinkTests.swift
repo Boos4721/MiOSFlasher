@@ -3,9 +3,7 @@ import XCTest
 
 final class ThemeShareLinkTests: XCTestCase {
     private func validData() -> [UInt8] {
-        // Use the bundled EVA package if available, else a minimal valid NTM header is too
-        // involved here; validation behavior is covered by NtmPackage tests, so this test
-        // focuses on link parsing + policy using an invalid payload too.
+        // Use the bundled EVA package if available, else a minimal valid NTM header is too involved here; validation beh…
         let repoRoot = URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent().deletingLastPathComponent()
             .deletingLastPathComponent().deletingLastPathComponent()
@@ -110,7 +108,6 @@ final class ThemeShareLinkTests: XCTestCase {
     func testDownloadHeadersUseDownloaderUserAgent() {
         let headers = ThemeShareDownloadPolicy.requestHeaders()
         XCTAssertEqual(headers["Accept"], "application/octet-stream")
-        // filebin 只对含 curl 标识的下载器 UA 返回直链，浏览器型 UA 返回 HTML。
         XCTAssertTrue(headers["User-Agent"]?.contains("curl") == true)
         XCTAssertTrue(ThemeShareDownloadPolicy.fallbackUserAgent.hasPrefix("curl"))
     }
@@ -125,13 +122,11 @@ final class ThemeShareLinkTests: XCTestCase {
                                                        expectedSHA256: wrong),
                        .failure(.htmlResponse))
         XCTAssertTrue(ThemeShareDownloadError.htmlResponse.message.contains("网页"))
-        // Content-Type 为 text/html 时同样识别（哪怕正文嗅探不命中）。
         XCTAssertEqual(ThemeShareImportPolicy.evaluate(sourceURL: https,
                                                        fileName: "x.ntm",
                                                        data: [0x4E, 0x54, 0x4D, 0x31, 0x00],
                                                        contentType: "text/html; charset=utf-8"),
                        .failure(.htmlResponse))
-        // BOM + 前导空白的 HTML 也识别。
         var bomHTML: [UInt8] = [0xEF, 0xBB, 0xBF, 0x20, 0x0A]
         bomHTML += [UInt8]("<html>hi</html>".utf8)
         XCTAssertTrue(ThemeShareContentSniff.looksLikeHTML(data: bomHTML, contentType: nil))
@@ -199,7 +194,6 @@ final class ThemeSharePayloadTests: XCTestCase {
         XCTAssertEqual(payload.name, "EVA 战术蜂窝")
         XCTAssertEqual(payload.deepLink, link)
 
-        // `parse` remains back-compatible and returns just the URL.
         XCTAssertEqual(try ThemeShareLink.parse(link).get(), target)
     }
 
@@ -209,7 +203,6 @@ final class ThemeSharePayloadTests: XCTestCase {
         XCTAssertEqual(payload.url.absoluteString, "https://example.com/a.ntm")
         XCTAssertNil(payload.sha256)
         XCTAssertNil(payload.name)
-        // Empty params are treated as absent.
         let empty = try ThemeShareLink.parsePayload("miosflasher://theme?url=https://example.com/a.ntm&sha256=&name=").get()
         XCTAssertNil(empty.sha256)
         XCTAssertNil(empty.name)
@@ -227,8 +220,7 @@ final class ThemeSharePayloadTests: XCTestCase {
         let https = URL(string: "https://example.com/eva.ntm")!
         let data = validData()
         let wrong = String(repeating: "0", count: 64)
-        // 无内置资产时用带 NTM1 魔数的字节，确保走到 SHA 校验而不是包头校验
-        // （干净检出没有未跟踪的 eva_system01.ntm 残留文件）。
+        // 无内置资产时用带 NTM1 魔数的字节，确保走到 SHA 校验而不是包头校验（干净检出没有未跟踪的 eva_system01.ntm 残留文件）。
         let payload: [UInt8] = data.isEmpty ? Array("NTM1".utf8) + [1, 2, 3] : data
         let result = ThemeShareImportPolicy.evaluate(sourceURL: https,
                                                      fileName: "eva.ntm",
@@ -251,7 +243,6 @@ final class ThemeSharePayloadTests: XCTestCase {
                                                           data: data,
                                                           expectedSHA256: sha.uppercased()).get()
         XCTAssertEqual(preview.sha256, sha)
-        // Back-compat: nil / empty expected still works.
         XCTAssertNoThrow(try ThemeShareImportPolicy.evaluate(sourceURL: https,
                                                              fileName: "eva_system01.ntm",
                                                              data: data,
@@ -278,7 +269,6 @@ final class ThemeSharePayloadTests: XCTestCase {
         XCTAssertEqual(payload.sha256, sha)
         XCTAssertEqual(payload.deepLink, link)
 
-        // 旧格式（仅 url）兼容：altURLs 为空
         let legacy = ThemeShareLink.make(url: primary)!
         guard case .success(let legacyPayload) = ThemeShareLink.parsePayload(legacy) else {
             return XCTFail("legacy payload must parse")
@@ -286,7 +276,6 @@ final class ThemeSharePayloadTests: XCTestCase {
         XCTAssertTrue(legacyPayload.altURLs.isEmpty)
         XCTAssertEqual(legacyPayload.downloadCandidates, [primary])
 
-        // 无效 alt（http / 与主链重复）被丢弃，不影响主链
         let dirty = "miosflasher://theme?url=https%3A%2F%2Ffiles.catbox.moe%2Feva-1.ntm&alt=http%3A%2F%2Fevil.example%2Fa.ntm&alt=https%3A%2F%2Ffiles.catbox.moe%2Feva-1.ntm&alt=https%3A%2F%2Ffilebin.net%2Fb%2Feva-1.ntm"
         guard case .success(let dirtyPayload) = ThemeShareLink.parsePayload(dirty) else {
             return XCTFail("dirty alt payload must parse")
@@ -301,7 +290,6 @@ final class ThemeSharePayloadTests: XCTestCase {
                        "https://cdn.jsdelivr.net/gh/Boos4721/themes@main/dir/eva.ntm")
         XCTAssertEqual(JsDelivrMirror.convert(URL(string: "https://github.com/Boos4721/themes/raw/v1.6.2/eva.ntm")!)?.absoluteString,
                        "https://cdn.jsdelivr.net/gh/Boos4721/themes@v1.6.2/eva.ntm")
-        // release 资产 / 非 GitHub / 路径不足 -> nil
         XCTAssertNil(JsDelivrMirror.convert(URL(string: "https://github.com/Boos4721/themes/releases/download/v1/eva.ntm")!))
         XCTAssertNil(JsDelivrMirror.convert(URL(string: "https://files.catbox.moe/eva.ntm")!))
         XCTAssertNil(JsDelivrMirror.convert(URL(string: "https://raw.githubusercontent.com/Boos4721/themes/main")!))
@@ -312,13 +300,9 @@ final class ThemeSharePayloadTests: XCTestCase {
         let gh = URL(string: "https://raw.githubusercontent.com/Boos4721/themes/main/eva.ntm")!
         let mirror = URL(string: "https://cdn.jsdelivr.net/gh/Boos4721/themes@main/eva.ntm")!
         let cat = URL(string: "https://files.catbox.moe/eva.ntm")!
-        // GitHub 主链：镜像优先、原链备用
         XCTAssertEqual(ShareDownloadChain.plan(primary: gh, altURLs: []), [mirror, gh])
-        // 主链 + 备用链：主链镜像优先，随后主链，再备用链
         XCTAssertEqual(ShareDownloadChain.plan(primary: gh, altURLs: [cat]), [mirror, gh, cat])
-        // 备用链已含镜像时去重
         XCTAssertEqual(ShareDownloadChain.plan(primary: gh, altURLs: [mirror]), [mirror, gh])
-        // 普通主链无镜像
         XCTAssertEqual(ShareDownloadChain.plan(primary: cat, altURLs: []), [cat])
 
         let summary = ShareDownloadChain.failureSummary(attempts: [

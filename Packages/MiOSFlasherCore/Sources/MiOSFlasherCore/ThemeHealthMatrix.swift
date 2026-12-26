@@ -1,7 +1,6 @@
 import Foundation
 
-/// F5 主题体检矩阵：共享向量（`App/Resources/Simulator/health_matrix.json`）与
-/// 帧统计判定逻辑。所有判定都是警告（warning），永不阻止导入/刷写/启用。
+/// F5 主题体检矩阵：共享向量（`App/Resources/Simulator/health_matrix.json`）与帧统计判定逻辑。
 public struct HealthMatrixVector: Equatable, Sendable, Codable {
     public enum Group: String, Equatable, Sendable, Codable {
         case battery
@@ -102,10 +101,6 @@ public struct HealthMatrixVector: Equatable, Sendable, Codable {
         case "N": return .a // 固件 ABI 无 N；旧向量按空挡 A 处理
         default: return .d
         }
-    }
-
-    public var dockPageValue: ThemeSimulatorDockPage {
-        ThemeSimulatorDockPage(rawValue: dockPage ?? "home") ?? .home
     }
 
     /// Build the simulator state rendered for this vector.
@@ -286,8 +281,6 @@ public struct HealthCheckReport: Equatable, Sendable {
         self.durationMs = durationMs
     }
 
-    public var issueCount: Int { findings.count }
-    public var hasIssues: Bool { !findings.isEmpty }
     public var isClean: Bool { findings.isEmpty }
 
     public var failedVectorIDs: Set<String> {
@@ -310,8 +303,7 @@ public struct HealthVectorResult: Equatable, Sendable {
     public let frameDataURL: String?
     /// VM JS error text reported while rendering this vector (nil = clean).
     public let errorMessage: String?
-    /// Whether the loaded theme provides the modal program this vector requires
-    /// (nil = not applicable / check skipped).
+    /// Whether the loaded theme provides the modal program this vector requires (nil = not applicable / check skipped…
     public let hasRequiredProgram: Bool?
     public let durationMs: Double
 

@@ -2,15 +2,13 @@ import Foundation
 
 // MARK: - Telemetry sample + register probe manifest
 
-/// One timestamped sample in a telemetry recording. All fields are optional
-/// because only registers that answered the probe are polled.
+/// One timestamped sample in a telemetry recording.
 public struct TelemetrySample: Codable, Equatable, Sendable {
     /// Seconds since the start of the recording.
     public var t: Double
     public var speedKmh: Double?
     public var gear: String?
-    /// Raw firmware NR_GEAR_ID (0=P/H,1=A,2=E,3=D,4=S,5=X1,6=X2); nil when unknown.
-    /// Optional for backward compatibility with recordings written before this field existed.
+    /// Raw firmware NR_GEAR_ID (0=P/H,1=A,2=E,3=D,4=S,5=X1,6=X2); nil when unknown.Optional for backward compatibilit…
     public var gearCode: Int?
     public var batteryPercent: Double?
     public var turnLeft: Bool?
@@ -96,8 +94,7 @@ public struct TelemetryGPSTrack: Codable, Equatable, Sendable {
             let a = sorted[index - 1], b = sorted[index]
             if time >= a.t && time <= b.t {
                 let span = b.t - a.t
-                // GPS gaps larger than 10 s hold the last known position instead
-                // of fabricating a straight line across the missing segment.
+                // GPS gaps larger than 10 s hold the last known position instead of fabricating a straight line across the missi…
                 if span > 10 { return (a.latitude, a.longitude) }
                 let f = span > 0 ? (time - a.t) / span : 0
                 return (a.latitude + (b.latitude - a.latitude) * f,
@@ -108,13 +105,7 @@ public struct TelemetryGPSTrack: Codable, Equatable, Sendable {
     }
 }
 
-/// Candidate register descriptor for the read-only telemetry probe.
-///
-/// The register map below is a **heuristic candidate table**: iOS cannot
-/// guarantee which board/register each dashboard firmware exposes, so record /
-/// live modes first *probe* every candidate with a plain read and then poll
-/// only the registers that answered. No register is ever written in record or
-/// live mode.
+/// Candidate register descriptor for the read-only telemetry probe.The register map below is a **heuristic candid…
 public struct TelemetryRegisterCandidate: Equatable, Sendable, Codable {
     public enum Field: String, Codable, Equatable, Sendable, CaseIterable {
         case speedKmh
@@ -138,8 +129,7 @@ public struct TelemetryRegisterCandidate: Equatable, Sendable, Codable {
         case u32le
         /// Single bit at `bitIndex` of byte 0.
         case bit
-        /// Firmware NR_GEAR_ID (0=P/H,1=A,2=E,3=D,4=S,5=X1,6=X2).
-        /// R is EXT198 reverse_state, not a gear id; host maps it separately.
+        /// Firmware NR_GEAR_ID (0=P/H,1=A,2=E,3=D,4=S,5=X1,6=X2).R is EXT198 reverse_state, not a gear id; host maps it s…
         case gearCode
 
         /// Minimum payload length required to decode this type.
@@ -191,17 +181,9 @@ public struct TelemetryRegisterCandidate: Equatable, Sendable, Codable {
 }
 
 public enum TelemetryRegisterTable {
-    /// Candidate registers probed in order. `boardAddress` matches
-    /// `NinebotFrame.boardDis` (1) / `boardTft` (35); addresses are best-effort
-    /// candidates — the probe result manifest is the source of truth per vehicle.
+    /// Candidate registers probed in order.
     public static let candidates: [TelemetryRegisterCandidate] = [
-        // Evidence: NinebotDebug BFGRegister.charge — BMS module 0x10, register 0x02
-        // returns battery percentage as u8 (values >100 are the no-meter
-        // sentinel, e.g. 255, and decode to nil). This is the ONLY battery
-        // candidate: the former DIS 0x37 fallback was an unverified heuristic
-        // guess that answered 9 on a vehicle at 89% charge and, under
-        // first-responder-wins, poisoned the health check, telemetry samples
-        // and the composite-video overlay alike. Removed in build46.
+        // Evidence: NinebotDebug BFGRegister.charge — BMS module 0x10, register 0x02 returns battery percentage as u8 (v…
         .init(field: .batteryPercent, board: "BMS", boardAddress: 0x10, register: 0x02, length: 1, decode: .u8, scale: 1),
         .init(field: .speedKmh, board: "DIS", boardAddress: 1, register: 0x35, length: 2, decode: .u16le, scale: 0.1),
         .init(field: .gear, board: "DIS", boardAddress: 1, register: 0x36, length: 1, decode: .gearCode),
@@ -269,9 +251,7 @@ public enum TelemetryRegisterProbe {
         var missing: [TelemetryRegisterCandidate.Field] = []
         var seenFields: Set<TelemetryRegisterCandidate.Field> = []
         for candidate in candidates {
-            // A response shorter than the decode needs, or one that decodes
-            // to no valid value (e.g. BFG charge sentinel 255, gear code out
-            // of range), counts as missing, not verified.
+            // A response shorter than the decode needs, or one that decodes to no valid value (e.g.
             guard let raw = responses[candidate.key],
                   let bytes = raw,
                   bytes.count >= candidate.requiredBytes,
@@ -282,7 +262,6 @@ public enum TelemetryRegisterProbe {
                 }
                 continue
             }
-            // A field with several candidates is verified by its first responder.
             if verified.contains(where: { $0.field == candidate.field }) { continue }
             verified.append(TelemetryRegisterManifestEntry(field: candidate.field,
                                                            board: candidate.board,
@@ -291,7 +270,6 @@ public enum TelemetryRegisterProbe {
                                                            rawHex: Hex.encode(bytes)))
             seenFields.insert(candidate.field)
         }
-        // A field listed as missing but later verified should not stay missing.
         let verifiedSet = Set(verified.map(\.field))
         missing.removeAll { verifiedSet.contains($0) }
         return TelemetryProbeResult(verified: verified, missing: missing, probedAt: probedAt)
@@ -302,8 +280,7 @@ public enum TelemetryRegisterProbe {
         guard bytes.count >= candidate.requiredBytes else { return nil }
         switch candidate.decode {
         case .u8:
-            // BFG charge >100 (255 on no-meter/swap models) is a sentinel,
-            // not a percentage: treat as no reading instead of clamping.
+            // BFG charge >100 (255 on no-meter/swap models) is a sentinel,not a percentage: treat as no reading instead of c…
             if candidate.field == .batteryPercent, bytes[0] > 100 { return nil }
             let raw = Double(bytes[0])
             return raw * candidate.scale + candidate.offset
@@ -371,8 +348,7 @@ public enum TelemetryRegisterProbe {
     }
 }
 
-/// One physical register read covering all candidates sharing
-/// (boardAddress, register, length) — e.g. the five bit fields on DIS 0x44.
+/// One physical register read covering all candidates sharing (boardAddress, register, length) — e.g.
 public struct TelemetryRegisterReadGroup: Equatable, Sendable {
     public let boardAddress: UInt8
     public let register: UInt8
@@ -391,8 +367,7 @@ public struct TelemetryRegisterReadGroup: Equatable, Sendable {
 }
 
 extension TelemetryRegisterProbe {
-    /// Group candidates by physical read (boardAddress, register, length),
-    /// preserving first-seen group and candidate order.
+    /// Group candidates by physical read (boardAddress, register, length),preserving first-seen group and candidate o…
     public static func readGroups(_ candidates: [TelemetryRegisterCandidate] = TelemetryRegisterTable.candidates)
         -> [TelemetryRegisterReadGroup] {
         var groups: [TelemetryRegisterReadGroup] = []
@@ -426,9 +401,7 @@ extension TelemetryRegisterProbe {
     }
 }
 
-/// Pure deadline scheduler for the telemetry poll loop.
-/// Deadlines are `start + index * interval`; a stalled loop resyncs to the
-/// next aligned deadline instead of bursting catch-up polls.
+/// Pure deadline scheduler for the telemetry poll loop.Deadlines are `start + index * interval`; a stalled loop r…
 public struct TelemetryPollSchedule: Equatable, Sendable {
     public let start: Date
     public let interval: TimeInterval
@@ -440,13 +413,7 @@ public struct TelemetryPollSchedule: Equatable, Sendable {
         self.pollIndex = max(0, pollIndex)
     }
 
-    /// Deadline for the current poll index.
-    public var nextDeadline: Date {
-        start.addingTimeInterval(Double(pollIndex) * interval)
-    }
-
-    /// If the loop is behind by more than one interval, resync pollIndex to
-    /// ceil(elapsed / interval). Returns the (possibly resynced) poll index.
+    /// Deadline for the current poll index.If the loop is behind by more than one interval, resync pollIndex to ceil(…
     @discardableResult
     public mutating func resync(now: Date) -> Int {
         guard interval > 0 else { return pollIndex }
@@ -512,7 +479,6 @@ public struct TelemetryRecording: Codable, Identifiable, Equatable, Sendable {
     public var verifiedFields: [TelemetryRegisterCandidate.Field] { manifest.map(\.field) }
     /// Samples ordered by timestamp for replay interpolation.
     public var sortedSamples: [TelemetrySample] { samples.sorted { $0.t < $1.t } }
-    public var hasSpeed: Bool { verifiedFields.contains(.speedKmh) || samples.contains { $0.speedKmh != nil } }
     public var hasGPS: Bool { !(gpsTrack?.points.isEmpty ?? true) }
 
     public var isValidForReplay: Bool {
@@ -584,8 +550,7 @@ public struct TelemetryReplayClock: Equatable, Sendable {
         time = Swift.min(Swift.max(0, newTime), duration)
     }
 
-    /// Advance by wall-clock `dt`. Returns true while still playing; when the
-    /// end is reached without loop, playback pauses at the end.
+    /// Advance by wall-clock `dt`.
     @discardableResult
     public mutating func tick(dt: Double) -> Bool {
         guard duration > 0 else {
@@ -619,9 +584,7 @@ public enum TelemetryReplayInterpolator {
                sampleIntervalSeconds: recording.sampleIntervalSeconds)
     }
 
-    /// Interpolate over pre-sorted samples. Segments longer than
-    /// `max(2.0, 5 * sampleIntervalSeconds)` hold sample `a` (step) instead of
-    /// inventing linear motion across a recording gap.
+    /// Interpolate over pre-sorted samples.
     public static func sample(sortedSamples sorted: [TelemetrySample],
                               at time: Double,
                               sampleIntervalSeconds: Double = 0.2) -> TelemetrySample? {
@@ -629,7 +592,6 @@ public enum TelemetryReplayInterpolator {
         if time <= first.t { return first }
         guard let last = sorted.last else { return first }
         if time >= last.t { return last }
-        // Binary search for the segment containing `time`.
         var lo = 0, hi = sorted.count - 1
         while lo + 1 < hi {
             let mid = (lo + hi) / 2
@@ -672,14 +634,12 @@ public enum TelemetryReplayInterpolator {
         }
     }
 
-    /// Map a replayed sample onto the simulator state. Fields without recorded
-    /// values keep the caller's base state so manual controls do not jump.
+    /// Map a replayed sample onto the simulator state.
     public static func state(from sample: TelemetrySample,
                              base: ThemeSimulatorState = .cockpitDefault) -> ThemeSimulatorState {
         var state = base
         if let speed = sample.speedKmh { state.speedKmh = Swift.max(0, speed) }
-        // Prefer the numeric firmware gear code; fall back to the string label
-        // (legacy recordings: N -> A, R -> R, plus C/F labels).
+        // Prefer the numeric firmware gear code; fall back to the string label (legacy recordings: N -> A, R -> R, plus…
         if let code = sample.gearCode, let gear = gear(forCode: code) {
             state.gear = gear
         } else if let gear = sample.gear, let parsed = parseGear(gear) {
@@ -738,8 +698,7 @@ public enum SyntheticTelemetryRecording {
     public static func make(id: UUID = UUID(),
                             name: String = "合成示例 · 起步/巡航/转向/充电",
                             createdAt: Date = Date(timeIntervalSince1970: 1_766_000_000)) -> TelemetryRecording {
-        // 24 seconds at 5 Hz: accel 0-8s (0->42), cruise 8-14s (42), turn L/R 14-18s,
-        // charge 18-24s (speed 0, battery rising). GPS track follows the same timeline.
+        // 24 seconds at 5 Hz: accel 0-8s (0->42), cruise 8-14s (42), turn L/R 14-18s,charge 18-24s (speed 0, battery ris…
         let interval = 0.2
         let duration = 24.0
         var samples: [TelemetrySample] = []
@@ -803,7 +762,6 @@ public enum SyntheticTelemetryRecording {
                 s.odometerKm = 23720.76
                 s.tripKm = 0.76
             }
-            // GPS: straight east during accel/cruise, slight turn on signal segment.
             let along = min(t, 18) * 0.000018
             let lateral = (t >= 14 && t < 18) ? 0.00003 * sin((t - 14) / 4.0 * .pi) : 0
             s.latitude = baseLat + lateral

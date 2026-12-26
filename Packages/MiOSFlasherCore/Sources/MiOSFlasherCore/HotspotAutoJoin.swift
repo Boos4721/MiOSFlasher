@@ -1,7 +1,6 @@
 import Foundation
 
-/// Outcome classification for hotspot auto-join attempts, shared by the
-/// NetworkExtension joiner and the app status machine.
+/// Outcome classification for hotspot auto-join attempts, shared by the NetworkExtension joiner and the app statu…
 public enum HotspotJoinClassification: Equatable, Sendable {
     case applied
     case entitlementUnavailable
@@ -25,8 +24,7 @@ public enum HotspotJoinClassifier {
         return pa[0...2] == pb[0...2]
     }
 
-    /// Classify the error returned by `NEHotspotConfigurationManager.apply`.
-    /// Callers pass nil errors as `.applied` directly.
+    /// Classify the error returned by `NEHotspotConfigurationManager.apply`.Callers pass nil errors as `.applied` dir…
     public static func classifyApply(domain: String, code: Int, message: String) -> HotspotJoinClassification {
         let lower = message.lowercased()
         if domain == timeoutErrorDomain { return .timeout }
@@ -52,8 +50,7 @@ public enum HotspotJoinClassifier {
         return .other(message.isEmpty ? "未知错误" : message)
     }
 
-    /// Classify a link polling sample. nil means "still waiting" (no Wi-Fi address yet,
-    /// or same-subnet address whose TCP probe has not succeeded yet).
+    /// Classify a link polling sample.
     public static func classifyLink(wifiAddress: String?,
                                     host: String,
                                     reachable: Bool) -> HotspotJoinClassification? {
@@ -78,8 +75,7 @@ public enum HotspotJoinClassifier {
 }
 
 public enum HotspotAutoJoinPolicy {
-    /// Bounded fallback polling window used after an automatic join failure to
-    /// detect a manual connection in Settings.
+    /// Bounded fallback polling window used after an automatic join failure to detect a manual connection in Settings…
     public static let fallbackPollTimeout: TimeInterval = 45
 
     public static func isValidIPv4(_ host: String) -> Bool {
@@ -119,7 +115,6 @@ public struct HotspotAutoJoinStore {
 }
 
 /// 扫描→自动连接→自动认证之后，是否自动继续「读 Wi-Fi 参数→连热点」。
-/// 流水线/刷后核对有自己的阶段机，不抢占；每轮认证只自动触发一次，失败不循环重试。
 public enum ScanAutoHotspotPolicy {
     public static func shouldAutoReadWifiAfterAuth(autoJoinEnabled: Bool,
                                                    pipelineRunning: Bool,
@@ -133,9 +128,6 @@ public enum ScanAutoHotspotPolicy {
     }
 
     /// 临时配对成功后是否自动继续「读 Wi-Fi 参数→加入热点」。
-    /// 配对是用户刚明确完成的操作，不受「每轮认证只触发一次」限制，
-    /// 热点处于已读参数/失败/等待手动时也重新自动走一遍；
-    /// 正在连接/验证/已就绪则不重复触发。流水线/刷后核对期间仍不抢占。
     public static func shouldAutoReadWifiAfterPairing(autoJoinEnabled: Bool,
                                                       pipelineRunning: Bool,
                                                       pendingPostFlashVerify: Bool,
@@ -162,8 +154,7 @@ public enum HotspotAutoJoinStage: Equatable, Sendable {
     case failed
 }
 
-/// Pure status machine for Wi-Fi read → hotspot join → reachability verification.
-/// UI text and network side effects stay in the app layer.
+/// Pure status machine for Wi-Fi read → hotspot join → reachability verification.UI text and network side effects…
 public struct HotspotAutoJoinMachine: Equatable, Sendable {
     public private(set) var stage: HotspotAutoJoinStage = .idle
     public private(set) var failure: HotspotJoinClassification?
@@ -181,8 +172,7 @@ public struct HotspotAutoJoinMachine: Equatable, Sendable {
         manualPollingActive = false
     }
 
-    /// Marks parameters as read; returns true when the caller should start
-    /// the automatic join immediately (no redundant confirmation).
+    /// Marks parameters as read; returns true when the caller should start the automatic join immediately (no redunda…
     @discardableResult
     public mutating func parametersRead(autoJoinEnabled: Bool) -> Bool {
         stage = .parametersRead

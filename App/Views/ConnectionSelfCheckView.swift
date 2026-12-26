@@ -2,7 +2,6 @@ import SwiftUI
 import MiOSFlasherCore
 
 /// 连接自查向导（build59）：逐项 通过/警告/未通过 + 人话原因 + 一键修复。
-/// 入口在刷机页连接卡；判定在 Core `ConnectionSelfCheck`。
 struct ConnectionSelfCheckView: View {
     @EnvironmentObject private var model: AppModel
     @Environment(\.dismiss) private var dismiss

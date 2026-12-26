@@ -3,7 +3,6 @@ import XCTest
 
 final class ThemeShareUploadTests: XCTestCase {
     func testShareRouteDefinitions() {
-        // build35：litterbox（500/412）与 0x0.st（停服）已移除；catbox + filebin + uguu（短时效兜底）
         XCTAssertEqual(ShareRoute.autoOrder, [.catbox, .litterbox, .filebin, .uguu])
         XCTAssertEqual(ShareRoute.redundantPair, [.catbox, .litterbox])
         XCTAssertEqual(ShareRoute.allCases.count, 4)
@@ -24,8 +23,7 @@ final class ThemeShareUploadTests: XCTestCase {
         XCTAssertEqual(ShareRoute.uguu.endpointURL.absoluteString, "https://uguu.se/upload")
         XCTAssertTrue(ShareRoute.uguu.expiryNote.contains("3 小时"))
         XCTAssertTrue(ShareRoute.uguu.expiryNote.contains("未验证国内可达"))
-        // 上传头与下载头分离：上传必须用浏览器兼容 UA（catbox/litterbox
-        // 的 WAF 对非浏览器 UA 做 TLS 重置），下载用下载器 UA。
+        // 上传头与下载头分离：上传必须用浏览器兼容 UA（catbox/litterbox的 WAF 对非浏览器 UA 做 TLS 重置），下载用下载器 UA。
         let uploadHeaders = ThemeShareUploadPolicy.requestHeaders()
         XCTAssertTrue(uploadHeaders["User-Agent"]?.contains("Mozilla") == true)
         XCTAssertFalse(uploadHeaders["User-Agent"]?.contains("curl") == true)
@@ -53,12 +51,10 @@ final class ThemeShareUploadTests: XCTestCase {
         XCTAssertEqual(FilebinUpload.parseResponse(statusCode: 201, body: okJSON,
                                                    fileName: "eva-549f2597.ntm", expectedBytes: 4),
                        .success(URL(string: "https://filebin.net/miosflasher-eva-549f2597/eva-549f2597.ntm")!))
-        // 大小不一致硬拒绝
         guard case .failure(.invalidResponse) = FilebinUpload.parseResponse(statusCode: 201, body: okJSON,
                                                                              fileName: "eva-549f2597.ntm", expectedBytes: 5) else {
             return XCTFail("bytes mismatch must fail")
         }
-        // 非 JSON / 错误状态
         guard case .failure(.invalidResponse) = FilebinUpload.parseResponse(statusCode: 200, body: "<html>error</html>",
                                                                              fileName: "eva-549f2597.ntm", expectedBytes: 4) else {
             return XCTFail("non-JSON must fail")
@@ -93,8 +89,7 @@ final class ThemeShareUploadTests: XCTestCase {
     }
 
     func testLegacyHistoryRouteDecodesTolerantly() throws {
-        // build35 前的历史条目含 litterbox 线路（build39 已重新加入该线路）：
-        // 整表不得丢失，线路正常解码；真正未知线路降级为 nil
+        // build35 前的历史条目含 litterbox 线路（build39 已重新加入该线路）：整表不得丢失，线路正常解码；真正未知线路降级为 nil
         let legacy = """
         [{"id":"11111111-2222-3333-4444-555555555555","themeName":"旧主题","route":"litterbox","url":"https://litter.catbox.moe/old.ntm","sha256":null,"createdAt":0,"expiryNote":"litterbox 临时保存 · 72 小时后自动过期"}]
         """
@@ -204,28 +199,23 @@ final class ThemeShareUploadTests: XCTestCase {
         let okJSON = "{\"success\":true,\"files\":[{\"name\":\"eva-549f2597.ntm\",\"url\":\"https://h.uguu.se/abcd1234.ntm\",\"size\":4}]}"
         XCTAssertEqual(UguuUpload.parseResponse(statusCode: 200, body: okJSON, expectedBytes: 4),
                        .success(URL(string: "https://h.uguu.se/abcd1234.ntm")!))
-        // 大小不一致硬拒绝
         guard case .failure(.invalidResponse) = UguuUpload.parseResponse(statusCode: 200, body: okJSON, expectedBytes: 5) else {
             return XCTFail("uguu size mismatch must fail")
         }
-        // 非 uguu 域名拒绝
         let evilJSON = "{\"success\":true,\"files\":[{\"url\":\"https://evil.example/a.ntm\",\"size\":4}]}"
         guard case .failure(.wrongHost) = UguuUpload.parseResponse(statusCode: 200, body: evilJSON, expectedBytes: 4) else {
             return XCTFail("uguu wrong host must fail")
         }
-        // http 拒绝
         let httpJSON = "{\"success\":true,\"files\":[{\"url\":\"http://h.uguu.se/a.ntm\",\"size\":4}]}"
         guard case .failure(.insecureURL) = UguuUpload.parseResponse(statusCode: 200, body: httpJSON, expectedBytes: 4) else {
             return XCTFail("uguu http must fail")
         }
-        // success=false / 错误状态
         guard case .failure(.invalidResponse) = UguuUpload.parseResponse(statusCode: 200, body: "{\"success\":false}", expectedBytes: 4) else {
             return XCTFail("uguu success=false must fail")
         }
         guard case .failure(.httpStatus(503)) = UguuUpload.parseResponse(statusCode: 503, body: okJSON, expectedBytes: 4) else {
             return XCTFail("uguu 503 must fail")
         }
-        // 线路感知入口
         XCTAssertEqual(ShareUploadResponse.validate(route: .uguu, statusCode: 200, body: okJSON,
                                                     fileName: "eva-549f2597.ntm", expectedBytes: 4),
                        .success(URL(string: "https://h.uguu.se/abcd1234.ntm")!))
@@ -291,7 +281,6 @@ final class ThemeShareHistoryTests: XCTestCase {
         for (lhs, rhs) in zip(loaded, loaded.dropFirst()) {
             XCTAssertGreaterThanOrEqual(lhs.createdAt, rhs.createdAt)
         }
-        // Persistence round-trip through a fresh store instance.
         let fresh = ShareHistoryStore(defaults: defaults)
         XCTAssertEqual(fresh.load(), loaded)
     }

@@ -2,7 +2,6 @@ import SwiftUI
 import MiOSFlasherCore
 
 /// 路测数据看板（build47）：单次汇总、速度/电量曲线、档位分布、历史对比。
-/// 所有数字来自 `RoadTestAnalytics` 对真实录制的统计；无数据时明确显示「无数据」。
 
 // MARK: - Overview aggregate
 

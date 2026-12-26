@@ -462,7 +462,6 @@ struct ThemeManagerView: View {
                     .accessibilityHidden(true)
                     .id("theme-end")
 
-                // 底部余量：让最后一张卡片能完整滚出悬浮 TabBar 遮挡区
                 Color.clear
                     .frame(height: Layout.tabBarClearance)
                     .cardStackRow(top: 0, bottom: 0)

@@ -2,8 +2,6 @@ import UIKit
 import MiOSFlasherCore
 
 /// 路测合成视频片尾数据图表页（build47）：1280×720 静态图。
-/// 内容全部来自 `RoadTestAnalytics` 对真实录制的统计；无数据项画「无数据」，
-/// 不推算。电量为 BMS 百分比变化估算（%/km），不换算 Wh。
 enum RoadTestDataPageRenderer {
     private static let bg = UIColor(red: 0.043, green: 0.055, blue: 0.078, alpha: 1)
     private static let panel = UIColor(red: 0.078, green: 0.094, blue: 0.129, alpha: 1)
@@ -136,7 +134,6 @@ enum RoadTestDataPageRenderer {
             UIBezierPath(rect: CGRect(x: cursorX, y: barRect.minY, width: width, height: barRect.height)).fill()
             cursorX += width
         }
-        // Legend chips on one line; wrap to a second row if needed.
         var legendX = rect.minX + 16
         var legendY = rect.minY + 74
         let legendFont = UIFont.systemFont(ofSize: 15, weight: .medium)
@@ -178,7 +175,6 @@ enum RoadTestDataPageRenderer {
 
         let plot = CGRect(x: rect.minX + 64, y: rect.minY + 44,
                           width: rect.width - 84, height: rect.height - 76)
-        // Grid
         panelStroke.withAlphaComponent(0.55).setStroke()
         for i in 0...4 {
             let y = plot.minY + plot.height * CGFloat(i) / 4
@@ -213,7 +209,6 @@ enum RoadTestDataPageRenderer {
             CGPoint(x: plot.minX + $0.x * plot.width, y: plot.minY + $0.y * plot.height)
         }
         if cgPoints.count >= 2 {
-            // Area fill
             let area = UIBezierPath()
             area.move(to: CGPoint(x: cgPoints[0].x, y: plot.maxY))
             for point in cgPoints { area.addLine(to: point) }
@@ -221,7 +216,6 @@ enum RoadTestDataPageRenderer {
             area.close()
             color.withAlphaComponent(0.16).setFill()
             area.fill()
-            // Line
             let line = UIBezierPath()
             line.move(to: cgPoints[0])
             for point in cgPoints.dropFirst() { line.addLine(to: point) }
@@ -230,7 +224,6 @@ enum RoadTestDataPageRenderer {
             color.setStroke()
             line.stroke()
         }
-        // Endpoint dots
         color.setFill()
         for point in [cgPoints.first, cgPoints.last].compactMap({ $0 }) {
             UIBezierPath(ovalIn: CGRect(x: point.x - 4, y: point.y - 4, width: 8, height: 8)).fill()

@@ -41,7 +41,6 @@ struct FlashHomeView: View {
                     if let anchor = UIDemo.initialFlashScrollAnchor {
                         DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
                             if anchor == "hotspot-fallback" {
-                                // 嵌套在 Wi-Fi 卡片内，先让卡片完成布局再滚到兜底面板。
                                 proxy.scrollTo("wifi", anchor: .top)
                                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
                                     proxy.scrollTo(anchor, anchor: .top)
@@ -565,8 +564,7 @@ struct ConnectionCard: View {
                 .foregroundColor(Palette.textSecondary)
                 .fixedSize(horizontal: false, vertical: true)
 
-            // build60：连接自查弱化为卡片底部小字链接，不再占按钮位；
-            // 自查页本身（逐项原因 + 一键修复）不变。
+            // build60：连接自查弱化为卡片底部小字链接，不再占按钮位；自查页本身（逐项原因 + 一键修复）不变。
             Button {
                 Haptics.light()
                 model.openConnectionSelfCheck()

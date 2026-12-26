@@ -99,7 +99,6 @@ final class HotspotAutoJoinTests: XCTestCase {
         if case .other = HotspotJoinClassifier.classifyApply(domain: HotspotJoinClassifier.hotspotErrorDomain,
                                                             code: 0,
                                                             message: "配置无效") {
-            // expected
         } else {
             XCTFail("config invalid should classify as other")
         }
@@ -200,7 +199,6 @@ final class HotspotAutoJoinTests: XCTestCase {
     }
 
     func testScanAutoHotspotPolicy() {
-        // 认证后自动读 Wi-Fi→连热点：开关开、非流水线、非刷后核对、未尝试、热点空闲才触发
         XCTAssertTrue(ScanAutoHotspotPolicy.shouldAutoReadWifiAfterAuth(
             autoJoinEnabled: true, pipelineRunning: false, pendingPostFlashVerify: false,
             alreadyAttempted: false, hotspotStage: .idle))
@@ -222,19 +220,16 @@ final class HotspotAutoJoinTests: XCTestCase {
     }
 
     func testPairingAutoHotspotPolicy() {
-        // 配对成功即自动读 Wi-Fi→加入热点：空闲/已读参数/失败/等待手动都重新自动走
         for stage in [HotspotAutoJoinStage.idle, .parametersRead, .fallback, .failed] {
             XCTAssertTrue(ScanAutoHotspotPolicy.shouldAutoReadWifiAfterPairing(
                 autoJoinEnabled: true, pipelineRunning: false,
                 pendingPostFlashVerify: false, hotspotStage: stage), "stage=\(stage)")
         }
-        // 正在连接/验证/已就绪不重复触发
         for stage in [HotspotAutoJoinStage.connecting, .verifying, .ready] {
             XCTAssertFalse(ScanAutoHotspotPolicy.shouldAutoReadWifiAfterPairing(
                 autoJoinEnabled: true, pipelineRunning: false,
                 pendingPostFlashVerify: false, hotspotStage: stage), "stage=\(stage)")
         }
-        // 开关关/流水线/刷后核对不抢占
         XCTAssertFalse(ScanAutoHotspotPolicy.shouldAutoReadWifiAfterPairing(
             autoJoinEnabled: false, pipelineRunning: false,
             pendingPostFlashVerify: false, hotspotStage: .idle))

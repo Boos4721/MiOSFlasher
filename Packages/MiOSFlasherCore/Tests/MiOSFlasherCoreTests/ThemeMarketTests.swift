@@ -45,7 +45,6 @@ final class ThemeMarketTests: XCTestCase {
         XCTAssertEqual(ktm.fileName, "ktm_990.ntm")
         XCTAssertEqual(entry.downloadURL.absoluteString,
                        "https://raw.githubusercontent.com/Boos4721/MiOSFlasher/main/themes/pure_minimal/pure_minimal.ntm")
-        // 下载候选（build47）：多镜像竞速名单。
         XCTAssertEqual(entry.downloadCandidates.map(\.absoluteString), [
             "https://cdn.jsdelivr.net/gh/Boos4721/MiOSFlasher@main/themes/pure_minimal/pure_minimal.ntm",
             "https://fastly.jsdelivr.net/gh/Boos4721/MiOSFlasher@main/themes/pure_minimal/pure_minimal.ntm",
@@ -144,16 +143,13 @@ final class ThemeMarketTests: XCTestCase {
               let entry = index.themes.first else {
             return XCTFail("索引解析失败")
         }
-        // 截断 → size 不符
         XCTAssertEqual(ThemeMarketDownloadPolicy.evaluate(entry: entry, sourceURL: entry.downloadURL,
                                                           data: Array(data.dropLast(10))),
                        .failure(.sizeMismatch(expected: entry.size, actual: entry.size - 10)))
-        // HTML 落地页 → 准确报网页而非大小不符
         let html = [UInt8]("<!DOCTYPE html><html></html>".utf8)
         XCTAssertEqual(ThemeMarketDownloadPolicy.evaluate(entry: entry, sourceURL: entry.downloadURL,
                                                           data: html, contentType: "text/html"),
                        .failure(.share(.htmlResponse)))
-        // 同大小篡改一字节 → SHA-256 硬拒绝
         var tampered = data
         tampered[tampered.count - 1] ^= 0xFF
         guard case .failure(.share(.sha256Mismatch)) = ThemeMarketDownloadPolicy.evaluate(
@@ -232,11 +228,9 @@ final class ThemeMarketTests: XCTestCase {
         ])
         XCTAssertTrue(candidates.allSatisfy { $0.scheme == "https" })
         XCTAssertTrue(candidates.allSatisfy { $0.absoluteString.hasSuffix("themes/pure_minimal/pure_minimal.ntm") })
-        // 已失效/限流线路不收录
         XCTAssertFalse(hosts.contains("mirror.ghproxy.com"))
         XCTAssertFalse(hosts.contains("ghfast.top"))
         XCTAssertFalse(hosts.contains("cdn.statically.io"))
-        // 无重复
         XCTAssertEqual(Set(candidates.map(\.absoluteString)).count, candidates.count)
     }
 
@@ -318,16 +312,13 @@ final class ThemeMarketTests: XCTestCase {
         let index = ThemeMarketIndex(version: 1, updatedAt: nil, themes: [
             diffEntry(id: "only", version: "1", sha: shaA),
         ])
-        // 首次加载无旧索引：不标记
         XCTAssertTrue(ThemeMarketIndexDiff.diff(old: nil, new: index).isEmpty)
-        // 无变化：不标记、无提示
         let same = ThemeMarketIndexDiff.diff(old: index, new: index)
         XCTAssertTrue(same.isEmpty)
         XCTAssertNil(ThemeMarketIndexDiff.noticeText(for: same))
     }
 
     func testOpenAlwaysRefreshes() {
-        // 打开自动刷新走 force 路径：缓存再新也刷新
         let now = Date()
         XCTAssertTrue(ThemeMarketCachePolicy.shouldRefresh(fetchedAt: now, now: now, force: true))
         XCTAssertFalse(ThemeMarketCachePolicy.shouldRefresh(fetchedAt: now, now: now, force: false))

@@ -14,8 +14,7 @@ struct TourVideoExportView: View {
 
     @StateObject private var exporter = TourVideoExporter()
     @State private var includeCaptions = false
-    /// 自定义预设演示（build64）：选中的模拟器预设（含用户自定义）作为演示基底；
-    /// 空 = 默认场景。选择持久化，预设被删后自动回退默认。
+    /// 自定义预设演示（build64）：选中的模拟器预设（含用户自定义）作为演示基底；空 = 默认场景。
     @AppStorage("tourExportPresetID") private var presetIDRaw = ""
     @State private var presets: [SimulatorPreset] = []
     /// build65：「新建自定义预设」编辑表单；build66：编辑也是同一完整表单。
@@ -76,8 +75,7 @@ struct TourVideoExportView: View {
                 .padding(.bottom, 12)
             }
         }
-        // build59：切后台/锁屏不取消，灵动岛显示进度（后台时间有限）；
-        // 只有点「取消导出」或「关闭」才取消。
+        // build59：切后台/锁屏不取消，灵动岛显示进度（后台时间有限）；只有点「取消导出」或「关闭」才取消。
         .sheet(item: $shareItem) { item in
             ShareSheet(items: [item.url])
         }
@@ -493,8 +491,7 @@ struct TourVideoExportView: View {
         }
     }
 
-    /// 新建/编辑自定义预设（build66）：新建写入、编辑原地更新（保留 id/createdAt），
-    /// 一律 isBuiltIn = false；保存后刷新列表并保持选中作演示基底。
+    /// 新建/编辑自定义预设（build66）：新建写入、编辑原地更新（保留 id/createdAt），一律 isBuiltIn = false；保存后刷新列表并保持选中作演示基底。
     private func saveCustomPreset(_ draft: SimulatorCustomPresetDraft) {
         let store = SimulatorPresetStore()
         do {

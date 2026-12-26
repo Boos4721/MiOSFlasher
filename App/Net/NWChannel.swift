@@ -3,10 +3,6 @@ import Darwin
 import MiOSFlasherCore
 
 /// 阻塞式 BSD Socket 通道（保留旧类名，避免上层刷机/RPC 代码改动）。
-///
-/// 车机热点下 Network.framework 的 requiredInterfaceType=.wifi 曾在 en0 已拿到
-/// 192.168.1.3 时仍报 ENETUNREACH。可用参考 IPA 使用 getaddrinfo + socket +
-/// 非阻塞 connect + poll + getsockopt(SO_ERROR)，这里与其保持一致，不绑定接口。
 final class NWChannel {
     enum Failure: LocalizedError {
         case notReady(String)
@@ -113,8 +109,7 @@ final class NWChannel {
     }
 
     private func adopt(_ fd: Int32) {
-        // 提交窗口内链路长时间无数据（车机写 Flash），开 TCP keepalive
-        // 避免热点 NAT/车机空闲回收把连接断掉。
+        // 提交窗口内链路长时间无数据（车机写 Flash），开 TCP keepalive避免热点 NAT/车机空闲回收把连接断掉。
         if !isDatagram {
             var one: Int32 = 1
             _ = setsockopt(fd, SOL_SOCKET, SO_KEEPALIVE, &one, socklen_t(MemoryLayout<Int32>.size))
@@ -172,7 +167,6 @@ final class NWChannel {
         let deadline = Date().addingTimeInterval(timeout)
         guard let part = try receiveSome(deadline: deadline) else { return nil }
         if part.isEmpty && isDatagram {
-            // 0 字节 UDP 数据报：短暂退避并返回 nil（让上层计入一次尝试），避免忙等空转。
             let remaining = deadline.timeIntervalSinceNow
             if remaining > 0 {
                 Thread.sleep(forTimeInterval: Swift.min(0.01, remaining))

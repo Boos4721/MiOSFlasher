@@ -1,11 +1,6 @@
 import Foundation
 
-/// Minimal raw-DEFLATE (RFC 1951) decoder.
-///
-/// The TFT OTA package is a `D2X5` header followed by a ZIP archive whose
-/// payload entries are deflated, so the firmware validator needs to inflate
-/// them in order to verify the per-partition MD5 sums and the BES/A7 image
-/// headers before anything is written to the dashboard.
+/// Minimal raw-DEFLATE (RFC 1951) decoder.The TFT OTA package is a `D2X5` header followed by a ZIP archive whose…
 public enum Inflate {
     public enum Failure: LocalizedError {
         case truncated
@@ -117,7 +112,6 @@ public enum Inflate {
         var output = [UInt8]()
         let limit = maxOutput.map { Swift.max(0, $0) } ?? Int.max
         if let expectedSize = expectedSize, expectedSize > 0 {
-            // Never pre-allocate attacker-controlled declared sizes wholesale.
             output.reserveCapacity(Swift.min(expectedSize, limit, 8 * 1024 * 1024))
         }
 

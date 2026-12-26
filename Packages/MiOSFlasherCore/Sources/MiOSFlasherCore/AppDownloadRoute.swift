@@ -1,8 +1,6 @@
 import Foundation
 
 /// IPA 下载线路（参照 NinebotDebug `FirmwareDownloadRoute`）。
-/// 代理线路只在原始 host 为 github.com / raw.githubusercontent.com 时改写：
-/// `url = proxyBase + "/" + 原始 URL`。
 public enum AppDownloadRoute: String, CaseIterable, Identifiable, Sendable {
     case github
     case ghProxyCom = "gh-proxy.com"

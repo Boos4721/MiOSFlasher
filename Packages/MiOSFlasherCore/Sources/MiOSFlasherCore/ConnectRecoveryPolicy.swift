@@ -1,10 +1,6 @@
 import Foundation
 
-/// BLE 建连失败的分类。连接路径用缓存的设备列表直接建连时，
-/// CoreBluetooth 的已知外设状态可能已过期（外设不在广播、缓存被回收），
-/// 表现为 retrievePeripherals 无结果、didFailToConnect 或连接挂起超时；
-/// 而重新扫描会刷新发现状态，随后再连通常成功。策略据此决定：
-/// 可恢复类失败先自动重发现再重试一次，真失败才报错。
+/// BLE 建连失败的分类。
 public enum ConnectFailureKind: Equatable, Sendable {
     /// 缓存外设已不可见（retrievePeripherals 无结果）。
     case stalePeripheral
@@ -25,10 +21,7 @@ public enum ConnectRecoveryAction: Equatable, Sendable {
     case fail
 }
 
-/// 连接车辆的自动恢复策略：首次建连失败若属于「缓存状态过期」类，
-/// 自动走一遍发现刷新再重试一次（对用户透明，仅状态文案提示）；
-/// 重发现窗口内仍找不到车辆广播，或第二次建连仍失败，则判定真失败，
-/// 给出准确文案。重试有界：最多 2 次建连 + 1 次重发现。
+/// 连接车辆的自动恢复策略：首次建连失败若属于「缓存状态过期」类，自动走一遍发现刷新再重试一次（对用户透明，仅状态文案提示）；重发现窗口内仍找不到车辆广播，或第二次建连仍失败，则判定真失败，给出准确文案。
 public enum ConnectRecoveryPolicy {
     /// 首次建连看门狗：缓存路径若挂起，10 秒内转入重发现，不让用户干等。
     public static let firstAttemptTimeout: TimeInterval = 10
@@ -52,8 +45,7 @@ public enum ConnectRecoveryPolicy {
         }
     }
 
-    /// 重发现时判定广播是否为目标车辆：优先按外设标识匹配；
-    /// 标识在蓝牙状态重置后可能变化，广播名（序列号派生、每车唯一）非空且相等时也算命中。
+    /// 重发现时判定广播是否为目标车辆：优先按外设标识匹配；标识在蓝牙状态重置后可能变化，广播名（序列号派生、每车唯一）非空且相等时也算命中。
     public static func matchesRediscovery(targetID: UUID, targetName: String,
                                           discoveredID: UUID, discoveredName: String) -> Bool {
         if targetID == discoveredID { return true }

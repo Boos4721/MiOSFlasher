@@ -3,9 +3,6 @@ import CoreLocation
 import MiOSFlasherCore
 
 /// W2 路测 GPS 轨迹记录器（CoreLocation，when-in-use）。
-///
-/// 后台记录仅在用户主动开启「后台记录 GPS」时才会请求 `.authorizedAlways`，
-/// 并需要在系统设置里允许「始终」定位；后台定位明显更耗电，界面文案已如实说明。
 @MainActor
 final class LocationTrackRecorder: NSObject, ObservableObject, CLLocationManagerDelegate {
     @Published private(set) var authorizationStatus: CLAuthorizationStatus = .notDetermined
@@ -58,10 +55,7 @@ final class LocationTrackRecorder: NSObject, ObservableObject, CLLocationManager
         }
     }
 
-    /// Applies the pure authorization policy. Background updates are only
-    /// ever enabled under authorizedAlways, and Info.plist declares the
-    /// location background mode that setting requires (without it iOS
-    /// throws NSInternalInconsistencyException and crashes on toggle).
+    /// Applies the pure authorization policy.
     private func reapplyAuthorizationPolicy() {
         #if DEBUG
         if ProcessInfo.processInfo.environment["MIOS_UI_DEMO"] == "1" { return }
@@ -79,8 +73,7 @@ final class LocationTrackRecorder: NSObject, ObservableObject, CLLocationManager
         manager.showsBackgroundLocationIndicator = decision.showsBackgroundIndicator
     }
 
-    /// Start a track. `referenceDate` is the recording zero shared with the
-    /// telemetry pipeline so GPS `t` and telemetry `t` line up.
+    /// Start a track.
     func start(referenceDate: Date? = nil) {
         lastError = nil
         points = []
@@ -114,8 +107,7 @@ final class LocationTrackRecorder: NSObject, ObservableObject, CLLocationManager
         lastError = nil
     }
 
-    /// Filter raw fixes: drop invalid/negative accuracy and stale cached fixes
-    /// (older than 2 s before the recording zero). Returns nil when rejected.
+    /// Filter raw fixes: drop invalid/negative accuracy and stale cached fixes (older than 2 s before the recording z…
     static func point(for location: CLLocation, referenceDate: Date) -> TelemetryGPSTrack.Point? {
         guard location.horizontalAccuracy >= 0 else { return nil }
         let rawT = location.timestamp.timeIntervalSince(referenceDate)
@@ -130,7 +122,6 @@ final class LocationTrackRecorder: NSObject, ObservableObject, CLLocationManager
               let point = Self.point(for: location, referenceDate: start) else { return }
         points.append(point)
         if points.count > TelemetryRecording.maxSamples {
-            // Batch-remove 1024 so the UI does not re-publish on every fix.
             points.removeFirst(min(1024, points.count))
         }
     }
@@ -139,10 +130,7 @@ final class LocationTrackRecorder: NSObject, ObservableObject, CLLocationManager
         let status = manager.authorizationStatus
         Task { @MainActor in
             self.authorizationStatus = status
-            // Re-apply on every authorization change so a fresh "always"
-            // grant enables background updates immediately (and a downgrade
-            // in Settings turns them back off) instead of waiting for the
-            // next start.
+            // Re-apply on every authorization change so a fresh "always"grant enables background updates immediately (and a…
             self.reapplyAuthorizationPolicy()
             if status == .authorizedWhenInUse || status == .authorizedAlways {
                 if self.startDate != nil { self.startUpdates() }

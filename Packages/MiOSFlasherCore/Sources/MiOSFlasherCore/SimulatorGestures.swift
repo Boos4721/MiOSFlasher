@@ -1,18 +1,6 @@
 import Foundation
 
-/// Simulator canvas gesture vocabulary (F10).
-public enum SimulatorGesture: Equatable, Sendable {
-    /// Vertical drag changed by `delta` normalized units (-1...1; negative = brake, positive = throttle).
-    case verticalDrag(delta: Double)
-    case verticalDragEnded
-    /// Horizontal swipe direction: -1 = right-to-left (right turn), +1 = left-to-right (left turn).
-    case horizontalSwipe(direction: Int)
-    case longPress
-}
-
-/// Pure gesture -> telemetry mapping with smoothing / inertia. The gesture
-/// writes through to the same `ThemeSimulatorState` the sliders edit, so
-/// sliders remain authoritative and always reflect gesture changes.
+/// Simulator canvas gesture vocabulary (F10).Pure gesture -> telemetry mapping with smoothing / inertia.
 public struct SimulatorGestureController: Equatable, Sendable {
     /// Speed target 0...120 km/h, reached smoothly through `speedKmh`.
     public private(set) var targetSpeedKmh: Double
@@ -34,8 +22,7 @@ public struct SimulatorGestureController: Equatable, Sendable {
         min(120, max(0, v))
     }
 
-    /// Convert a vertical drag delta in points to a target-speed change.
-    /// Dragging up (negative dy in UIKit) = throttle; dragging down = brake.
+    /// Convert a vertical drag delta in points to a target-speed change.Dragging up (negative dy in UIKit) = throttle…
     public mutating func applyVerticalDrag(dyPoints: Double, currentSpeed: Double? = nil) {
         if let current = currentSpeed {
             let clamped = Self.clampSpeed(current)
@@ -51,8 +38,7 @@ public struct SimulatorGestureController: Equatable, Sendable {
         targetSpeedKmh = Self.clampSpeed(targetSpeedKmh + normalizedDelta * 120.0)
     }
 
-    /// Horizontal swipe: sets the corresponding turn signal (mutually exclusive),
-    /// clearing hazard and the opposite side.
+    /// Horizontal swipe: sets the corresponding turn signal (mutually exclusive),clearing hazard and the opposite sid…
     public mutating func applySwipe(to state: inout ThemeSimulatorState, direction: Int) {
         guard direction != 0 else { return }
         state.hazard = false

@@ -20,10 +20,7 @@ struct MiOSFlasherApp: App {
 }
 
 #if DEBUG
-/// Simulator-only harness: launched with -gps-background-selftest, it turns
-/// background GPS recording on and starts a track, then logs a marker.
-/// Exercises the exact toggle path that used to crash without the location
-/// background mode. Never compiled into Release/Hotspot builds.
+/// Simulator-only harness: launched with -gps-background-selftest, it turns background GPS recording on and start…
 @MainActor
 enum GPSBackgroundSelfTest {
     private static var recorder: LocationTrackRecorder?

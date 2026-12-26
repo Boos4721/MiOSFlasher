@@ -56,7 +56,6 @@ struct TelemetryRecordingsView: View {
                 }
                 .onAppear {
                     #if DEBUG
-                    // DEBUG-only: bring the discovery scan card into view for demo screenshots.
                     let demo = ProcessInfo.processInfo.environment["MIOS_UI_DEMO_TELEMETRY_DEMO"] ?? ""
                     if demo.hasPrefix("scan") {
                         DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
@@ -97,7 +96,6 @@ struct TelemetryRecordingsView: View {
         .onAppear {
             model.refreshTelemetryRecordings()
             #if DEBUG
-            // DEBUG-only demo state for screenshots (never present in Release/Hotspot).
             if let demo = ProcessInfo.processInfo.environment["MIOS_UI_DEMO_TELEMETRY_DEMO"], !demo.isEmpty {
                 pipeline.applyDemoState(demo)
                 now = Date()
@@ -110,12 +108,10 @@ struct TelemetryRecordingsView: View {
             }
         }
         .onChange(of: locationRecorder.points.count) { _ in
-            // Live GPS feed: push the growing track into the pipeline while recording.
             guard pipeline.mode == .recording || pipeline.mode == .live else { return }
             pipeline.updateGPSTrack(TelemetryGPSTrack(points: locationRecorder.points))
         }
         .onDisappear {
-            // Do not stop an active recording on dismiss; user controls it explicitly.
         }
         .sheet(item: $selectedRecording) { recording in
             replayThemePicker(recording)
@@ -233,7 +229,6 @@ struct TelemetryRecordingsView: View {
                 if pipeline.mode == .idle {
                     AppButton(title: "开始录制（只读）", icon: "record.circle", tone: .accent, filled: true,
                               compact: true, expand: true, disabled: !model.authenticated) {
-                        // Shared zero for telemetry t and GPS t.
                         let start = Date()
                         now = start
                         if recordWithGPS && locationRecorder.points.isEmpty {
@@ -246,7 +241,6 @@ struct TelemetryRecordingsView: View {
                               compact: true, expand: true) {
                         let track = locationRecorder.stop()
                         if recordWithGPS && !track.points.isEmpty {
-                            // GPS points share the pipeline's sessionStart zero.
                             model.telemetryPipeline.updateGPSTrack(track)
                         }
                         model.stopTelemetryRecording()

@@ -1,7 +1,6 @@
 import Foundation
 
-/// 应用内更新检查的纯逻辑：发布 tag 解析、Release JSON 解析、强制更新标记、
-/// SHA-256 摘要校验与提示策略。网络与界面留在 App 层。
+/// 应用内更新检查的纯逻辑：发布 tag 解析、Release JSON 解析、强制更新标记、SHA-256 摘要校验与提示策略。
 public struct ParsedReleaseTag: Equatable, Sendable {
     public let versionName: String
     public let build: Int
@@ -28,13 +27,6 @@ public struct ParsedReleaseTag: Equatable, Sendable {
 }
 
 /// 发布说明里的强制更新标记。
-///
-/// 约定（写入 README 的 Release 说明）：
-/// - 单独一行 `min-build: N`（可写成列表项 / 加粗 / 行内代码）表示 build < N 的客户端强制更新；
-/// - 单独一行 `[force]` 表示该 Release 对低于它的所有版本强制更新（等价于 `min-build: <本版本 build>`）；
-/// - 单独一行 `min-version: <版本号>-build<N>` 表示低于该「版本号+build」的客户端强制更新
-///   （build 号跨上游版本重新计数，只比 build 会漏掉旧版本线 build 号更大的旧版）；
-/// - 多者同时出现时取较大值。
 public struct AppReleaseMarkers: Equatable, Sendable {
     public let minimumBuild: Int?
     public let hasForceFlag: Bool
@@ -183,8 +175,7 @@ public enum AppUpdateDigestSource: String, Equatable, Sendable {
     case none
 }
 
-/// 防倒卖启动弹窗：新版内置兜底文案；远程 update.json 的 `announcement`
-/// 可热更新文案（旧版无此字段解析，靠更新弹窗 releaseNotes 首行同文案触达）。
+/// 防倒卖启动弹窗：新版内置兜底文案；远程 update.json 的 `announcement`可热更新文案（旧版无此字段解析，靠更新弹窗 releaseNotes 首行同文案触达）。
 public enum AntiResaleNotice {
     public static let title = "闲鱼倒卖狗死全家"
     public static let body = "本软件免费开源，禁止倒卖。闲鱼倒卖狗死全家。"
@@ -211,8 +202,7 @@ public struct AppUpdateInfo: Equatable, Sendable {
     public let minimumBuild: Int
     /// 清单显式声明强制更新时为 true。
     public let forceUpdateFlag: Bool
-    /// 生效的最低版本号（update.json `minVersionName` / 说明 `min-version:` /
-    /// `[force]` 合并后的最大值）；nil 表示只按 build 比较。
+    /// 生效的最低版本号（update.json `minVersionName` / 说明 `min-version:` /`[force]` 合并后的最大值）；nil 表示只按 build 比较。
     public let minimumVersionName: String?
     /// 生效的最低版本号对应的 build。
     public let minimumVersionBuild: Int
@@ -256,7 +246,6 @@ public struct AppUpdateInfo: Equatable, Sendable {
         let manifestMinimum = forcedByManifest ? Swift.max(versionCode, explicitMin) : explicitMin
         self.minimumBuild = Swift.max(notesMinimum, manifestMinimum)
         self.forceUpdateFlag = manifestForceUpdate || markers.hasForceFlag
-        // 最低版本取各来源最大值：清单 minVersion、说明 min-version、[force]/forceUpdate（=本版本）。
         var candidates: [(name: String, build: Int)] = []
         if let manifestMinVersionName,
            AppUpdateReleaseParser.isValidVersion(manifestMinVersionName) {
@@ -279,8 +268,6 @@ public struct AppUpdateInfo: Equatable, Sendable {
     }
 
     /// 发布是否提供可校验的 SHA-256 摘要。
-    public var hasDigest: Bool { digest != nil }
-    /// 下载完成后需要二次确认「无法校验完整性」。
     public var requiresIntegrityConfirmation: Bool { digest == nil }
 
     public init(tag: ParsedReleaseTag, releaseNotes: String = "") {
@@ -296,8 +283,7 @@ public struct AppUpdateInfo: Equatable, Sendable {
     public var displayVersion: String { "\(versionName) (build \(versionCode))" }
     public var notesSummary: String { AppUpdateNotes.summary(releaseNotes) }
 
-    /// 版本比较先比 versionName 再比 build：新版起 build 号按上游版本
-    /// 重新计数，仅比 build 会漏掉跨版本更新。未提供 currentVersion 时退回旧语义。
+    /// 版本比较先比 versionName 再比 build：新版起 build 号按上游版本重新计数，仅比 build 会漏掉跨版本更新。
     public func updateAvailable(currentBuild: Int, currentVersion: String? = nil) -> Bool {
         if let currentVersion {
             let order = Self.compareVersionNames(versionName, currentVersion)
@@ -320,7 +306,6 @@ public struct AppUpdateInfo: Equatable, Sendable {
     public func isForceUpdate(currentBuild: Int) -> Bool { minimumBuild > currentBuild }
 
     /// 版本感知的强制更新判定：当前「版本号+build」低于最低版本即强制。
-    /// 旧版本线 build 号可能更大，只比 build 会漏判。
     public func isForceUpdate(currentBuild: Int, currentVersion: String?) -> Bool {
         if let minimumVersionName, let currentVersion {
             let order = Self.compareVersionNames(currentVersion, minimumVersionName)
@@ -562,8 +547,7 @@ public enum AppUpdateReleaseParser {
         return AppUpdateInfo(tag: tag)
     }
 
-    /// 解析 Release 资产 `update.json`。字段不合法（tag 不一致、缺少/非法
-    /// SHA-256、资产大小越界或 downloadURL 被篡改）整体拒绝，回退 API 路径。
+    /// 解析 Release 资产 `update.json`。
     public static func parseManifestJSON(_ data: Data) -> AppUpdateManifest? {
         guard !data.isEmpty, data.count <= AppUpdateEndpoint.maxJSONBytes,
               let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
@@ -727,7 +711,6 @@ public enum AppUpdatePromptPolicy: Equatable, Sendable {
 }
 
 /// App 更新偏好、缓存、忽略版本与上次检查时间（UserDefaults 持久化）。
-/// 自动检查每次启动都会执行（不再使用 24 小时节流），仅受设置开关控制。
 public struct AppUpdateStore {
     public static let autoCheckKey = "mios.appUpdate.autoCheck"
     public static let lastCheckKey = "mios.appUpdate.lastCheckAt"
@@ -858,7 +841,6 @@ public struct AppUpdateStore {
                              currentVersion: String? = nil) -> AppUpdatePromptPolicy {
         guard info.updateAvailable(currentBuild: currentBuild, currentVersion: currentVersion) else { return .none }
         if info.isForceUpdate(currentBuild: currentBuild, currentVersion: currentVersion) { return .forced }
-        // ignoredBuild 是旧版本线的 build 号；跨版本更新不被它压住。
         let crossVersion = currentVersion.map {
             AppUpdateInfo.compareVersionNames(info.versionName, $0) > 0
         } ?? false

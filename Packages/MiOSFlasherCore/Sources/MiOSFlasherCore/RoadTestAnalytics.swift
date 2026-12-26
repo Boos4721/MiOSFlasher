@@ -1,11 +1,6 @@
 import Foundation
 
 /// 路测数据看板（build47）：纯统计层。
-///
-/// 所有指标只来自录制里真实存在的采样 / GPS 点。字段缺失时返回 nil，
-/// UI 与视频数据页据此明确显示「无数据」，不推算、不补假值。
-/// 电量沿用 build46 的 BMS-only 解析结果（`TelemetrySample.batteryPercent`
-/// 已由 BMS/BFG 实证寄存器解码，>100 哨兵在解码层已判为无读数）。
 
 public enum RoadTestDistanceSource: String, Equatable, Sendable {
     case odometer
@@ -88,8 +83,7 @@ public struct RoadTestSummary: Equatable, Sendable {
     }
 }
 
-/// 一条录制与「上一条（更早）录制」的对比。差值 = 本条 - 上一条；
-/// 任一侧无数据时差值为 nil，UI 显示「无数据」而不是 0。
+/// 一条录制与「上一条（更早）录制」的对比。
 public struct RoadTestComparison: Equatable, Sendable {
     public let summary: RoadTestSummary
     public let previous: RoadTestSummary?
@@ -100,10 +94,6 @@ public struct RoadTestComparison: Equatable, Sendable {
     }
 
     public var distanceDeltaKm: Double? { delta(summary.distanceKm, previous?.distanceKm) }
-    public var durationDeltaSeconds: Double? {
-        guard let previous else { return nil }
-        return summary.durationSeconds - previous.durationSeconds
-    }
     public var maxSpeedDeltaKmh: Double? { delta(summary.maxSpeedKmh, previous?.maxSpeedKmh) }
     public var averageSpeedDeltaKmh: Double? { delta(summary.averageSpeedKmh, previous?.averageSpeedKmh) }
     public var consumptionDeltaPercentPerKm: Double? {
@@ -294,7 +284,6 @@ public enum RoadTestAnalytics {
             guard dt > 0 else { continue }
             let segment = haversineKm(lat1: a.latitude, lon1: a.longitude,
                                       lat2: b.latitude, lon2: b.longitude)
-            // 长时间缺口或隐含速度异常的段不计，避免把漂移算成里程。
             guard dt <= 30, segment <= dt * 0.08 + 0.02 else { continue }
             total += segment
             counted = true
@@ -331,9 +320,7 @@ public enum RoadTestAnalytics {
                                              durationSeconds: Double,
                                              speedPoints: [RoadTestSeriesPoint],
                                              gapThreshold: Double) -> Double? {
-        // 速度采样覆盖充分时用时间加权平均速：与最高速同源、不会出现
-        // 「平均速 > 最高速」的自相矛盾（里程表刻度异常时距离÷时长会越界）。
-        // 覆盖不足时才退到里程÷时长。
+        // 速度采样覆盖充分时用时间加权平均速：与最高速同源、不会出现「平均速 > 最高速」的自相矛盾（里程表刻度异常时距离÷时长会越界）。
         if speedPoints.count >= 2 {
             var integral = 0.0
             var covered = 0.0
@@ -468,8 +455,7 @@ public struct RoadTestChartPoint: Equatable, Sendable {
 }
 
 public enum RoadTestChartGeometry {
-    /// 把序列归一化到单位矩形。`valueRange` 为 nil 时用序列自身范围并留边距；
-    /// 电量图应传 0...100 固定量程，速度图传 0...max。
+    /// 把序列归一化到单位矩形。
     public static func normalizedPoints(series: [RoadTestSeriesPoint],
                                         duration: Double,
                                         valueRange: ClosedRange<Double>? = nil) -> [RoadTestChartPoint] {

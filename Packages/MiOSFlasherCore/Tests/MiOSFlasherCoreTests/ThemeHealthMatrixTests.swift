@@ -41,30 +41,23 @@ final class ThemeHealthMatrixTests: XCTestCase {
         XCTAssertTrue(groups.contains(.contact))
         XCTAssertTrue(groups.contains(.dock))
 
-        // battery 0/20/100, speeds 0/42/88/120, gears P/A/E/D/S/R/H/X1/X2
         XCTAssertEqual(Set(vectors.filter { $0.group == .battery }.compactMap(\.battery)), [0, 20, 100])
         XCTAssertEqual(Set(vectors.filter { $0.group == .speed }.compactMap(\.speed)), [0, 42, 88, 120])
         XCTAssertEqual(Set(vectors.filter { $0.group == .gear }.compactMap(\.gear)), ["P", "A", "E", "D", "S", "R", "H", "X1", "X2"])
-        // weather 1..18 valid + invalid extras
         let weatherValid = vectors.filter { $0.group == .weather && $0.weatherValid == true && ($0.weatherType ?? 0) >= 1 }
         XCTAssertEqual(Set(weatherValid.compactMap(\.weatherType)), Set(1...18))
         XCTAssertTrue(vectors.contains { $0.group == .weather && $0.weatherValid == false })
-        // day/night
         XCTAssertEqual(Set(vectors.filter { $0.group == .dayNight }.compactMap(\.weatherFlag)), [0, 1])
-        // signals
         XCTAssertTrue(vectors.contains { $0.turnLeft == true })
         XCTAssertTrue(vectors.contains { $0.turnRight == true })
         XCTAssertTrue(vectors.contains { $0.hazard == true })
         XCTAssertTrue(vectors.contains { $0.beamOn == true })
         XCTAssertTrue(vectors.contains { $0.absOn == true })
         XCTAssertTrue(vectors.contains { $0.lowBattery == true })
-        // charging on/off
         XCTAssertEqual(Set(vectors.filter { $0.group == .charging }.compactMap(\.charging)), [false, true])
-        // calls
         XCTAssertEqual(Set(vectors.filter { $0.group == .call }.compactMap(\.callState)), [1, 2])
         XCTAssertTrue(vectors.contains { $0.callElapsed == 65 })
         XCTAssertNotNil(vectors.first { $0.group == .contact }?.callContact)
-        // dock pages + modal programs
         let docks = vectors.filter { $0.group == .dock }
         XCTAssertEqual(Set(docks.compactMap(\.dockPage)), ["home", "navigation", "music", "settings", "battery", "phone"])
         let modalByPage = Dictionary(uniqueKeysWithValues: docks.map { ($0.dockPage ?? "", $0.expectedModalProgram) })
@@ -158,7 +151,6 @@ final class ThemeHealthMatrixTests: XCTestCase {
     }
 
     func testBlankFrameDetectedViaUniformSyntheticFrames() {
-        // Uniform black frame 854x480 RGBA.
         let pixels = [UInt8](repeating: 0, count: 854 * 480 * 4)
         let blank = HealthMatrixEvaluator.statsFromRGBA(pixels, width: 854, height: 480, sampleStep: 8)
         XCTAssertTrue(blank.decodable)
@@ -175,7 +167,6 @@ final class ThemeHealthMatrixTests: XCTestCase {
         XCTAssertEqual(report.findings.map(\.issue), [.blankFrame])
         XCTAssertEqual(report.passed, 0)
 
-        // Single flat color (not black) is also blank by the MAD heuristic.
         let gray = [UInt8](repeating: 128, count: 16 * 16 * 4)
         let grayStats = HealthMatrixEvaluator.statsFromRGBA(gray, width: 16, height: 16, sampleStep: 1)
         XCTAssertLessThan(grayStats.luminanceMad, 0.01)
@@ -183,7 +174,6 @@ final class ThemeHealthMatrixTests: XCTestCase {
     }
 
     func testRichSyntheticFrameIsNotBlank() {
-        // Half black, half white with a colored pixel block -> high MAD & colors.
         let w = 32, h = 32
         var pixels = [UInt8](repeating: 0, count: w * h * 4)
         for y in 0..<h {
@@ -212,7 +202,6 @@ final class ThemeHealthMatrixTests: XCTestCase {
         XCTAssertTrue(report.isClean, "rich frame should pass: \(report.findings)")
         XCTAssertEqual(report.passed, 1)
 
-        // Invalid pixel buffer is undecodable -> frameCaptureFailed.
         let badStats = HealthMatrixEvaluator.statsFromRGBA([1, 2, 3], width: 854, height: 480)
         XCTAssertFalse(badStats.decodable)
     }

@@ -34,8 +34,7 @@ struct TelemetryRecordingStore: Sendable {
         try? FileManager.default.removeItem(at: url)
     }
 
-    /// Saved recordings, newest first. Corrupt files are skipped silently;
-    /// use `listWithDiagnostics()` to surface them.
+    /// Saved recordings, newest first.
     func list() -> [TelemetryRecording] {
         listWithDiagnostics().recordings
     }

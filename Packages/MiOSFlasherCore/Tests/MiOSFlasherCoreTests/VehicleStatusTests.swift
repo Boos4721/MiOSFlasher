@@ -117,9 +117,7 @@ final class VehicleStatusTests: XCTestCase {
     // MARK: - 乐干面只读寄存器解码
 
     func testCapacityDecodeU16AndU32() {
-        // 20000 mAh (u16) -> 20.0 Ah
         XCTAssertEqual(VehicleInfoRegisterDecoder.capacityAh(bytes: [0x20, 0x4E]), 20.0)
-        // 100000 mAh (u32) -> 100.0 Ah
         XCTAssertEqual(VehicleInfoRegisterDecoder.capacityAh(bytes: [0xA0, 0x86, 0x01, 0x00]), 100.0)
         XCTAssertNil(VehicleInfoRegisterDecoder.capacityAh(bytes: [0x00, 0x00]))
         XCTAssertNil(VehicleInfoRegisterDecoder.capacityAh(bytes: [0x01]))
@@ -127,10 +125,8 @@ final class VehicleStatusTests: XCTestCase {
     }
 
     func testBatteryVoltageAndDashBatteryGuards() {
-        // 5420 * 0.01 = 54.2 V
         XCTAssertEqual(VehicleInfoRegisterDecoder.batteryVoltageV(bytes: [0x2C, 0x15]), 54.2)
         XCTAssertNil(VehicleInfoRegisterDecoder.batteryVoltageV(bytes: [0x00, 0x00]))
-        // 25000 * 0.01 = 250 V > 200 -> 不合理
         XCTAssertNil(VehicleInfoRegisterDecoder.batteryVoltageV(bytes: [0xA8, 0x61]))
         XCTAssertEqual(VehicleInfoRegisterDecoder.dashBatteryPercent(bytes: [86, 0]), 86)
         XCTAssertNil(VehicleInfoRegisterDecoder.dashBatteryPercent(bytes: [101, 0]))
@@ -141,12 +137,10 @@ final class VehicleStatusTests: XCTestCase {
         XCTAssertNil(VehicleInfoRegisterDecoder.versionRaw(bytes: [0, 0]))
         XCTAssertEqual(VehicleInfoRegisterDecoder.profileRaw(bytes: [2]), 2)
         XCTAssertNil(VehicleInfoRegisterDecoder.profileRaw(bytes: []))
-        // DIS 2.4.6 的 nibble 打包形态
         XCTAssertEqual(NinebotVersion.format(0x0246), "2.4.6")
     }
 
     func testAssembleRemainingCapacityCrossGuard() {
-        // 总容量 20.0 Ah，剩余 17.8 Ah -> 有效，剩余百分比 89%
         let ok = VehicleInfoRegisterDecoder.assemble(responses: [
             .totalCapacity: [0x20, 0x4E],
             .remainingCapacity: [0x88, 0x45],
@@ -166,7 +160,6 @@ final class VehicleStatusTests: XCTestCase {
         XCTAssertEqual(ok.dashVersionRaw, 0x0105)
         XCTAssertEqual(ok.answeredFields.count, VehicleInfoField.allCases.count)
 
-        // 剩余 25.0 Ah > 总容量 20.0 * 1.05 -> 语义不符，作废
         let bad = VehicleInfoRegisterDecoder.assemble(responses: [
             .totalCapacity: [0x20, 0x4E],
             .remainingCapacity: [0xA8, 0x61],
@@ -219,13 +212,11 @@ final class VehicleStatusTests: XCTestCase {
         XCTAssertEqual(entries.first?.socPercent, 88)
         XCTAssertEqual(VehicleInfoHistory.series(entries) { $0.socPercent }, [88, 87, 86])
         XCTAssertEqual(VehicleInfoHistory.series(entries) { $0.voltageV }, [54.0, 54.0])
-        // 按车过滤
         let other = VehicleInfoHistoryEntry(at: Date(timeIntervalSince1970: 99),
                                             vehicleKey: "2PDE******7890",
                                             socPercent: 50, voltageV: 60, remainingCapacityAh: nil)
         let mixed = entries + [other]
         XCTAssertEqual(VehicleInfoHistory.entries(for: "23DG0000000001", in: mixed).count, 3)
-        // Codable 往返
         let data = try? JSONEncoder().encode(entries)
         let decoded = data.flatMap { try? JSONDecoder().decode([VehicleInfoHistoryEntry].self, from: $0) }
         XCTAssertEqual(decoded, entries)
@@ -259,13 +250,11 @@ final class VehicleStatusTests: XCTestCase {
         let snapshot = VehicleStatusBuilder.build(input)
         XCTAssertFalse(snapshot.isCachedLastConnected)
 
-        // 落盘缓存往返：解码后与原快照完全一致（SN 只存脱敏值）。
         let data = try JSONEncoder().encode(snapshot)
         let decoded = try JSONDecoder().decode(VehicleStatusSnapshot.self, from: data)
         XCTAssertEqual(decoded, snapshot)
         XCTAssertFalse(String(decoding: data, as: UTF8.self).contains("2PDE0000000001"))
 
-        // 缓存展示态：来源标注缓存、标记过期，捕获时间与读数不变。
         let cached = decoded.asCachedLastConnected()
         XCTAssertTrue(cached.isCachedLastConnected)
         XCTAssertTrue(cached.isStale)

@@ -3,7 +3,6 @@ import SwiftUI
 import MiOSFlasherCore
 
 /// 仅用于本地截图/预览的展示状态注入（DEBUG 构建，通过环境变量触发）。
-/// Release / Hotspot 构建里这些分支会被编译剔除，不影响协议与业务逻辑。
 enum UIDemo {
     static var initialTab: AppTab {
         #if DEBUG
@@ -90,7 +89,6 @@ enum UIDemo {
             let cg = ctx.cgContext
             UIColor(red: 0.03, green: 0.04, blue: 0.06, alpha: 1).setFill()
             cg.fill(CGRect(origin: .zero, size: size))
-            // Map panel with grid + track.
             UIColor(red: 0.07, green: 0.09, blue: 0.13, alpha: 1).setFill()
             cg.fill(CGRect(x: 0, y: 0, width: 426, height: 720))
             UIColor.white.withAlphaComponent(0.07).setStroke()
@@ -111,7 +109,6 @@ enum UIDemo {
             cg.fillEllipse(in: CGRect(x: 230, y: 320, width: 20, height: 20))
             UIColor(red: 1.0, green: 0.48, blue: 0.10, alpha: 1).setFill()
             cg.fillEllipse(in: CGRect(x: 233.5, y: 323.5, width: 13, height: 13))
-            // Dashboard placeholder.
             UIColor(red: 0.05, green: 0.06, blue: 0.09, alpha: 1).setFill()
             cg.fill(CGRect(x: 426, y: 120, width: 854, height: 480))
             let speed = "42" as NSString
@@ -122,7 +119,6 @@ enum UIDemo {
             gear.draw(at: CGPoint(x: 1080, y: 300), withAttributes: [
                 .font: UIFont.systemFont(ofSize: 110, weight: .bold),
                 .foregroundColor: UIColor(red: 1.0, green: 0.48, blue: 0.10, alpha: 1)])
-            // Overlay strip.
             UIColor(red: 0.06, green: 0.08, blue: 0.11, alpha: 1).setFill()
             cg.fill(CGRect(x: 426, y: 600, width: 854, height: 120))
             ("42 km/h" as NSString).draw(at: CGPoint(x: 448, y: 618), withAttributes: [
@@ -312,8 +308,7 @@ enum UIDemo {
         #endif
     }
 
-    /// N1：模拟器打开时的 EXT281 日夜会话。默认跟随手机本地时间
-    /// （19:00–07:00 夜间），DEBUG 可用 MIOS_UI_DEMO_DAYNIGHT=night/day 固定演示。
+    /// N1：模拟器打开时的 EXT281 日夜会话。
     static var simulatorDayNightSession: DayNightSession {
         #if DEBUG
         let env = ProcessInfo.processInfo.environment
@@ -326,8 +321,7 @@ enum UIDemo {
         return DayNightSession()
     }
 
-    /// N1: 截图演示状态（night / boost_night）直接指定 EXT281，视作用户已选择，
-    /// 避免打开模拟器后被时间默认值覆盖。
+    /// N1: 截图演示状态（night / boost_night）直接指定 EXT281，视作用户已选择，避免打开模拟器后被时间默认值覆盖。
     static var simulatorPinsUserDayNight: Bool {
         #if DEBUG
         let state = ProcessInfo.processInfo.environment["MIOS_UI_DEMO_SIM_STATE"]
@@ -454,7 +448,6 @@ enum UIDemo {
             model.localThemeFiles = demoLocalThemeFiles()
         }
 
-        // 演示降级条目从目录派生（首个降级版本），不写死版本号字面量。
         let demoDowngrade = FirmwareCatalog.entries.first(where: { $0.isDowngrade })
         switch ProcessInfo.processInfo.environment["MIOS_UI_DEMO_STATE"] {
         case "selfcheck":
@@ -910,8 +903,7 @@ enum UIDemo {
 }
 
 #if DEBUG
-/// 通过公开的 RpcChannel 协议构造一个只响应 HELLO/LIST 的内存通道，
-/// 让模拟器截图能展示真实 `MthClient.Catalog` 形状的主题列表。
+/// 通过公开的 RpcChannel 协议构造一个只响应 HELLO/LIST 的内存通道，让模拟器截图能展示真实 `MthClient.Catalog` 形状的主题列表。
 private final class DemoRpcChannel: RpcChannel {
     let label = "Demo TCP 16869"
     let transport: RpcTransportKind = .tcp

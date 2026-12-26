@@ -9,10 +9,7 @@ import CoreGraphics
 import ImageIO
 #endif
 
-/// Decodes QR codes from still images (photo-library picks) so a saved
-/// theme-share QR card can be imported without the camera. Pure decoding:
-/// no networking, no persistence — the payload still goes through the
-/// same `ThemeShareLink` parsing + SHA-256 verification as a camera scan.
+/// Decodes QR codes from still images (photo-library picks) so a saved theme-share QR card can be imported withou…
 public enum ThemeQRCodeDecoder {
     /// All QR payloads found in the image data (empty when none / undecodable).
     public static func qrPayloads(imageData: Data) -> [String] {

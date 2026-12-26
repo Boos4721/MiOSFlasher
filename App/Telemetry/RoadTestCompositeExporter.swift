@@ -6,13 +6,6 @@ import ImageIO
 import MiOSFlasherCore
 
 /// 路测合成视频导出（build36）：地图轨迹 + 仪表主题帧合成 1280×720 MP4。
-///
-/// 布局（RoadTestCompositeLayout）：左 426×720 地图面板（轨迹折线 + 起终点 +
-/// 移动标记，相机固定跨度跟随、靠边重定位），右 854×480 原生仪表帧（垂直居中），
-/// 底部 854×120 叠加条（速度/档位/电量/已用时间/进度），顶部留边为标题条。
-/// 地图底图用 MKMapSnapshotter 按相机分段缓存；离线/失败时回退离线网格面板，
-/// 轨迹与标记照常绘制。VM 固定步长 dt = 1/fps（30/60，默认 60），
-/// AVAssetWriter H.264，支持进度与取消。
 @MainActor
 final class RoadTestCompositeExporter: ObservableObject {
     @Published private(set) var progress: RoadTestExportProgress?
@@ -34,7 +27,6 @@ final class RoadTestCompositeExporter: ObservableObject {
     private var composer: CompositeFrameComposer?
     private var mapCache: [String: UIImage] = [:]
     private var snapshotter: MKMapSnapshotter?
-    // 分段计时（秒累计）：JS 往返 / PNG 解码 / 合成 / 像素缓冲 / 编码等待。
     private(set) var stageSeconds: [String: Double] = [:]
     private func addStage(_ key: String, _ seconds: Double) {
         stageSeconds[key, default: 0] += seconds
@@ -57,8 +49,7 @@ final class RoadTestCompositeExporter: ObservableObject {
         snapshotter?.cancel()
     }
 
-    /// 导出合成视频。`maxFrames` 仅用于 DEBUG 读回验证（导出短片段）。
-    /// `includeDataPage` 为 true 时在片尾追加静态数据图表页（build47 路测看板）。
+    /// 导出合成视频。
     func export(recording: TelemetryRecording,
                 themeData: Data,
                 themeTitle: String,
@@ -260,7 +251,6 @@ final class RoadTestCompositeExporter: ObservableObject {
                              maxFrames: Int?,
                              engine: ThemeSimulatorEngine,
                              composer: CompositeFrameComposer) async {
-        // maxFrames 只截断录制段（DEBUG 短片验证）；数据页帧在录制段之后单独追加。
         let recordingFrames = maxFrames.map { min(plan.recordingFrameCount, max(1, $0)) } ?? plan.recordingFrameCount
         let totalFrames = recordingFrames
         let batchSize = 10
@@ -389,8 +379,7 @@ final class RoadTestCompositeExporter: ObservableObject {
         finishWriting()
     }
 
-    /// 静态层：背景 + 地图面板（底图/网格/轨迹/起终点/分隔线）+ 标题条 +
-    /// 叠加条底与进度轨。按相机分段缓存，逐帧只叠加仪表、标记与动态文字。
+    /// 静态层：背景 + 地图面板（底图/网格/轨迹/起终点/分隔线）+ 标题条 +叠加条底与进度轨。
     private func buildStaticLayer(recording: TelemetryRecording,
                                   camera: RoadTestMapCamera?,
                                   themeTitle: String) -> CGImage {
@@ -405,7 +394,6 @@ final class RoadTestCompositeExporter: ObservableObject {
             cg.fill(layout.canvas)
             drawMapPanelStatic(in: cg, layout: layout, recording: recording, camera: camera)
             drawTitleStrip(layout: layout, themeTitle: themeTitle, recording: recording)
-            // Overlay strip background + progress track.
             let strip = layout.overlayStrip
             UIColor(red: 0.06, green: 0.08, blue: 0.11, alpha: 1).setFill()
             UIBezierPath(rect: strip).fill()
@@ -427,7 +415,6 @@ final class RoadTestCompositeExporter: ObservableObject {
         if let camera, let map = mapCache[camera.cacheKey] {
             map.draw(in: panel)
         } else {
-            // 离线回退：深色网格面板，轨迹照常绘制。
             UIColor(red: 0.07, green: 0.09, blue: 0.13, alpha: 1).setFill()
             cg.fill(panel)
             UIColor.white.withAlphaComponent(0.07).setStroke()
@@ -472,7 +459,6 @@ final class RoadTestCompositeExporter: ObservableObject {
             }
         }
         cg.restoreGState()
-        // Panel separator.
         UIColor.white.withAlphaComponent(0.14).setFill()
         cg.fill(CGRect(x: panel.maxX - 1, y: 0, width: 1, height: panel.height))
     }
@@ -589,8 +575,7 @@ final class CompositeCancelFlag: @unchecked Sendable {
     }
 }
 
-/// 后台合成器：在独立串行队列上把仪表帧 + 静态层 + 动态叠加直接绘制进
-/// adaptor 的像素缓冲池并追加到写入器，与主线程 JS 批量渲染重叠流水。
+/// 后台合成器：在独立串行队列上把仪表帧 + 静态层 + 动态叠加直接绘制进adaptor 的像素缓冲池并追加到写入器，与主线程 JS 批量渲染重叠流水。
 final class CompositeFrameComposer: @unchecked Sendable {
     struct Outcome {
         enum Status {
@@ -634,8 +619,7 @@ final class CompositeFrameComposer: @unchecked Sendable {
         }
     }
 
-    /// 追加静态帧段（片尾数据图表页）：同一张图按 fps 重复写入，
-    /// 呈现时间从 `startFrame` 起严格递增。
+    /// 追加静态帧段（片尾数据图表页）：同一张图按 fps 重复写入，呈现时间从 `startFrame` 起严格递增。
     func appendStatic(image: CGImage, frameCount: Int, startFrame: Int, fps: Int) async -> Outcome {
         await withCheckedContinuation { continuation in
             queue.async {
@@ -841,7 +825,6 @@ final class CompositeFrameComposer: @unchecked Sendable {
                        font: .systemFont(ofSize: 30, weight: .semibold), color: .white, in: context)
         drawCachedText(overlay.elapsedText, at: CGPoint(x: strip.maxX - 190, y: y + 8),
                        font: .monospacedDigitSystemFont(ofSize: 30, weight: .semibold), color: .white, in: context)
-        // Progress fill (track is in the static layer).
         let barRect = CGRect(x: strip.minX + 22, y: strip.maxY - 22,
                              width: strip.width - 44, height: 6)
         var fill = barRect
@@ -923,9 +906,7 @@ final class CompositeFrameComposer: @unchecked Sendable {
 }
 
 #if DEBUG
-/// DEBUG 读回验证：环境变量 `MIOS_ROADTEST_PROBE=60` 时，用合成示例录制 +
-/// 内置简约主题真实导出合成视频短片，读回帧率/帧数/分辨率写入
-/// Documents/roadtest_probe.json，并抽一帧 PNG 供视觉核查。
+/// DEBUG 读回验证：环境变量 `MIOS_ROADTEST_PROBE=60` 时，用合成示例录制 +内置简约主题真实导出合成视频短片，读回帧率/帧数/分辨率写入Documents/roadtest_probe.jso…
 @MainActor
 enum RoadTestCompositeProbe {
     private static var running = false
@@ -945,8 +926,7 @@ enum RoadTestCompositeProbe {
     private static func runOne(fps: Int) async {
         let fm = FileManager.default
         guard let docs = fm.urls(for: .documentDirectory, in: .userDomainMask).first else { return }
-        // build44 起不再内置主题：探针优先用内置（若有），否则用测试注入到
-        // Documents 的 roadtest_probe_theme.ntm（干净检出下探针仍可运行）。
+        // build44 起不再内置主题：探针优先用内置（若有），否则用测试注入到Documents 的 roadtest_probe_theme.ntm（干净检出下探针仍可运行）。
         let injectedTheme = docs.appendingPathComponent("roadtest_probe_theme.ntm")
         let themeData = AppModel.effectiveBuiltinThemeURL(for: .eva).flatMap { try? Data(contentsOf: $0) }
             ?? (try? Data(contentsOf: injectedTheme))
@@ -982,7 +962,6 @@ enum RoadTestCompositeProbe {
         do {
             let info = try TourVideoFileProbe.inspect(url: url)
             let fpsMatched = abs(Double(info.nominalFrameRate) - Double(fps)) < 1.0
-            // 数据页默认 4 秒：总帧数 = 录制短片帧数 + 数据页帧数。
             let dataPageFrames = fps * Int(RoadTestVideoPlan.defaultDataPageDuration)
             let expectedFrames = frames + dataPageFrames
             let countMatched = info.frameCount == expectedFrames
@@ -1014,7 +993,6 @@ enum RoadTestCompositeProbe {
             let kept = docs.appendingPathComponent("roadtest_probe.mp4")
             try? fm.removeItem(at: kept)
             try? fm.copyItem(at: url, to: kept)
-            // Extract a mid frame and a data-page frame for visual evidence.
             let asset = AVURLAsset(url: kept)
             let generator = AVAssetImageGenerator(asset: asset)
             generator.appliesPreferredTrackTransform = true
