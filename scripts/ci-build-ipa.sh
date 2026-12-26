@@ -42,8 +42,18 @@ mkdir -p ci-artifacts
 cp "out/MiOSFlasher-${APP_VERSION}-build${BUILD_NUMBER}-unsigned.ipa" \
    "adhoc-hotspot/MiOSFlasher-${APP_VERSION}-build${BUILD_NUMBER}-adhoc-hotspot.ipa" ci-artifacts/
 for IPA in ci-artifacts/*.ipa; do
-  unzip -l "$IPA" | grep -q 'MiOSFlasherWidgets.appex/' 
+  unzip -l "$IPA" | grep -q 'MiOSFlasherWidgets.appex/'
   ! unzip -l "$IPA" | grep -q '__MACOSX'
   ls -lh "$IPA"; shasum -a 256 "$IPA"
 done
+python3 .github/scripts/upstream_assets.py release-notes --manifest assets.json > /tmp/release-notes.md
+python3 .github/scripts/update_manifest.py generate \
+  --tag "v${APP_VERSION}-build${BUILD_NUMBER}" \
+  --version "${APP_VERSION}" \
+  --build "${BUILD_NUMBER}" \
+  --notes-file /tmp/release-notes.md \
+  --out ci-artifacts/update.json \
+  --asset "ci-artifacts/MiOSFlasher-${APP_VERSION}-build${BUILD_NUMBER}-unsigned.ipa" \
+  --asset "ci-artifacts/MiOSFlasher-${APP_VERSION}-build${BUILD_NUMBER}-adhoc-hotspot.ipa"
+cat ci-artifacts/update.json
 echo "OK ${APP_VERSION} build${BUILD_NUMBER}"
