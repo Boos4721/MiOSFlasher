@@ -4,6 +4,13 @@ on:
   push:
     branches: [main]
     tags: ["v*"]
+    # Docs / theme-market-only pushes do not need an IPA build.
+    # (Tag pushes ignore paths-ignore, so releases always build.)
+    paths-ignore:
+      - "README.md"
+      - "LICENSE"
+      - "NOTICE"
+      - "themes/**"
   workflow_dispatch:
     inputs:
       backfill_tag:
@@ -14,9 +21,15 @@ on:
 permissions:
   contents: write
 
+# A newer branch push supersedes a still-running build for the same ref;
+# tag (release) runs are never cancelled.
+concurrency:
+  group: build-ipa-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref_type == 'branch' }}
+
 env:
-  APP_VERSION: "1.6.5"
-  BUILD_NUMBER: "67"
+  APP_VERSION: "1.7.0"
+  BUILD_NUMBER: "68"
 
 jobs:
   build:
@@ -36,6 +49,42 @@ jobs:
             --fixtures-dir Packages/MiOSFlasherCore/Tests/MiOSFlasherCoreTests/Fixtures
           ls -lh App/Resources
 
+      # Release in the same run, no manual tag / second build needed:
+      # - tag push: release that tag (existing behaviour)
+      # - main push: release only when .github/release-tag.txt contains
+      #   exactly v<APP_VERSION>-build<BUILD_NUMBER> and that release does
+      #   not exist yet. Bump the marker in the version-bump commit to
+      #   publish; ordinary pushes only upload artifacts.
+      - name: Decide release
+        id: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          TAG="v${APP_VERSION}-build${BUILD_NUMBER}"
+          SHOULD=false
+          if [ "${GITHUB_REF_TYPE}" = "tag" ]; then
+            TAG="${GITHUB_REF_NAME}"
+            SHOULD=true
+          elif [ "${GITHUB_REF}" = "refs/heads/main" ] && [ -f .github/release-tag.txt ]; then
+            MARKER="$(tr -d '[:space:]' < .github/release-tag.txt)"
+            if [ "${MARKER}" = "${TAG}" ]; then
+              if gh release view "${TAG}" --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
+                echo "Release ${TAG} already exists; skipping auto-release"
+              else
+                SHOULD=true
+              fi
+            else
+              echo "release-tag marker '${MARKER}' != ${TAG}; artifacts only"
+            fi
+          fi
+          echo "tag=${TAG}" >> "${GITHUB_OUTPUT}"
+          echo "version=${APP_VERSION}" >> "${GITHUB_OUTPUT}"
+          echo "build=${BUILD_NUMBER}" >> "${GITHUB_OUTPUT}"
+          echo "should_release=${SHOULD}" >> "${GITHUB_OUTPUT}"
+          echo "should_release=${SHOULD} tag=${TAG}"
+
+
       - name: Show toolchain
         run: |
           xcodebuild -version
@@ -43,8 +92,8 @@ jobs:
 
       - name: Install XcodeGen
         run: |
-          brew update >/dev/null 2>&1 || true
-          brew install xcodegen
+          command -v xcodegen >/dev/null 2>&1 || brew install xcodegen
+          xcodegen --version
 
       - name: Core protocol tests (MiOSFlasherCore)
         working-directory: Packages/MiOSFlasherCore
@@ -219,7 +268,7 @@ jobs:
         with:
           name: MiOSFlasher-ipa
           path: |
-            out/MiOSFlasher-${{ env.APP_VERSION }}-build${{ env.BUILD_NUMBER }}-unsigned.ipa
+            out/MiOSFlasher-${{ steps.release.outputs.version }}-build${{ steps.release.outputs.build }}-unsigned.ipa
           retention-days: 90
           if-no-files-found: error
 
@@ -227,23 +276,23 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: MiOSFlasher-ipa-hotspot
-          path: adhoc-hotspot/MiOSFlasher-${{ env.APP_VERSION }}-build${{ env.BUILD_NUMBER }}-adhoc-hotspot.ipa
+          path: adhoc-hotspot/MiOSFlasher-${{ steps.release.outputs.version }}-build${{ steps.release.outputs.build }}-adhoc-hotspot.ipa
           retention-days: 90
           if-no-files-found: error
 
       - name: Generate release notes from assets.json
-        if: startsWith(github.ref, 'refs/tags/')
+        if: steps.release.outputs.should_release == 'true'
         run: |
           set -euo pipefail
           python3 .github/scripts/upstream_assets.py release-notes --manifest assets.json > /tmp/release-notes.md
           cat /tmp/release-notes.md
 
       - name: Generate update.json manifest
-        if: startsWith(github.ref, 'refs/tags/')
+        if: steps.release.outputs.should_release == 'true'
         run: |
           set -euo pipefail
           python3 .github/scripts/update_manifest.py generate \
-            --tag "${GITHUB_REF_NAME}" \
+            --tag "${{ steps.release.outputs.tag }}" \
             --version "${APP_VERSION}" \
             --build "${BUILD_NUMBER}" \
             --notes-file /tmp/release-notes.md \
@@ -253,13 +302,15 @@ jobs:
           cat out/update.json
 
       - name: Attach to GitHub Release
-        if: startsWith(github.ref, 'refs/tags/')
+        if: steps.release.outputs.should_release == 'true'
         uses: softprops/action-gh-release@v2
         with:
+          tag_name: ${{ steps.release.outputs.tag }}
+          name: ${{ steps.release.outputs.tag }}
           body_path: /tmp/release-notes.md
           files: |
-            out/MiOSFlasher-${{ env.APP_VERSION }}-build${{ env.BUILD_NUMBER }}-unsigned.ipa
-            adhoc-hotspot/MiOSFlasher-${{ env.APP_VERSION }}-build${{ env.BUILD_NUMBER }}-adhoc-hotspot.ipa
+            out/MiOSFlasher-${{ steps.release.outputs.version }}-build${{ steps.release.outputs.build }}-unsigned.ipa
+            adhoc-hotspot/MiOSFlasher-${{ steps.release.outputs.version }}-build${{ steps.release.outputs.build }}-adhoc-hotspot.ipa
             out/update.json
 
   backfill_update_manifest:
