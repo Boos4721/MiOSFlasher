@@ -255,63 +255,46 @@ struct ThemeManagerView: View {
                 Button {
                     showThemeMarket = true
                 } label: {
-                    HStack(spacing: 10) {
+                    HStack(spacing: 14) {
                         Image(systemName: "storefront.fill")
-                            .font(.footnote.weight(.semibold))
-                            .foregroundColor(Palette.toneB)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("主题市场 · 社区主题")
-                                .font(.footnote.weight(.semibold))
-                                .foregroundColor(Palette.text)
-                            Text("浏览社区主题，模拟器预览后导入或一键刷入；也可 PR 提交你的主题上架")
-                                .font(.caption2)
+                            .font(.title2.weight(.bold))
+                            .foregroundColor(Palette.onFill)
+                            .frame(width: 52, height: 52)
+                            .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Palette.toneB))
+                        VStack(alignment: .leading, spacing: 4) {
+                            HStack(spacing: 8) {
+                                Text("主题市场")
+                                    .font(.title3.weight(.bold))
+                                    .foregroundColor(Palette.text)
+                                Text("社区主题")
+                                    .font(.caption.weight(.bold))
+                                    .foregroundColor(Palette.toneB)
+                                    .padding(.horizontal, 8)
+                                    .padding(.vertical, 3)
+                                    .background(Capsule().fill(Palette.toneB.opacity(0.16)))
+                            }
+                            Text("浏览社区主题，模拟器预览后导入或一键刷入；也可投稿你的主题上架")
+                                .font(.subheadline)
                                 .foregroundColor(Palette.textSecondary)
                                 .lineLimit(2)
                                 .fixedSize(horizontal: false, vertical: true)
                         }
                         Spacer(minLength: 4)
                         Image(systemName: "chevron.right")
-                            .font(.caption.weight(.semibold))
-                            .foregroundColor(Palette.textSecondary)
+                            .font(.headline.weight(.bold))
+                            .foregroundColor(Palette.toneB)
                     }
-                    .padding(12)
+                    .padding(18)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(RoundedRectangle(cornerRadius: Layout.innerRadius, style: .continuous).fill(Palette.surface))
-                    .overlay(RoundedRectangle(cornerRadius: Layout.innerRadius, style: .continuous).stroke(Palette.border, lineWidth: 1))
+                    .background(
+                        RoundedRectangle(cornerRadius: Layout.cardRadius, style: .continuous)
+                            .fill(LinearGradient(colors: [Palette.toneB.opacity(0.18), Palette.surface],
+                                                 startPoint: .topLeading, endPoint: .bottomTrailing))
+                    )
+                    .overlay(RoundedRectangle(cornerRadius: Layout.cardRadius, style: .continuous).stroke(Palette.toneB.opacity(0.55), lineWidth: 1.5))
                 }
                 .buttonStyle(PressableButtonStyle())
                 .accessibilityLabel("主题市场")
-                .cardStackRow()
-
-                Button {
-                    model.showTelemetryCenter = true
-                } label: {
-                    HStack(spacing: 10) {
-                        Image(systemName: "waveform.path.ecg")
-                            .font(.footnote.weight(.semibold))
-                            .foregroundColor(Palette.toneA)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("遥测录制 · 回放 · 副仪表")
-                                .font(.footnote.weight(.semibold))
-                                .foregroundColor(Palette.text)
-                            Text("只读 BLE 遥测录制 · 合成示例回放 · 驻车演示副仪表 · GPS 轨迹")
-                                .font(.caption2)
-                                .foregroundColor(Palette.textSecondary)
-                                .lineLimit(2)
-                                .fixedSize(horizontal: false, vertical: true)
-                        }
-                        Spacer(minLength: 4)
-                        Image(systemName: "chevron.right")
-                            .font(.caption.weight(.semibold))
-                            .foregroundColor(Palette.textSecondary)
-                    }
-                    .padding(12)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(RoundedRectangle(cornerRadius: Layout.innerRadius, style: .continuous).fill(Palette.surface))
-                    .overlay(RoundedRectangle(cornerRadius: Layout.innerRadius, style: .continuous).stroke(Palette.border, lineWidth: 1))
-                }
-                .buttonStyle(PressableButtonStyle())
-                .accessibilityLabel("遥测录制与回放")
                 .cardStackRow()
 
                 if let reason = model.themeConflictReason {
