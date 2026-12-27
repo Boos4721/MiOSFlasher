@@ -98,7 +98,7 @@ extension AppModel {
                     client.close()
                     return .success(label)
                 } catch {
-                    return .failure(FailureMessage(message: error.localizedDescription))
+                    return .failure(FailureMessage(message: FriendlyError.message(for: error, context: "连接自查")))
                 }
             }.value
             self.connectionSelfCheckRunning = false

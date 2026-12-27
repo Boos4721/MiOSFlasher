@@ -218,7 +218,7 @@ extension AppModel {
                 appUpdateDownload = .cancelled
                 log("\(Self.appUpdateTag) 下载已取消")
             } catch {
-                let message = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+                let message = FriendlyError.message(for: error, context: "下载更新")
                 appUpdateDownload = .failed(message)
                 log("[ERR] \(Self.appUpdateTag) 下载失败: \(message)")
             }
@@ -469,8 +469,8 @@ enum AppUpdateChecker {
         request.setValue("2022-11-28", forHTTPHeaderField: "X-GitHub-Api-Version")
         request.setValue("MiOSFlasher/\(AppModel.appBuild) (iOS)", forHTTPHeaderField: "User-Agent")
         let (data, response) = try await session.data(for: request)
-        guard let http = response as? HTTPURLResponse else { throw AppUpdateCheckError("无响应") }
-        guard http.statusCode == 200 else { throw AppUpdateCheckError("HTTP \(http.statusCode)") }
+        guard let http = response as? HTTPURLResponse else { throw AppUpdateCheckError("检查更新失败：服务没有回应。检查网络后重试。") }
+        guard http.statusCode == 200 else { throw AppUpdateCheckError(FriendlyError.httpMessage(status: http.statusCode, context: "检查更新")) }
         guard let info = AppUpdateReleaseParser.parseReleaseJSON(data) else {
             throw AppUpdateCheckError("发布数据无法解析")
         }
@@ -487,17 +487,17 @@ enum AppUpdateChecker {
         request.setValue("text/html", forHTTPHeaderField: "Accept")
         request.setValue("MiOSFlasher/\(AppModel.appBuild) (iOS)", forHTTPHeaderField: "User-Agent")
         let (_, response) = try await session.data(for: request)
-        guard let http = response as? HTTPURLResponse else { throw AppUpdateCheckError("无响应") }
-        guard http.statusCode == 200 else { throw AppUpdateCheckError("HTTP \(http.statusCode)") }
+        guard let http = response as? HTTPURLResponse else { throw AppUpdateCheckError("检查更新失败：服务没有回应。检查网络后重试。") }
+        guard http.statusCode == 200 else { throw AppUpdateCheckError(FriendlyError.httpMessage(status: http.statusCode, context: "检查更新")) }
         guard let finalURL = http.url, let info = AppUpdateReleaseParser.info(forTagRedirect: finalURL) else {
-            throw AppUpdateCheckError("无法从最终地址解析 tag")
+            throw AppUpdateCheckError("检查更新失败：看不懂服务返回的版本信息。稍后重试。")
         }
         return info
     }
 
     private static func describe(_ error: Error) -> String {
         if let error = error as? AppUpdateCheckError { return error.message }
-        return error.localizedDescription
+        return FriendlyError.message(for: error, context: "检查更新")
     }
 }
 
@@ -591,7 +591,7 @@ enum AppUpdateDownloader {
                 if Task.isCancelled || error is CancellationError || (error as? URLError)?.code == .cancelled {
                     throw CancellationError()
                 }
-                let reason = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+                let reason = FriendlyError.message(for: error, context: "下载更新")
                 failures.append("\(route.title)：\(reason)")
                 await onRouteFallback(route, reason)
             }
@@ -667,7 +667,7 @@ enum AppUpdateDownloader {
             AppUpdateFiles.prune(directory: directory, fileManager: fm)
             return destination
         } catch {
-            throw AppUpdateDownloadError.failed("下载已校验，但写入 Documents/Updates 失败：\(error.localizedDescription)")
+            throw AppUpdateDownloadError.failed("下载已校验，但保存到本机失败。" + FriendlyError.message(for: error, context: "保存更新包"))
         }
     }
 }

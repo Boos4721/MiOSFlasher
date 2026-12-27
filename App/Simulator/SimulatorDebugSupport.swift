@@ -203,7 +203,7 @@ final class SimulatorDebugCapture {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in
                 guard let self else { completion(); return }
                 engine.liveSnapshot { dataURL in
-                    if let dataURL, let png = SimulatorDebugCapture.decodeDataURL(dataURL) {
+                    if let dataURL, let png = ThemeHealthChecker.decodeDataURL(dataURL) {
                         try? png.write(to: outDir.appendingPathComponent("\(steps[i].0).png"))
                     }
                     run(i + 1)
@@ -230,7 +230,7 @@ final class SimulatorDebugCapture {
                             frames: scene.frames,
                             dt: ThemeSimulatorBridge.defaultFrameInterval) { [weak self] dataURL in
             guard let self else { return }
-            guard let dataURL = dataURL, let png = SimulatorDebugCapture.decodeDataURL(dataURL) else {
+            guard let dataURL = dataURL, let png = ThemeHealthChecker.decodeDataURL(dataURL) else {
                 completion(manifest)
                 return
             }
@@ -338,7 +338,7 @@ final class SimulatorDebugCapture {
             var next = manifest
             if let name = step.name,
                let dataURL = dataURL,
-               let png = SimulatorDebugCapture.decodeDataURL(dataURL) {
+               let png = ThemeHealthChecker.decodeDataURL(dataURL) {
                 let fileURL = outDir.appendingPathComponent("\(name).png")
                 if (try? png.write(to: fileURL)) != nil {
                     var entry: [String: Any] = [
@@ -664,11 +664,6 @@ final class SimulatorDebugCapture {
         ]))
     }
 
-    private static func decodeDataURL(_ dataURL: String) -> Data? {
-        guard let range = dataURL.range(of: "base64,") else { return nil }
-        let base64 = String(dataURL[range.upperBound...])
-        return Data(base64Encoded: base64, options: .ignoreUnknownCharacters)
-    }
 
     private func writeStatus(_ url: URL, _ object: [String: Any]) {
         if let data = try? JSONSerialization.data(withJSONObject: object, options: [.prettyPrinted, .sortedKeys]) {

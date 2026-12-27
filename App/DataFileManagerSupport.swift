@@ -61,7 +61,7 @@ extension AppModel {
                     let isStatus = error is MthStatusError
                     return DataFileListOutcome(
                         entries: nil, stat: nil,
-                        error: error.localizedDescription,
+                        error: FriendlyError.message(for: error, context: "读取车机文件列表"),
                         unsupported: DataFilePolicy.isUnsupportedFirmwareError(isStatusError: isStatus))
                 }
             }.value
@@ -165,7 +165,7 @@ extension AppModel {
                     let isStatus = error is MthStatusError
                     return DataFileDeleteOutcome(
                         freedBytes: nil,
-                        error: error.localizedDescription,
+                        error: FriendlyError.message(for: error, context: "删除车机文件"),
                         unsupported: DataFilePolicy.isUnsupportedFirmwareError(isStatusError: isStatus))
                 }
             }.value

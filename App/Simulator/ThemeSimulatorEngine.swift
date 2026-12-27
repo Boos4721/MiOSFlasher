@@ -262,7 +262,7 @@ final class ThemeSimulatorEngine: NSObject, ObservableObject {
         webView.evaluateJavaScript(script) { [weak self] result, error in
             Task { @MainActor in
                 if let error = error {
-                    self?.errorMessage = "帧捕获失败: \(error.localizedDescription)"
+                    self?.errorMessage = FriendlyError.message(for: error, context: "模拟器帧捕获")
                     completion(nil)
                     return
                 }
@@ -290,7 +290,7 @@ final class ThemeSimulatorEngine: NSObject, ObservableObject {
         webView.evaluateJavaScript(script) { [weak self] result, error in
             Task { @MainActor in
                 if let error = error {
-                    self?.errorMessage = "批量帧捕获失败: \(error.localizedDescription)"
+                    self?.errorMessage = FriendlyError.message(for: error, context: "模拟器批量帧捕获")
                     completion(nil)
                     return
                 }
@@ -323,7 +323,7 @@ final class ThemeSimulatorEngine: NSObject, ObservableObject {
         webView.evaluateJavaScript(script) { result, error in
             Task { @MainActor in
                 if let error = error {
-                    self.errorMessage = "帧捕获会话重置失败: \(error.localizedDescription)"
+                    self.errorMessage = FriendlyError.message(for: error, context: "重置模拟器帧捕获")
                     completion(false)
                     return
                 }
@@ -348,7 +348,7 @@ final class ThemeSimulatorEngine: NSObject, ObservableObject {
         webView.evaluateJavaScript(script) { [weak self] result, error in
             Task { @MainActor in
                 if let error = error {
-                    self?.errorMessage = "帧捕获失败: \(error.localizedDescription)"
+                    self?.errorMessage = FriendlyError.message(for: error, context: "模拟器帧捕获")
                     completion(nil)
                     return
                 }
@@ -381,7 +381,7 @@ final class ThemeSimulatorEngine: NSObject, ObservableObject {
                 guard let self else { return }
                 if let error = error {
                     self.isLoading = false
-                    self.errorMessage = "模拟器脚本执行失败: \(error.localizedDescription)"
+                    self.errorMessage = FriendlyError.message(for: error, context: "执行模拟器脚本")
                     completion?(false)
                     return
                 }
@@ -465,7 +465,7 @@ final class ThemeSimulatorEngine: NSObject, ObservableObject {
         webView.evaluateJavaScript(script) { [weak self] _, error in
             guard let error = error else { return }
             Task { @MainActor in
-                self?.errorMessage = "模拟器\(label)失败: \(error.localizedDescription)"
+                self?.errorMessage = FriendlyError.message(for: error, context: "模拟器\(label)")
             }
         }
     }
@@ -561,12 +561,12 @@ extension ThemeSimulatorEngine: WKNavigationDelegate {
 
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
         isLoading = false
-        errorMessage = "模拟器页面加载失败: \(error.localizedDescription)"
+        errorMessage = FriendlyError.message(for: error, context: "加载模拟器页面")
     }
 
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
         isLoading = false
-        errorMessage = "模拟器页面加载失败: \(error.localizedDescription)"
+        errorMessage = FriendlyError.message(for: error, context: "加载模拟器页面")
     }
 
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {

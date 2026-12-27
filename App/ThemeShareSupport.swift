@@ -119,7 +119,7 @@ extension AppModel {
             }.resume()
         }
         if let error = result.error {
-            return .failure(ShareImportFailure(message: ThemeShareDownloadError.transport(error.localizedDescription).message))
+            return .failure(ShareImportFailure(message: FriendlyError.message(for: error, context: "下载分享主题")))
         }
         guard result.status == 200 || result.status == 0 else {
             return .failure(ShareImportFailure(message: "服务异常（HTTP \(result.status)）"))
@@ -179,7 +179,7 @@ extension AppModel {
                     try data.write(to: destURL, options: .atomic)
                     return .success(AppModel.probeThemeFile(url: destURL))
                 } catch {
-                    return .failure(ShareImportFailure(message: error.localizedDescription))
+                    return .failure(ShareImportFailure(message: FriendlyError.message(for: error, context: "导入分享主题")))
                 }
             }.value
             switch outcome {

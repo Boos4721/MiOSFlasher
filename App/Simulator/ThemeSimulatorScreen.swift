@@ -2049,7 +2049,7 @@ struct ThemeSimulatorScreen: View {
                                ? "已保存自定义预设「\(saved.name)」"
                                : "已更新自定义预设「\(saved.name)」", error: false)
         } catch {
-            showPresetFeedback("保存自定义预设失败：\(error.localizedDescription)", error: true)
+            showPresetFeedback(FriendlyError.message(for: error, context: "保存自定义预设"), error: true)
         }
     }
 
@@ -2061,7 +2061,7 @@ struct ThemeSimulatorScreen: View {
             appliedPresetID = copy.id
             showPresetFeedback("已复制为自定义预设「\(copy.name)」", error: false)
         } catch {
-            showPresetFeedback("复制失败：\(error.localizedDescription)", error: true)
+            showPresetFeedback(FriendlyError.message(for: error, context: "复制"), error: true)
         }
     }
 
@@ -2106,7 +2106,7 @@ struct ThemeSimulatorScreen: View {
                 appliedPresetID = preset.id
                 showPresetFeedback("已保存自定义预设「\(preset.name)」", error: false)
             } catch {
-                showPresetFeedback("保存自定义预设失败：\(error.localizedDescription)", error: true)
+                showPresetFeedback(FriendlyError.message(for: error, context: "保存自定义预设"), error: true)
             }
         case .rename(let preset):
             do {
@@ -2115,7 +2115,7 @@ struct ThemeSimulatorScreen: View {
                 if appliedPresetID == preset.id { appliedPresetID = renamed.id }
                 showPresetFeedback("已重命名为「\(renamed.name)」", error: false)
             } catch {
-                showPresetFeedback("重命名失败：\(error.localizedDescription)", error: true)
+                showPresetFeedback(FriendlyError.message(for: error, context: "重命名"), error: true)
             }
         }
     }
@@ -2127,7 +2127,7 @@ struct ThemeSimulatorScreen: View {
             if appliedPresetID == preset.id { appliedPresetID = nil }
             showPresetFeedback("已删除预设「\(preset.name)」", error: false)
         } catch {
-            showPresetFeedback("删除失败：\(error.localizedDescription)", error: true)
+            showPresetFeedback(FriendlyError.message(for: error, context: "删除"), error: true)
         }
     }
 
@@ -2147,7 +2147,7 @@ struct ThemeSimulatorScreen: View {
             try data.write(to: url, options: .atomic)
             presetSheet = .share(SimulatorPresetShareItem(url: url))
         } catch {
-            showPresetFeedback("导出失败：\(error.localizedDescription)", error: true)
+            showPresetFeedback(FriendlyError.message(for: error, context: "导出"), error: true)
         }
     }
 
@@ -2162,7 +2162,7 @@ struct ThemeSimulatorScreen: View {
                 showPresetFeedback("已导入 \(imported.count) 个预设", error: false)
             }
         } catch {
-            showPresetFeedback("导入失败：\(error.localizedDescription)", error: true)
+            showPresetFeedback(FriendlyError.message(for: error, context: "导入"), error: true)
         }
     }
 
@@ -2727,16 +2727,12 @@ struct ThemeSimulatorScreen: View {
                                    frames: 1,
                                    dt: compareMonitor.latestFixedDt) { dataURL in
             guard let dataURL = dataURL,
-                  let data = ThemeSimulatorScreen.decodeDataURL(dataURL),
+                  let data = ThemeHealthChecker.decodeDataURL(dataURL),
                   let image = UIImage(data: data) else { return }
             compareFallbackImage = image
         }
     }
 
-    private static func decodeDataURL(_ dataURL: String) -> Data? {
-        guard let range = dataURL.range(of: "base64,") else { return nil }
-        return Data(base64Encoded: String(dataURL[range.upperBound...]), options: .ignoreUnknownCharacters)
-    }
 }
 
 /// Clip mask for side B: visible from the divider fraction to the right edge.

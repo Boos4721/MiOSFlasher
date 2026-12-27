@@ -69,14 +69,14 @@ enum ThemeCompareLoader {
                 return ThemeCompareLoaded(name: theme.title, data: try Data(contentsOf: url), failure: nil)
             } catch {
                 return ThemeCompareLoaded(name: theme.title, data: nil,
-                                          failure: "无法读取内置主题: \(error.localizedDescription)")
+                                          failure: FriendlyError.message(for: error, context: "读取内置主题"))
             }
         case .file(let entry):
             do {
                 return ThemeCompareLoaded(name: entry.displayName, data: try Data(contentsOf: entry.url), failure: nil)
             } catch {
                 return ThemeCompareLoaded(name: entry.displayName, data: nil,
-                                          failure: "无法读取主题文件: \(error.localizedDescription)")
+                                          failure: FriendlyError.message(for: error, context: "读取主题文件"))
             }
         }
     }

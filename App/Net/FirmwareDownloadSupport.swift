@@ -139,13 +139,13 @@ extension AppModel {
                     self.log("[固件] 已取消下载 \(entry.assetName)")
                     return
                 } catch {
-                    lastError = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+                    lastError = FriendlyError.message(for: error, context: "下载固件")
                     self.log("[WARN] [固件] 线路 \(route.title) 下载失败: \(lastError)，尝试下一线路")
                 }
             }
             self?.firmwareDownloadState = .failed(tag: entry.tag, message: lastError)
             self?.log("[ERR] [固件] \(entry.assetName) 全部线路下载失败: \(lastError)")
-            self?.notice = "固件 \(entry.tag) 下载失败: \(lastError)"
+            self?.notice = "固件 \(entry.tag) 全部线路下载失败。\(lastError)"
         }
     }
 

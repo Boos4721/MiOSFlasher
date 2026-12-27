@@ -35,7 +35,6 @@ struct ThemeShareAsset: Identifiable, Equatable, Sendable {
     }
 
     var sizeLabel: String { FileSizeText.format(size) }
-    var shortSHA256: String { ThemeShareDigest.short(sha256, length: 12) }
 }
 
 // MARK: - Upload state
@@ -187,20 +186,20 @@ final class ThemeShareUploader: NSObject, URLSessionTaskDelegate, URLSessionData
 
     /// 传输层错误的人话说明（区分 TLS 重置 / 连接中断 / 超时 / 无网络），便于用户判断是主机拦截还是本地网络问题。
     private static func transportReason(_ error: NSError) -> String {
-        guard error.domain == NSURLErrorDomain else { return error.localizedDescription }
+        guard error.domain == NSURLErrorDomain else { return FriendlyError.message(for: error, context: "上传分享主题") }
         switch error.code {
         case NSURLErrorSecureConnectionFailed:
-            return "TLS 连接被服务器重置（主机拦截或网络中间设备）"
+            return "安全连接被重置，可能是主机拦截或网络中间设备干扰：换个网络或稍后重试"
         case NSURLErrorNetworkConnectionLost:
-            return "连接中途中断"
+            return "连接中途中断：检查网络稳定后重试"
         case NSURLErrorTimedOut:
-            return "连接超时"
+            return "连接超时：对方没有及时回应，检查网络后重试"
         case NSURLErrorNotConnectedToInternet:
-            return "设备无网络连接"
+            return "设备无网络连接：连上 Wi-Fi 或蜂窝网络后重试"
         case NSURLErrorCannotConnectToHost, NSURLErrorCannotFindHost, NSURLErrorDNSLookupFailed:
-            return "无法连接服务器（DNS/网络不可达）"
+            return "连不上服务器：可能是 DNS 解析失败或网络不可达，换个网络后重试"
         default:
-            return error.localizedDescription
+            return FriendlyError.message(for: error, context: "上传分享主题")
         }
     }
 
@@ -439,7 +438,7 @@ struct ThemeShareQRCard: View {
             } catch PhotoLibrarySaveError.permissionDenied {
                 photoAlert = PhotoSaveAlert(kind: .permissionDenied)
             } catch {
-                showToast((error as? PhotoLibrarySaveError)?.message ?? "保存失败：\(error.localizedDescription)", error: true)
+                showToast((error as? PhotoLibrarySaveError)?.message ?? FriendlyError.message(for: error, context: "保存到相册"), error: true)
             }
         }
     }

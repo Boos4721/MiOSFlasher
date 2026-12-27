@@ -475,7 +475,7 @@ struct TourVideoExportView: View {
             } catch PhotoLibrarySaveError.permissionDenied {
                 photoAlert = PhotoSaveAlert(kind: .permissionDenied)
             } catch {
-                let message = (error as? PhotoLibrarySaveError)?.message ?? "保存失败：\(error.localizedDescription)"
+                let message = (error as? PhotoLibrarySaveError)?.message ?? FriendlyError.message(for: error, context: "保存到相册")
                 showSaveToast(message, error: true)
             }
         }
@@ -507,7 +507,7 @@ struct TourVideoExportView: View {
             customPresetError = nil
             closeCustomEditor()
         } catch {
-            customPresetError = "保存自定义预设失败：\(error.localizedDescription)"
+            customPresetError = FriendlyError.message(for: error, context: "保存自定义预设")
             closeCustomEditor()
         }
     }

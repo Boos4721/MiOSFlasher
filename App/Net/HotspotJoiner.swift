@@ -381,7 +381,7 @@ final class HotspotJoiner: @unchecked Sendable {
                     continuation.resume(returning: .reachable)
                 } catch {
                     channel.close()
-                    continuation.resume(returning: .unreachable(error.localizedDescription))
+                    continuation.resume(returning: .unreachable(FriendlyError.message(for: error, context: "验证车机 Wi-Fi 通道")))
                 }
             }
         }
@@ -425,19 +425,21 @@ final class HotspotJoiner: @unchecked Sendable {
 
     private static func describe(_ error: Error) -> String {
         let ns = error as NSError
-        guard ns.domain == HotspotJoinClassifier.hotspotErrorDomain else { return ns.localizedDescription }
+        guard ns.domain == HotspotJoinClassifier.hotspotErrorDomain else {
+            return FriendlyError.message(for: error, context: "加入车机热点")
+        }
         switch ns.code {
-        case 0: return "配置无效"
-        case 1: return "SSID 不合法"
-        case 2: return "WPA 密码不合法"
-        case 3: return "WEP 密码不合法"
-        case 7: return "你在系统弹窗里点了「取消」"
-        case 8: return "系统内部错误，多半是安装包签名里没有 HotspotConfiguration 权限"
-        case 9: return "上一个加入请求还没完成"
-        case 10: return "系统配置冲突"
-        case 12: return "设备不支持保持连接"
-        case 14: return "App 不在前台"
-        default: return ns.localizedDescription
+        case 0: return "热点配置无效：请重新读取车机 Wi-Fi 参数后再加入"
+        case 1: return "车机热点名称不合法：请重新读取 Wi-Fi 参数，或在系统 Wi-Fi 设置里手动连接"
+        case 2: return "车机热点密码不合法：请重新读取 Wi-Fi 参数后再加入"
+        case 3: return "车机热点密码不合法：请重新读取 Wi-Fi 参数后再加入"
+        case 7: return "你在系统弹窗里点了「取消」：重新点「加入热点」，弹窗出现时点「加入」"
+        case 8: return "系统拒绝自动加入热点，多半是安装包签名里没有热点权限：请用 adhoc-hotspot 版并自行签名，或在系统 Wi-Fi 设置里手动连接车机热点"
+        case 9: return "上一个加入请求还没完成：等几秒再重试"
+        case 10: return "系统热点配置冲突：在系统 Wi-Fi 设置里忘记该热点后重试"
+        case 12: return "这台设备不支持保持热点连接：请在系统 Wi-Fi 设置里手动连接"
+        case 14: return "App 不在前台：回到 App 后再点「加入热点」"
+        default: return FriendlyError.message(for: error, context: "加入车机热点")
         }
     }
 

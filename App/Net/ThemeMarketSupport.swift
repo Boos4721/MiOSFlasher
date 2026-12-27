@@ -243,18 +243,18 @@ extension AppModel {
                     do {
                         let (data, response) = try await URLSession.shared.data(for: request)
                         if let http = response as? HTTPURLResponse, http.statusCode != 200 {
-                            return .failure(MarketFetchFailure(message: "HTTP \(http.statusCode)"))
+                            return .failure(MarketFetchFailure(message: FriendlyError.httpMessage(status: http.statusCode, context: "加载主题市场")))
                         }
                         if ThemeShareContentSniff.looksLikeHTML(data: [UInt8](data),
                                                                contentType: response.mimeType) {
-                            return .failure(MarketFetchFailure(message: "返回网页而非索引"))
+                            return .failure(MarketFetchFailure(message: "加载主题市场失败：服务返回了网页而不是主题列表，可能是网络拦截或服务维护中。稍后下拉重试。"))
                         }
                         switch ThemeMarketIndexParser.parse(data) {
                         case .success(let index): return .success((index, data, url))
                         case .failure(let error): return .failure(MarketFetchFailure(message: error.message))
                         }
                     } catch {
-                        return .failure(MarketFetchFailure(message: error.localizedDescription))
+                        return .failure(MarketFetchFailure(message: FriendlyError.message(for: error, context: "加载主题市场")))
                     }
                 }
             }
@@ -370,7 +370,7 @@ extension AppModel {
                     try data.write(to: destURL, options: .atomic)
                     return .success(AppModel.probeThemeFile(url: destURL))
                 } catch {
-                    return .failure(MarketFetchFailure(message: error.localizedDescription))
+                    return .failure(MarketFetchFailure(message: FriendlyError.message(for: error, context: "导入市场主题")))
                 }
             }.value
             switch outcome {
@@ -383,7 +383,7 @@ extension AppModel {
                     self.enableThemeOneTap(file: fileEntry)
                 }
             case .failure(let failure):
-                self.marketError = "导入失败: \(failure.message)"
+                self.marketError = FriendlyError.message(forRaw: failure.message, context: "导入市场主题")
                 self.log("[ERR] 主题市场导入失败: \(failure.message)")
             }
         }
@@ -651,6 +651,6 @@ final class MarketRacingDownloader: NSObject, URLSessionDownloadDelegate, @unche
         guard let index, !alreadyDecided else { return }
         if (error as NSError).code == NSURLErrorCancelled { return }
         record(index: index, valid: false, outcome: nil,
-               reason: ThemeShareDownloadError.transport(error.localizedDescription).message)
+               reason: FriendlyError.message(for: error, context: "下载市场主题"))
     }
 }

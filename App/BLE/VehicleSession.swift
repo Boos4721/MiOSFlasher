@@ -332,7 +332,7 @@ final class VehicleSession: NSObject, CBCentralManagerDelegate, CBPeripheralDele
         connectWatchdog = nil
         switch ConnectRecoveryPolicy.action(after: kind, attempt: request.attempt) {
         case .rediscoverAndRetry:
-            beginRediscovery(reason: error.localizedDescription)
+            beginRediscovery(reason: FriendlyError.message(for: error, context: "蓝牙连接"))
         case .fail:
             finishConnectFailure(error, disconnectedReason: disconnectedReason)
         }
@@ -433,7 +433,7 @@ final class VehicleSession: NSObject, CBCentralManagerDelegate, CBPeripheralDele
                 }
             } catch {
                 self.queue.async {
-                    self.fail(error.localizedDescription)
+                    self.fail(FriendlyError.message(for: error, context: "蓝牙连接"))
                 }
             }
         }
@@ -768,7 +768,7 @@ final class VehicleSession: NSObject, CBCentralManagerDelegate, CBPeripheralDele
                         self.scheduleWritePump(after: 0.012)
                     } else {
                         self.onLog?("[ERR] GATT 写入失败，已放弃并中止等待中的请求: \(error.localizedDescription)")
-                        self.failWriteJob(NinebotError.transport("GATT 写入失败: \(error.localizedDescription)"))
+                        self.failWriteJob(NinebotError.transport(FriendlyError.message(for: error, context: "蓝牙写入") + " 请靠近车辆后重试。"))
                     }
                     return
                 }
@@ -949,7 +949,7 @@ extension VehicleSession {
             onLog?("[WARN] 忽略非当前目标外设的 didFailToConnect 回调")
             return
         }
-        let message = error?.localizedDescription ?? "未知错误"
+        let message = error.map { FriendlyError.message(for: $0, context: "蓝牙连接") } ?? "蓝牙连接失败：原因不明，请靠近车辆重试"
         if connectRequest != nil {
             handleConnectFailure(.connectFailed,
                                  error: NinebotError.transport("GATT 连接失败: \(message)"),
@@ -969,7 +969,7 @@ extension VehicleSession {
             onLog?("[BLE] 已取消挂起的旧连接尝试，继续本次建连")
             return
         }
-        let message = error?.localizedDescription ?? "正常断开"
+        let message = error.map { FriendlyError.message(for: $0, context: "蓝牙连接") } ?? "正常断开"
         connectWatchdog?.cancel()
         connectWatchdog = nil
         if let request = connectRequest, !request.rediscovering {
@@ -990,7 +990,7 @@ extension VehicleSession {
     func peripheral(_ peripheral: CBPeripheral, didDiscoverServices error: Error?) {
         guard peripheral === self.peripheral else { return }
         if let error = error {
-            fail("服务发现失败: \(error.localizedDescription)")
+            fail(FriendlyError.message(for: error, context: "发现车辆蓝牙服务") + " 请靠近车辆、确认车辆开机后重试。")
             return
         }
         disarmDiscoveryWatchdog()
@@ -1027,7 +1027,7 @@ extension VehicleSession {
     func peripheral(_ peripheral: CBPeripheral, didDiscoverCharacteristicsFor service: CBService, error: Error?) {
         guard peripheral === self.peripheral else { return }
         if let error = error {
-            fail("特征发现失败: \(error.localizedDescription)")
+            fail(FriendlyError.message(for: error, context: "发现车辆蓝牙特征") + " 请靠近车辆、确认车辆开机后重试。")
             return
         }
         disarmDiscoveryWatchdog()
@@ -1086,7 +1086,7 @@ extension VehicleSession {
     func peripheral(_ peripheral: CBPeripheral, didUpdateNotificationStateFor characteristic: CBCharacteristic, error: Error?) {
         guard peripheral === self.peripheral else { return }
         if let error = error {
-            fail("启用通知失败: \(error.localizedDescription)")
+            fail(FriendlyError.message(for: error, context: "启用车辆蓝牙通知") + " 请靠近车辆后重试。")
             return
         }
         guard characteristic.isNotifying else { return }

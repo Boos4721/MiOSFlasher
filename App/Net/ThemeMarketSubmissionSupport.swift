@@ -123,7 +123,7 @@ extension AppModel {
                 ? themeFileName : "\(submission.slug).ntm"
         } catch {
             return .failure(FailureMessage(
-                message: "改写包内 slug 失败：\(error.localizedDescription)"))
+                message: FriendlyError.message(for: error, context: "改写包内 slug") + " 请确认主题包完整，或换一个 slug 重试。"))
         }
         let sha256 = ThemeShareDigest.sha256Hex(of: [UInt8](uploadData))
         let boundary = "MiOSFlasher-\(UUID().uuidString)"
@@ -155,9 +155,9 @@ extension AppModel {
             let parsed = ThemeMarketSubmissionResponse.parse(data)
             // 只认 Worker 明确的 ok:true（build61）：200 挑战页/代理页不是投稿成功，不能报假成功。
             guard (200..<300).contains(status), parsed.ok == true else {
-                let reason = parsed.message ?? "HTTP \(status)（响应不是投稿服务的确认）"
+                let reason = parsed.message ?? FriendlyError.httpMessage(status: status, context: "投稿")
                 log("[ERR] 主题市场投稿失败: \(reason)")
-                return .failure(FailureMessage(message: "投稿失败：\(reason)"))
+                return .failure(FailureMessage(message: FriendlyError.message(forRaw: reason, context: "投稿")))
             }
             var tokenSaved = true
             if let newToken = parsed.manageToken {
@@ -185,8 +185,8 @@ extension AppModel {
             continue
         }
         }
-        let reason = lastTransportError?.localizedDescription ?? "无可用域名"
+        let reason = lastTransportError.map { FriendlyError.message(for: $0, context: "投稿") } ?? "投稿失败：没有可用的市场域名。请检查网络后重试。"
         log("[ERR] 主题市场投稿失败: \(reason)")
-        return .failure(FailureMessage(message: "投稿失败：\(reason)"))
+        return .failure(FailureMessage(message: FriendlyError.message(forRaw: reason, context: "投稿")))
     }
 }

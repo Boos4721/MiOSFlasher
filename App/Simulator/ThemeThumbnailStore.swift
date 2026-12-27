@@ -59,7 +59,7 @@ final class ThemeThumbnailRenderer {
                                 dt: ThemeSimulatorBridge.defaultFrameInterval) { [weak self] dataURL in
                 guard let self else { return }
                 guard let dataURL = dataURL,
-                      let pngData = ThemeThumbnailRenderer.decodeDataURL(dataURL) else {
+                      let pngData = ThemeHealthChecker.decodeDataURL(dataURL) else {
                     self.finish(job, image: nil, pngData: nil)
                     return
                 }
@@ -93,10 +93,6 @@ final class ThemeThumbnailRenderer {
         }
     }
 
-    private static func decodeDataURL(_ dataURL: String) -> Data? {
-        guard let range = dataURL.range(of: "base64,") else { return nil }
-        return Data(base64Encoded: String(dataURL[range.upperBound...]), options: .ignoreUnknownCharacters)
-    }
 }
 
 @MainActor
