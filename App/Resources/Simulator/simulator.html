@@ -115,9 +115,14 @@
     }
   };
 
+  // 渲染上限 30fps（与捕获 dt=1/30、仪表刷新节奏一致）：rAF 在 60/120Hz
+  // 屏幕上逐帧重绘整幅 Canvas 是模拟器主要耗电/发热来源，主题动画按
+  // 累计 dt 推进，限帧不改变动画总时长与最终画面。
+  var FRAME_INTERVAL_MS = 1000 / 30;
   var loop = function (nowMs) {
     window.requestAnimationFrame(loop);
     if (!vm || !lastTelem || !playing || failed) { lastFrameMs = nowMs; return; }
+    if (lastFrameMs > 0 && nowMs - lastFrameMs < FRAME_INTERVAL_MS - 1) { return; }
     var dt = lastFrameMs > 0 ? (nowMs - lastFrameMs) / 1000 : (1 / 30);
     lastFrameMs = nowMs;
     if (!(dt > 0)) { return; }
@@ -189,7 +194,9 @@
         var opts = parseJSON(optsJSON, null);
         lastOpts = (opts && typeof opts === 'object') ? opts : { dock: 2, pop: 0, modal: null, cardAnim: 1, standby: false };
         if (!vm) { return 'no-theme'; }
-        renderNow(lastTelem, lastOpts, 1 / 30);
+        // 播放中由 rAF 限帧循环在下一帧渲染（≤33ms），不在此重复立即
+        // 重绘一整帧；暂停时才立即渲染，保证滑杆/手势反馈可见。
+        if (!playing) { renderNow(lastTelem, lastOpts, 1 / 30); }
         return 'ok';
       } catch (e) {
         reportError('更新状态失败: ' + (e && e.message ? e.message : e));

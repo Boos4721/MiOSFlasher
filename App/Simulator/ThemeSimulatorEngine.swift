@@ -110,6 +110,7 @@ final class ThemeSimulatorEngine: NSObject, ObservableObject {
     private var currentThemeData: Data?
     private var currentThemeTitle: String?
     private var pendingState: ThemeSimulatorState?
+    private var lastAppliedState: ThemeSimulatorState?
     private var lastApplyTime: TimeInterval = 0
     private var throttleTask: Task<Void, Never>?
     private var isPlaying = true
@@ -174,6 +175,7 @@ final class ThemeSimulatorEngine: NSObject, ObservableObject {
 
     func loadTheme(data: Data, title: String, completion: ((Bool) -> Void)? = nil) {
         didSetExternalError = false
+        lastAppliedState = nil
         currentThemeData = data
         currentThemeTitle = title
         guard isReady else {
@@ -194,6 +196,7 @@ final class ThemeSimulatorEngine: NSObject, ObservableObject {
 
     func retry() {
         didSetExternalError = false
+        lastAppliedState = nil
         errorMessage = nil
         isReady = false
         throttleTask?.cancel()
@@ -209,6 +212,10 @@ final class ThemeSimulatorEngine: NSObject, ObservableObject {
     }
 
     func apply(_ state: ThemeSimulatorState) {
+        // 相同状态不重复编码/往返 JS：播放动画由 JS 限帧循环按累计时间推进，
+        // 状态真变化（含输入事件计数）时 Equatable 不等、照常下发。
+        if isReady, state == lastAppliedState { return }
+        lastAppliedState = state
         pendingState = state
         guard isReady else { return }
         let now = ProcessInfo.processInfo.systemUptime

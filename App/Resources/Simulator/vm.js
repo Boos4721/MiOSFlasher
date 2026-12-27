@@ -74,7 +74,22 @@ function fmtCallElapsed(sec) {
 function mixRgba(c1, c2, t) { t = cl(t);
   return [Math.round(c1[0] + (c2[0] - c1[0]) * t), Math.round(c1[1] + (c2[1] - c1[1]) * t),
           Math.round(c1[2] + (c2[2] - c1[2]) * t), Math.round(c1[3] + (c2[3] - c1[3]) * t)]; }
-function rgbaCss(c) { return 'rgba(' + c[0] + ',' + c[1] + ',' + c[2] + ',' + (c[3] / 255) + ')'; }
+const _rgbaCssCache = new Map();
+function rgbaCss(c) {
+  // 热路径：每帧数十次 fillStyle 赋值，整数色走缓存免字符串拼接；
+  // 非整数色保持原样直算，渲染结果不变。
+  if ((c[0] | 0) === c[0] && (c[1] | 0) === c[1] && (c[2] | 0) === c[2] && (c[3] | 0) === c[3]) {
+    const key = ((c[0] & 255) << 24) | ((c[1] & 255) << 16) | ((c[2] & 255) << 8) | (c[3] & 255);
+    let v = _rgbaCssCache.get(key);
+    if (v === undefined) {
+      if (_rgbaCssCache.size > 4096) _rgbaCssCache.clear();
+      v = 'rgba(' + c[0] + ',' + c[1] + ',' + c[2] + ',' + (c[3] / 255) + ')';
+      _rgbaCssCache.set(key, v);
+    }
+    return v;
+  }
+  return 'rgba(' + c[0] + ',' + c[1] + ',' + c[2] + ',' + (c[3] / 255) + ')';
+}
 
 function decodeA8Rle(rle, expected) {
   const out = new Uint8Array(expected); let pos = 0, n = 0;
@@ -1603,7 +1618,16 @@ class NtmVM {
 class CanvasGfx {
   constructor(canvas) {
     this.canvas = canvas; this.ctx = canvas.getContext('2d');
-    this.tintCache = new Map();
+    this.tintCache = new WeakMap(); this.tintCacheCount = 0;
+    this.measureCache = new Map(); this.fontCache = new Map();
+  }
+  _font(size) {
+    let f = this.fontCache.get(size);
+    if (f === undefined) {
+      f = '700 ' + size + 'px "PingFang SC","Microsoft YaHei","Noto Sans SC",sans-serif';
+      this.fontCache.set(size, f);
+    }
+    return f;
   }
   beginFrame() { const c = this.ctx; c.setTransform(1, 0, 0, 1, 0, 0); c.globalAlpha = 1;
     c.globalCompositeOperation = 'source-over'; c.fillStyle = '#000'; c.fillRect(0, 0, NTM.CANVAS_W, NTM.CANVAS_H); }
@@ -1613,9 +1637,14 @@ class CanvasGfx {
   fillRect(x, y, w, h, col) { const c = this.ctx; c.globalAlpha = 1; c.fillStyle = rgbaCss(col); c.fillRect(x, y, w, h); }
   tinted(mask, col, scan, dy) {
     const phase = scan ? (((dy % 3) + 3) % 3) : -1;
-    const key = mask.id + '|' + col[0] + ',' + col[1] + ',' + col[2] + '|' + phase;
-    let cv = this.tintCache.get(key);
-    if (cv) return cv;
+    // WeakMap 按 mask 对象分桶 + 数值键：免每帧数百次字符串键拼接。
+    // 颜色写入 Uint8ClampedArray 本就取整，数值键取整不改变像素。
+    const key = (((Math.round(col[0]) & 255) << 16) | ((Math.round(col[1]) & 255) << 8) |
+                 (Math.round(col[2]) & 255)) * 4 + (phase + 1);
+    let bucket = this.tintCache.get(mask);
+    if (bucket) { const hit = bucket.get(key); if (hit) return hit; }
+    else { bucket = new Map(); this.tintCache.set(mask, bucket); }
+    let cv;
     cv = document.createElement('canvas'); cv.width = mask.w; cv.height = mask.h;
     const cx = cv.getContext('2d');
     const img = cx.createImageData(mask.w, mask.h);
@@ -1629,8 +1658,9 @@ class CanvasGfx {
       }
     }
     cx.putImageData(img, 0, 0);
-    if (this.tintCache.size > 4000) this.tintCache.clear();
-    this.tintCache.set(key, cv);
+    if (this.tintCacheCount > 4000) { this.tintCache = new WeakMap(); this.tintCacheCount = 0;
+      bucket = new Map(); this.tintCache.set(mask, bucket); }
+    bucket.set(key, cv); this.tintCacheCount++;
     return cv;
   }
   pasteMask(mask, dx, dy, col, scan) {
@@ -1703,13 +1733,20 @@ class CanvasGfx {
     c.restore(); c.globalAlpha = 1;
   }
   measureDynText(text, size) {
-    const c = this.ctx;
-    c.font = '700 ' + size + 'px "PingFang SC","Microsoft YaHei","Noto Sans SC",sans-serif';
-    return c.measureText(text).width;
+    const key = size + '|' + text;
+    let w = this.measureCache.get(key);
+    if (w === undefined) {
+      const c = this.ctx;
+      c.font = this._font(size);
+      w = c.measureText(text).width;
+      if (this.measureCache.size > 512) this.measureCache.clear();
+      this.measureCache.set(key, w);
+    }
+    return w;
   }
   dynText(text, x, y, size, col, align, maxW) {
     const c = this.ctx;
-    c.font = '700 ' + size + 'px "PingFang SC","Microsoft YaHei","Noto Sans SC",sans-serif';
+    c.font = this._font(size);
     let s = text;
     if (maxW > 12 && c.measureText(s).width > maxW) {
       let lo = 0, hi = s.length;
