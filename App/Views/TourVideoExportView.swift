@@ -12,7 +12,7 @@ struct TourVideoExportView: View {
     let themeData: Data
     let onCancel: () -> Void
 
-    @StateObject private var exporter = TourVideoExporter()
+    @ObservedObject private var exporter = TourVideoExporter.shared
     @State private var includeCaptions = false
     /// 自定义预设演示（build64）：选中的模拟器预设（含用户自定义）作为演示基底；空 = 默认场景。
     @AppStorage("tourExportPresetID") private var presetIDRaw = ""
@@ -47,6 +47,10 @@ struct TourVideoExportView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
                     header
+                    if !exporter.isExporting, exporter.outputURL == nil,
+                       let interrupted = exporter.interruptedCheckpoint {
+                        MessageBanner(tone: .warning, message: interrupted, title: "上次导出被中断")
+                    }
                     if exporter.isExporting, let progress = exporter.progress {
                         exportingCard(progress)
                     } else if let url = exporter.outputURL {
@@ -75,7 +79,7 @@ struct TourVideoExportView: View {
                 .padding(.bottom, 12)
             }
         }
-        // build59：切后台/锁屏不取消，灵动岛显示进度（后台时间有限）；只有点「取消导出」或「关闭」才取消。
+        // build72：切后台/锁屏/关面板不取消，后台继续导出；只有点「取消导出」才取消。
         .sheet(item: $shareItem) { item in
             ShareSheet(items: [item.url])
         }
@@ -161,7 +165,7 @@ struct TourVideoExportView: View {
                 }
             }
             .accessibilityIdentifier("tour-export-plan-summary")
-            Text("导出在本地离线完成，不会连接车辆或网络；批量渲染提速，切后台/锁屏灵动岛看进度，完成前可随时取消。")
+            Text("导出在本地离线完成，不会连接车辆或网络；可切后台/锁屏继续导出，灵动岛看进度、完成发通知。系统后台宽限到期可能暂停，回到 App 自动继续同一进度；保持充电可提高后台完成概率。")
                 .font(.caption2)
                 .foregroundColor(Palette.muted)
                 .fixedSize(horizontal: false, vertical: true)
@@ -408,9 +412,18 @@ struct TourVideoExportView: View {
                         " · 剩余约 \(Int($0.rounded(.up))) 秒" } ?? ""))
                 .font(.caption)
                 .foregroundColor(Palette.textSecondary)
-            AppButton(title: "取消导出", icon: "stop.circle", tone: .danger, compact: true, expand: false) {
-                exporter.cancel()
+            HStack(spacing: 8) {
+                AppButton(title: "后台继续导出", icon: "arrow.down.app", tone: .accent, compact: true, expand: false) {
+                    close()
+                }
+                AppButton(title: "取消导出", icon: "stop.circle", tone: .danger, compact: true, expand: false) {
+                    exporter.cancel()
+                }
             }
+            Text("关闭面板或切后台/锁屏不会取消导出；系统挂起时回到 App 自动继续。")
+                .font(.caption2)
+                .foregroundColor(Palette.muted)
+                .fixedSize(horizontal: false, vertical: true)
         }
         .padding(Layout.cardPadding)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -523,8 +536,9 @@ struct TourVideoExportView: View {
     }
 
     private func close() {
-        if exporter.isExporting { exporter.cancel() }
-        exporter.cleanupTempFile()
+        // build72：导出中关闭面板 = 转后台继续，不取消；完成通知会提醒回来保存。
+        // 已完成但未保存的临时文件也保留，重新打开面板仍可保存/分享，
+        // 下一次导出开始时才清理。
         onCancel()
         dismiss()
     }

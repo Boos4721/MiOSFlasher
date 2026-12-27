@@ -6,6 +6,15 @@ import MiOSFlasherCore
 /// F7 演示视频 MP4 导出：固定 dt 步进（与 captureFrame 同一确定性路径），AVAssetWriter H.264 854×480 @ 所选帧率（30/60，默认 60），可选烧录场景字幕，支持取消与…
 @MainActor
 final class TourVideoExporter: ObservableObject {
+    /// 共享实例（build72）：关闭导出面板不再取消，导出在后台继续；
+    /// 重新打开面板看到同一进度/结果，完成时发本地通知。
+    static let shared = TourVideoExporter()
+
+    /// 上次导出被系统回收/杀进程中断的留痕（启动时从检查点读出，面板提示重新导出）。
+    @Published private(set) var interruptedCheckpoint: String?
+    private static let checkpointKey = "mios.tourExport.checkpoint"
+    private var checkpointTitle: String?
+    private var checkpointTotalFrames = 0
     @Published private(set) var progress: TourExportProgress?
     @Published private(set) var isExporting = false
     @Published private(set) var outputURL: URL?
@@ -27,6 +36,24 @@ final class TourVideoExporter: ObservableObject {
     private var adaptor: AVAssetWriterInputPixelBufferAdaptor?
     private var cancelled = false
     private var tempURL: URL?
+
+    init() {
+        if let saved = UserDefaults.standard.string(forKey: Self.checkpointKey), !saved.isEmpty {
+            interruptedCheckpoint = saved
+        }
+    }
+
+    private func saveCheckpoint(completed: Int) {
+        guard let checkpointTitle else { return }
+        let text = "上次演示视频导出（\(checkpointTitle)）在 \(completed)/\(checkpointTotalFrames) 帧时被系统中断，未生成完整视频，请重新导出；切后台时保持充电可提高后台完成概率。"
+        UserDefaults.standard.set(text, forKey: Self.checkpointKey)
+    }
+
+    private func clearCheckpoint() {
+        checkpointTitle = nil
+        interruptedCheckpoint = nil
+        UserDefaults.standard.removeObject(forKey: Self.checkpointKey)
+    }
 
     #if DEBUG
     /// 仅 DEBUG 截图演示：直接展示导出完成状态（不实际编码视频）。
@@ -53,6 +80,10 @@ final class TourVideoExporter: ObservableObject {
                 presetName: String? = nil) {
         guard !isExporting else { return }
         isExporting = true
+        interruptedCheckpoint = nil
+        // 前台导出时防自动锁屏；切后台后靠后台断言/BGProcessingTask 继续。
+        UIApplication.shared.isIdleTimerDisabled = true
+        BackgroundContinuationManager.shared.requestNotificationAuthorizationIfNeeded()
         cancelled = false
         framesPerSecond = 0
         estimatedRemainingSeconds = nil
@@ -62,6 +93,7 @@ final class TourVideoExporter: ObservableObject {
         FlashLiveActivityController.shared.start(
             title: "导出演示视频", stage: "加载主题", progress: 0,
             detail: presetName.map { "\(themeTitle) · 预设「\($0)」" } ?? themeTitle)
+        cleanupTempFile()
         outputURL = nil
         errorMessage = nil
         let engine = ThemeSimulatorEngine()
@@ -83,6 +115,9 @@ final class TourVideoExporter: ObservableObject {
                                          fps: fps,
                                          includeCaptions: includeCaptions)
                 self.progress = TourExportProgress(plan: plan)
+                self.checkpointTitle = themeTitle
+                self.checkpointTotalFrames = plan.frameCount
+                self.saveCheckpoint(completed: 0)
                 self.beginWriting(plan: plan,
                                   baseState: base,
                                   startAtScene: startAtScene,
@@ -184,12 +219,34 @@ final class TourVideoExporter: ObservableObject {
                                 caption: plan.caption(forFrame: frame))
             }
         }
-        func fetch(_ jobs: [FrameJob]) async -> [String?]? {
+        func fetchOnce(_ jobs: [FrameJob]) async -> [String?]? {
             await withCheckedContinuation { cont in
                 engine.captureSessionBatch(telemetryJSONs: jobs.map(\.telemetryJSON),
                                            optionsJSONs: jobs.map(\.optionsJSON),
                                            dt: plan.frameInterval) { cont.resume(returning: $0) }
             }
+        }
+        // 后台批次重试（build72）：WKWebView 在后台/锁屏时 JS 可能被系统挂起，
+        // 批次回调迟迟不回或返回空。不要因此失败或从头来：等回到前台或
+        // BGProcessingTask 给 CPU 时间后重试同一批，帧序不变。
+        func fetch(_ jobs: [FrameJob]) async -> [String?]? {
+            for attempt in 0..<6 {
+                if cancelled { return nil }
+                if let payloads = await fetchOnce(jobs), payloads.count == jobs.count {
+                    return payloads
+                }
+                if attempt == 5 { break }
+                // 后台且无系统处理时间时等一等，避免空转重试耗尽次数。
+                var waited = 0
+                while UIApplication.shared.applicationState != .active
+                        && !BackgroundContinuationManager.shared.isProcessingTaskActive
+                        && waited < 120 && !cancelled {
+                    try? await Task.sleep(nanoseconds: 1_000_000_000)
+                    waited += 1
+                }
+                try? await Task.sleep(nanoseconds: 500_000_000)
+            }
+            return nil
         }
         var start = 0
         var pending: Task<(jobs: [FrameJob], payloads: [String?]?), Never>?
@@ -199,7 +256,7 @@ final class TourVideoExporter: ObservableObject {
             pending = nil
             let batch = await task.value
             guard let payloads = batch.payloads, payloads.count == batch.jobs.count else {
-                fail("第 \(start) 帧起批量渲染失败"); return
+                fail("第 \(start) 帧起批量渲染失败：多为切后台后系统挂起模拟器。请回到 App 保持前台重新导出，导出中切后台请保持充电。"); return
             }
             let next = start + batch.jobs.count
             if next < lastFrame, !cancelled {
@@ -233,6 +290,7 @@ final class TourVideoExporter: ObservableObject {
 
     private func updateSpeedAndIsland(plan: TourVideoPlan) {
         guard let progress, let started = exportStartedAt else { return }
+        saveCheckpoint(completed: progress.completedFrames)
         let elapsed = max(0.001, Date().timeIntervalSince(started))
         framesPerSecond = Double(progress.completedFrames) / elapsed
         let remaining = max(0, plan.frameCount - progress.completedFrames)
@@ -336,6 +394,11 @@ final class TourVideoExporter: ObservableObject {
                 if writer.status == .completed {
                     self.outputURL = url
                     self.isExporting = false
+                    self.clearCheckpoint()
+                    self.restoreIdleTimer()
+                    BackgroundContinuationManager.shared.deliverNotificationIfBackgrounded(
+                        title: "演示视频导出完成",
+                        body: "视频已生成，回到 MIOS Flasher 可保存到相册或分享。")
                     FlashLiveActivityController.shared.finish(
                         success: true, detail: url.lastPathComponent)
                     self.writer = nil
@@ -349,6 +412,8 @@ final class TourVideoExporter: ObservableObject {
     }
 
     private func finishCancelled() {
+        clearCheckpoint()
+        restoreIdleTimer()
         writer?.cancelWriting()
         cleanupTempFile()
         writer = nil
@@ -361,6 +426,10 @@ final class TourVideoExporter: ObservableObject {
     }
 
     private func fail(_ message: String) {
+        clearCheckpoint()
+        restoreIdleTimer()
+        BackgroundContinuationManager.shared.deliverNotificationIfBackgrounded(
+            title: "演示视频导出失败", body: message)
         writer?.cancelWriting()
         cleanupTempFile()
         writer = nil
@@ -369,6 +438,15 @@ final class TourVideoExporter: ObservableObject {
         isExporting = false
         errorMessage = message
         FlashLiveActivityController.shared.finish(success: false, detail: message)
+    }
+
+    private func restoreIdleTimer() {
+        // 刷机/上传守护进行中时由守护负责防锁屏，不要在这里提前恢复。
+        let others = BackgroundContinuationManager.shared.activeOperations
+            .subtracting(["导出演示视频"])
+        if others.isEmpty {
+            UIApplication.shared.isIdleTimerDisabled = false
+        }
     }
 
     /// Remove a previous temp export once the share sheet has taken it.

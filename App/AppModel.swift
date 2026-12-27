@@ -364,6 +364,9 @@ final class AppModel: ObservableObject {
         FlashLiveActivityController.shared.onLog = { [weak self] message in
             self?.log(message)
         }
+        BackgroundContinuationManager.shared.onLog = { [weak self] message in
+            self?.log(message)
+        }
         log("miosflasher iOS v\(AppModel.appVersion) 初始化完成")
         if AppModel.bundledAssetsManifest == nil {
             log("[WARN] 未找到 assets.json：内置固件/主题视为未内置，请重新生成工程或本地导入")
@@ -535,6 +538,7 @@ final class AppModel: ObservableObject {
         if flashGuardBackgrounded {
             parts.append("App 已进入过后台/锁屏，连接可能已中断，返回后将如实显示会话状态。")
         }
+        parts.append("已申请后台继续运行并登记系统后台处理任务，切后台/锁屏会尽量继续，灵动岛显示进度；但系统宽限到期后仍可能挂起。")
         parts.append(FlashGuard.honestLimitationCopy)
         return parts.joined(separator: " ")
     }
@@ -591,8 +595,9 @@ final class AppModel: ObservableObject {
     }
 
     /// Called from scenePhase transitions in the App layer.
-    func handleScenePhaseChange(isActive: Bool) {
+    func handleScenePhaseChange(isActive: Bool, isBackground: Bool = false) {
         if isActive {
+            BackgroundContinuationManager.shared.noteReturnedToForeground()
             guard flashGuard.isInBackground else { return }
             let status = flashGuard.noteReturnedToForeground()
             applyGuardSideEffects()
@@ -602,6 +607,9 @@ final class AppModel: ObservableObject {
                 log("[守护] \(message)")
             }
         } else {
+            if isBackground {
+                BackgroundContinuationManager.shared.noteEnteredBackground()
+            }
             guard let warning = flashGuard.noteLeftForeground() else { return }
             applyGuardSideEffects()
             log("[WARN] \(warning.message)")

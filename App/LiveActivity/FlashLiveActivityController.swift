@@ -13,7 +13,6 @@ final class FlashLiveActivityController {
     /// Log sink wired by AppModel so island/background events land in the in-app log like everything else.
     var onLog: ((String) -> Void)?
 
-    private var backgroundTask: UIBackgroundTaskIdentifier = .invalid
     private var lastSnapshot: FlashLiveActivityPolicy.Snapshot?
     private var lastSentAt: Date?
     private var currentTitle: String?
@@ -37,7 +36,7 @@ final class FlashLiveActivityController {
         currentTitle = title
         lastSnapshot = nil
         lastSentAt = nil
-        beginBackgroundTask()
+        BackgroundContinuationManager.shared.begin(title)
         let snapshot = FlashLiveActivityPolicy.Snapshot(
             title: title,
             stage: FlashLiveActivityPolicy.displayStage(stage),
@@ -59,7 +58,6 @@ final class FlashLiveActivityController {
 
     func finish(success: Bool, detail: String, cancelled: Bool = false) {
         guard let title = currentTitle else {
-            endBackgroundTask()
             return
         }
         let snapshot = FlashLiveActivityPolicy.Snapshot(
@@ -72,7 +70,7 @@ final class FlashLiveActivityController {
         publish(snapshot, force: true)
         endActivity(final: snapshot)
         currentTitle = nil
-        endBackgroundTask()
+        BackgroundContinuationManager.shared.end(title)
     }
 
     // MARK: - ActivityKit plumbing
@@ -139,27 +137,5 @@ final class FlashLiveActivityController {
                                dismissalPolicy: .after(Date().addingTimeInterval(30)))
         }
         #endif
-    }
-
-    // MARK: - Background continuation
-
-    private func beginBackgroundTask() {
-        guard backgroundTask == .invalid else { return }
-        backgroundTask = UIApplication.shared.beginBackgroundTask(
-            withName: "MiOSFlasher.liveActivity") { [weak self] in
-            Task { @MainActor in
-                self?.onLog?("[后台] 系统后台时间到期，App 可能被挂起；请回到前台继续")
-                self?.endBackgroundTask()
-            }
-        }
-        if backgroundTask != .invalid {
-            onLog?("[后台] 已申请后台运行时间，切后台/锁屏后继续（灵动岛显示进度）")
-        }
-    }
-
-    private func endBackgroundTask() {
-        guard backgroundTask != .invalid else { return }
-        UIApplication.shared.endBackgroundTask(backgroundTask)
-        backgroundTask = .invalid
     }
 }

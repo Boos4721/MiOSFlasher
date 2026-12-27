@@ -135,7 +135,7 @@ struct ContentView: View {
             Haptics.selection()
         }
         .onChange(of: scenePhase) { phase in
-            model.handleScenePhaseChange(isActive: phase == .active)
+            model.handleScenePhaseChange(isActive: phase == .active, isBackground: phase == .background)
             if phase == .active {
                 model.autoRefreshThemeMarket()
             }

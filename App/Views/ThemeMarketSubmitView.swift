@@ -544,7 +544,9 @@ struct ThemeMarketSubmitView: View {
         errorMessage = nil
         resultMessage = nil
         UserDefaults.standard.set(author, forKey: "themeMarket.submitAuthor")
+        BackgroundContinuationManager.shared.begin("主题投稿")
         Task { @MainActor in
+            defer { BackgroundContinuationManager.shared.end("主题投稿") }
             let outcome = await model.submitCommunityTheme(
                 submission: submission, themeFileName: entry.fileName,
                 themeData: themeData, previewData: previewData)
@@ -581,7 +583,9 @@ struct ThemeMarketSubmitView: View {
         UserDefaults.standard.set(trimmedAuthor, forKey: "themeMarket.submitAuthor")
         let entries = batchEntries
         let duplicates = batchDuplicateSlugs
+        BackgroundContinuationManager.shared.begin("主题投稿")
         batchTask = Task { @MainActor in
+            defer { BackgroundContinuationManager.shared.end("主题投稿") }
             var okPaths: Set<String> = []
             var okNames: [String] = []
             var bad: [String] = []
@@ -644,6 +648,8 @@ struct ThemeMarketSubmitView: View {
                 result += "；已取消，剩余 \(entries.count - cancelledAt) 个未投稿"
             }
             resultMessage = result
+            BackgroundContinuationManager.shared.deliverNotificationIfBackgrounded(
+                title: "批量投稿完成", body: result)
             if !bad.isEmpty {
                 errorMessage = "失败 \(bad.count) 个：\(bad.joined(separator: "；"))"
             }
