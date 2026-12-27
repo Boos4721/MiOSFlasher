@@ -391,7 +391,7 @@ struct StatusHeaderView: View {
             }
             .buttonStyle(.plain)
             .accessibilityLabel(expanded ? "收起连接状态详情" : "展开连接状态详情")
-            .accessibilityValue("\(titleText)，\(vehicleText)，\(tftText)")
+            .accessibilityValue("\(titleText)，\(vehicleText)，\(tftText)，by Boos4721，v\(AppModel.appVersion) \(model.buildLabel)")
             AppearanceMenuButton()
         }
     }
@@ -479,6 +479,22 @@ struct StatusHeaderView: View {
                 .foregroundColor(Palette.textSecondary)
                 .lineLimit(dynamicTypeSize.isAccessibilitySize ? 3 : 1)
                 .truncationMode(.tail)
+            // 署名 + 版本号折叠态也可见：次行小字不挤压连接状态，版本号保持完整不截断。
+            HStack(spacing: 4) {
+                Text("by Boos4721")
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                Text("·")
+                    .accessibilityHidden(true)
+                Text("v\(AppModel.appVersion) · \(model.buildLabel)")
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
+                    .layoutPriority(1)
+            }
+            .font(.caption2)
+            .foregroundColor(Palette.muted)
+            .accessibilityElement(children: .combine)
+            .accessibilityLabel("作者 Boos4721，版本 \(AppModel.appVersion)，\(model.buildLabel)")
         }
     }
 
