@@ -663,6 +663,13 @@ struct ThemeManagerView: View {
                     .id("theme-end-spacer")
                     .animation(operationAnimation, value: batchSelecting)
               }
+              // 搜索/筛选/增删时列表平滑重排，不整页跳变。
+              .animation(reduceMotion ? .easeOut(duration: 0.18)
+                         : .spring(response: 0.38, dampingFraction: 0.88),
+                         value: filteredSlots.map(\.slot))
+              .animation(reduceMotion ? .easeOut(duration: 0.18)
+                         : .spring(response: 0.38, dampingFraction: 0.88),
+                         value: filteredLocalThemeFiles.map(\.path))
             }
             .background(Palette.bg)
             .appScrollDismissKeyboard()

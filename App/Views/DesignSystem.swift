@@ -480,6 +480,7 @@ struct AppButton: View {
     var showsProgress: Bool = false
     var accessibilityLabel: String? = nil
     let action: () -> Void
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         Button {
@@ -493,6 +494,8 @@ struct AppButton: View {
                     ProgressView()
                         .progressViewStyle(CircularProgressViewStyle(tint: foreground))
                         .scaleEffect(0.72)
+                        .transition(reduceMotion ? .opacity
+                                    : .scale(scale: 0.6).combined(with: .opacity))
                 } else if let icon = icon {
                     Image(systemName: icon)
                         .font(.system(size: compact ? 12 : 13, weight: .semibold))
@@ -520,7 +523,13 @@ struct AppButton: View {
         .buttonStyle(PressableButtonStyle())
         .disabled(disabled)
         .opacity(disabled ? 0.42 : 1)
+        .animation(reduceMotion ? .easeOut(duration: 0.15)
+                   : .spring(response: 0.34, dampingFraction: 0.86), value: disabled)
+        .animation(reduceMotion ? .easeOut(duration: 0.15)
+                   : .spring(response: 0.34, dampingFraction: 0.86), value: showsProgress)
+        .animation(.easeOut(duration: 0.18), value: title)
         .accessibilityLabel(accessibilityLabel ?? title)
+        .accessibilityHint(disabled ? "当前不可用" : "")
     }
 
     private var isNeutral: Bool { tone == .neutral && tint == nil }
@@ -581,7 +590,9 @@ struct QuickActionTile: View {
         .buttonStyle(PressableButtonStyle())
         .disabled(disabled)
         .opacity(disabled ? 0.42 : 1)
+        .animation(.easeOut(duration: 0.18), value: disabled)
         .accessibilityLabel(title)
+        .accessibilityHint(disabled ? "当前不可用" : "")
     }
 }
 
@@ -628,6 +639,8 @@ struct StatusBadge: View {
         .padding(.vertical, 4)
         .background(Capsule().fill(filled ? color : color.opacity(0.14)))
         .overlay(Capsule().stroke(color.opacity(filled ? 0 : 0.38), lineWidth: 1))
+        .animation(.easeOut(duration: 0.2), value: text)
+        .animation(.easeOut(duration: 0.2), value: filled)
     }
 }
 

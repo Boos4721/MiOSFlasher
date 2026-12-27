@@ -23,6 +23,14 @@ struct ContentView: View {
         return true
     }()
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private func goToTab(_ tab: AppTab) {
+        withAnimation(reduceMotion ? .easeOut(duration: 0.15)
+                      : .spring(response: 0.38, dampingFraction: 0.88)) {
+            selectedTab = tab
+        }
+    }
 
     private var appearance: AppAppearance {
         AppAppearance(rawValue: appearanceRaw) ?? .system
@@ -32,13 +40,13 @@ struct ContentView: View {
         ZStack {
             Palette.bg.ignoresSafeArea()
             VStack(spacing: 0) {
-                StatusHeaderView(onGoConnect: { selectedTab = .flash })
+                StatusHeaderView(onGoConnect: { goToTab(.flash) })
                 DualToneRule(opacity: 0.75)
                 TabView(selection: guardedTabSelection) {
                     FlashHomeView()
                         .tag(AppTab.flash)
                         .tabItem { Label("刷机", systemImage: "bolt.horizontal.circle") }
-                    ThemeManagerView(showThemePicker: $showThemePicker, onGoConnect: { selectedTab = .flash })
+                    ThemeManagerView(showThemePicker: $showThemePicker, onGoConnect: { goToTab(.flash) })
                         .tag(AppTab.themes)
                         .tabItem { Label("主题", systemImage: "paintpalette.fill") }
                     LogScreen()
@@ -129,7 +137,7 @@ struct ContentView: View {
                 .appSheetPresentation()
         }
         .sheet(isPresented: $model.showVehicleStatus) {
-            VehicleStatusView(onGoConnect: { selectedTab = .flash })
+            VehicleStatusView(onGoConnect: { goToTab(.flash) })
                 .appSheetPresentation()
         }
         .sheet(isPresented: $model.showConnectionSelfCheck) {

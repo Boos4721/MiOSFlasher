@@ -244,6 +244,10 @@ struct LogScreen: View {
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .animation(reduceMotion ? .easeOut(duration: 0.15)
+                       : .spring(response: 0.36, dampingFraction: 0.88), value: logFilter)
+            .animation(reduceMotion ? .easeOut(duration: 0.15)
+                       : .spring(response: 0.36, dampingFraction: 0.88), value: model.logs.isEmpty)
             .padding(10)
             .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Palette.surfaceInset))
             .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(Palette.border, lineWidth: 1))

@@ -500,8 +500,13 @@ struct ConnectionCard: View {
                                   disabled: model.busy || model.operation != .idle,
                                   onConnect: { model.connect(device) },
                                   onForget: { model.forgetRememberedVehicle() })
+                        .transition(reduceMotion ? .opacity
+                                    : .opacity.combined(with: .move(edge: .top)))
                     }
                 }
+                .animation(reduceMotion ? .easeOut(duration: 0.18)
+                           : .spring(response: 0.38, dampingFraction: 0.86),
+                           value: filtered.map(\.id))
             } else if model.scanning {
                 HStack(spacing: 10) {
                     ProgressView()
@@ -532,6 +537,7 @@ struct ConnectionCard: View {
                                     valueColor: identity.savedKeyOnVehicle ? Palette.green : Palette.amber)
                     }
                 }
+                .operationExpand(active: model.identity != nil)
             }
 
             InsetPanel {
