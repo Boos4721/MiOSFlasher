@@ -250,8 +250,8 @@ final class AppModel: ObservableObject {
     private var hotspotJoiner: HotspotJoiner?
     /// 本轮认证后是否已自动触发读 Wi-Fi→连热点（防失败循环重试，换车/断开重置）。
     private var autoHotspotChainAttempted = false
-    private var localThemeFileGeneration = 0
-    private var localThemeFilePublishStep = 0
+    var localThemeFileGeneration = 0
+    var localThemeFilePublishStep = 0
     #if DEBUG
     var demoPinsLocalThemeFiles = false
     #endif

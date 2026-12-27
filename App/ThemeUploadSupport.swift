@@ -186,7 +186,7 @@ extension AppModel {
         }
     }
 
-    private func startThemeUpload(source: ThemeUploadSource) {
+    func startThemeUpload(source: ThemeUploadSource) {
         let host = tftIP.trimmingCharacters(in: .whitespaces)
         guard !host.isEmpty, !themeBusy else { return }
         guard beginOperation(.theme) else {

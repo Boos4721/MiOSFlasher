@@ -380,7 +380,7 @@ private struct NumericValueTransition: ViewModifier {
         if #available(iOS 16.0, *), !reduceMotion {
             content.contentTransition(.numericText())
         } else {
-            content.contentTransition(.opacity)
+            content.transition(.opacity)
         }
     }
 }
