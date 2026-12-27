@@ -430,8 +430,18 @@ struct FlashPipelineCard: View {
 
 struct ConnectionCard: View {
     @EnvironmentObject private var model: AppModel
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var confirmClearKeys = false
     @State private var confirmForgetMyCar = false
+    /// 「我的车」折叠选择：-1 未选过（按状态给默认），0 折叠，1 展开；手动切换后记住。
+    @AppStorage("mios.myCarPanelExpanded") private var myCarExpandedChoice = -1
+    @State private var myCarExpanded = false
+    @State private var myCarExpansionInitialized = false
+
+    private var expandAnimation: Animation {
+        reduceMotion ? .easeOut(duration: 0.18)
+            : .spring(response: 0.42, dampingFraction: 0.82)
+    }
 
     private var filtered: [DiscoveredDevice] {
         model.showAllDevices ? model.devices : model.devices.filter { $0.looksLikeNinebot }
@@ -622,53 +632,114 @@ struct ConnectionCard: View {
         }
     }
 
+    /// 「我的车」折叠摘要：连接状态 + SN 尾号 + 自动连接 + TFT（已认证时），折叠也不藏关键状态。
+    private var myCarSummary: String {
+        guard let serial = model.rememberedVehicleSerial else {
+            return "未记住 · 连接并识别车辆后自动记住"
+        }
+        let isCurrent = VehicleMemory.matches(advertisedName: model.identity?.serial,
+                                              rememberedSerial: serial)
+        let connection = isCurrent ? (model.authenticated ? "已连接" : "已识别") : "未连接"
+        var parts = [connection, "SN …\(serial.suffix(4))",
+                     model.autoConnectRememberedVehicle ? "自动连接已开" : "自动连接已关"]
+        if isCurrent, model.authenticated, let tft = model.tftVersionRaw {
+            parts.append("TFT \(NinebotVersion.format(tft))")
+        }
+        return parts.joined(separator: " · ")
+    }
+
+    private func toggleMyCarExpanded() {
+        Haptics.light()
+        withAnimation(expandAnimation) { myCarExpanded.toggle() }
+        myCarExpandedChoice = myCarExpanded ? 1 : 0
+    }
+
     private var rememberedVehiclePanel: some View {
         InsetPanel {
             VStack(alignment: .leading, spacing: 9) {
-                HStack(spacing: 6) {
-                    Image(systemName: "pin.fill")
-                        .font(.caption.weight(.semibold))
-                        .foregroundColor(Palette.toneA)
-                    Text("我的车")
-                        .font(.footnote.weight(.semibold))
-                        .foregroundColor(Palette.text)
-                    Spacer(minLength: 4)
-                    if model.rememberedVehicleSerial != nil {
-                        StatusBadge(text: "已记住", icon: "checkmark.circle.fill", color: Palette.toneA)
-                    } else {
-                        StatusBadge(text: "未记住", color: Palette.muted)
+                Button(action: toggleMyCarExpanded) {
+                    HStack(spacing: 6) {
+                        Image(systemName: "pin.fill")
+                            .font(.caption.weight(.semibold))
+                            .foregroundColor(Palette.toneA)
+                        VStack(alignment: .leading, spacing: 2) {
+                            HStack(spacing: 6) {
+                                Text("我的车")
+                                    .font(.footnote.weight(.semibold))
+                                    .foregroundColor(Palette.text)
+                                if model.rememberedVehicleSerial != nil {
+                                    StatusBadge(text: "已记住", icon: "checkmark.circle.fill", color: Palette.toneA)
+                                } else {
+                                    StatusBadge(text: "未记住", color: Palette.muted)
+                                }
+                            }
+                            Text(myCarSummary)
+                                .font(.caption2)
+                                .foregroundColor(Palette.textSecondary)
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.8)
+                        }
+                        Spacer(minLength: 4)
+                        Text(myCarExpanded ? "收起" : "展开")
+                            .font(.caption2.weight(.semibold))
+                            .foregroundColor(Palette.toneB)
+                        DisclosureChevron(expanded: myCarExpanded)
                     }
+                    .contentShape(Rectangle())
                 }
-                if let serial = model.rememberedVehicleSerial {
-                    KeyValueRow(key: "车辆 SN", value: serial, copyable: true)
-                } else {
-                    Text("连接并识别车辆后会自动记住车架号（仅保存 SN，不保存密钥）；再次扫描时置顶并显示「我的车」。")
-                        .font(.caption)
-                        .foregroundColor(Palette.textSecondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                Toggle(isOn: Binding(get: { model.autoConnectRememberedVehicle },
-                                     set: { model.setAutoConnectRememberedVehicle($0) })) {
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text("自动连接我的车")
-                            .font(.footnote.weight(.medium))
-                            .foregroundColor(Palette.text)
-                        Text("默认开启：扫描到已记住的 SN 时自动连接、自动登录，随后自动读取 Wi-Fi 参数并连接热点；其他操作进行中时不会抢占。")
-                            .font(.caption2)
-                            .foregroundColor(Palette.textSecondary)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                }
-                .tint(Palette.toneA)
-                .disabled(model.rememberedVehicleSerial == nil)
-                .accessibilityLabel("自动连接我的车")
+                .buttonStyle(.plain)
+                .accessibilityLabel(myCarExpanded ? "折叠我的车" : "展开我的车")
+                .accessibilityValue(myCarSummary)
+                .accessibilityHint("展开后可查看完整 SN、自动连接开关与忘记我的车")
 
-                if model.rememberedVehicleSerial != nil {
-                    AppButton(title: "忘记我的车", icon: "pin.slash", tone: .danger, compact: true, expand: false) {
-                        confirmForgetMyCar = true
+                if myCarExpanded {
+                    VStack(alignment: .leading, spacing: 9) {
+                        Divider()
+                        if let serial = model.rememberedVehicleSerial {
+                            KeyValueRow(key: "车辆 SN", value: serial, copyable: true)
+                        } else {
+                            Text("连接并识别车辆后会自动记住车架号（仅保存 SN，不保存密钥）；再次扫描时置顶并显示「我的车」。")
+                                .font(.caption)
+                                .foregroundColor(Palette.textSecondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        Toggle(isOn: Binding(get: { model.autoConnectRememberedVehicle },
+                                             set: { model.setAutoConnectRememberedVehicle($0) })) {
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text("自动连接我的车")
+                                    .font(.footnote.weight(.medium))
+                                    .foregroundColor(Palette.text)
+                                Text(model.rememberedVehicleSerial == nil
+                                     ? "记住车辆后可用：扫描到已记住的 SN 时自动连接、自动登录，随后自动读取 Wi-Fi 参数并连接热点；其他操作进行中时不会抢占。"
+                                     : "扫描到已记住的 SN 时自动连接、自动登录，随后自动读取 Wi-Fi 参数并连接热点；其他操作进行中时不会抢占。")
+                                    .font(.caption2)
+                                    .foregroundColor(Palette.textSecondary)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                        }
+                        .tint(Palette.toneA)
+                        .disabled(model.rememberedVehicleSerial == nil)
+                        .accessibilityLabel("自动连接我的车")
+                        .accessibilityHint(model.rememberedVehicleSerial == nil ? "记住车辆后可用" : "")
+
+                        if model.rememberedVehicleSerial != nil {
+                            AppButton(title: "忘记我的车", icon: "pin.slash", tone: .danger, compact: true, expand: false) {
+                                confirmForgetMyCar = true
+                            }
+                        }
                     }
+                    .operationExpand(active: myCarExpanded)
                 }
             }
+        }
+        .onAppear {
+            guard !myCarExpansionInitialized else { return }
+            myCarExpansionInitialized = true
+            // 默认：已记住车辆时折叠（摘要已含连接/SN 尾号/自动连接/TFT，设置类内容不占屏）；
+            // 未记住时展开引导说明。手动选过则按记住的选择，状态变化不自动展开打扰。
+            myCarExpanded = myCarExpandedChoice >= 0
+                ? myCarExpandedChoice == 1
+                : model.rememberedVehicleSerial == nil
         }
     }
 
@@ -843,6 +914,8 @@ private struct HotspotStageProgressView: View {
 
 struct WifiCard: View {
     @EnvironmentObject private var model: AppModel
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var stepsExpanded = false
 
     var body: some View {
         SectionCard(step: "2",
@@ -961,22 +1034,45 @@ struct WifiCard: View {
             wifiStatusView
 
             InsetPanel {
-                DisclosureGroup {
-                    VStack(alignment: .leading, spacing: 6) {
-                        stepRow(1, "上电仪表，等待热点出现（约 20 秒）")
-                        stepRow(2, "点「通过蓝牙读取车机 Wi-Fi 参数」拿到 SSID / 密码")
-                        stepRow(3, "默认读取参数后自动加入热点，系统弹窗请点「加入」；App 会等待 Wi-Fi 关联并实测端口")
-                        stepRow(4, "自动加入失败时：密码自动复制，按面板提示点「打开 Wi-Fi 设置」手动连接；App 会在最多 45 秒内持续检测并继续验证")
-                        stepRow(5, "若已连接但端口不通：车机可能没开 OTA 服务，或「设置 → 本 App → 本地网络」被关（点「权限设置」检查）")
-                        stepRow(6, "点「测试连通」确认可达，之后即可刷固件或管理主题")
+                VStack(alignment: .leading, spacing: 8) {
+                    Button {
+                        Haptics.light()
+                        withAnimation(reduceMotion ? .easeOut(duration: 0.18)
+                                      : .spring(response: 0.42, dampingFraction: 0.82)) {
+                            stepsExpanded.toggle()
+                        }
+                    } label: {
+                        HStack(spacing: 6) {
+                            Label("操作步骤（6 步）", systemImage: "list.number")
+                                .font(.footnote.weight(.semibold))
+                                .foregroundColor(Palette.toneB)
+                            Spacer(minLength: 4)
+                            Text(stepsExpanded ? "收起" : "展开")
+                                .font(.caption2.weight(.semibold))
+                                .foregroundColor(Palette.toneB)
+                            DisclosureChevron(expanded: stepsExpanded)
+                        }
+                        .contentShape(Rectangle())
                     }
-                    .padding(.top, 8)
-                } label: {
-                    Label("操作步骤（6 步）", systemImage: "list.number")
-                        .font(.footnote.weight(.semibold))
-                        .foregroundColor(Palette.toneB)
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(stepsExpanded ? "折叠操作步骤" : "展开操作步骤")
+                    if stepsExpanded {
+                        VStack(alignment: .leading, spacing: 6) {
+                            stepRow(1, "上电仪表，等待热点出现（约 20 秒）")
+                            stepRow(2, "点「通过蓝牙读取车机 Wi-Fi 参数」拿到 SSID / 密码")
+                            stepRow(3, "默认读取参数后自动加入热点，系统弹窗请点「加入」；App 会等待 Wi-Fi 关联并实测端口")
+                            stepRow(4, "自动加入失败时：密码自动复制，按面板提示点「打开 Wi-Fi 设置」手动连接；App 会在最多 45 秒内持续检测并继续验证")
+                            stepRow(5, "若已连接但端口不通：车机可能没开 OTA 服务，或「设置 → 本 App → 本地网络」被关（点「权限设置」检查）")
+                            stepRow(6, "点「测试连通」确认可达，之后即可刷固件或管理主题")
+                        }
+                        .operationExpand(active: stepsExpanded)
+                    } else {
+                        Text("上电仪表 → 蓝牙读 Wi-Fi 参数 → 加入热点 → 测试连通")
+                            .font(.caption2)
+                            .foregroundColor(Palette.textSecondary)
+                            .lineLimit(1)
+                    }
                 }
-                .accentColor(Palette.toneB)
             }
         }
     }

@@ -302,16 +302,21 @@ struct ThemeMarketSubmitView: View {
             Button {
                 withAnimation(.spring(response: 0.40, dampingFraction: 0.84)) { showAdvanced.toggle() }
             } label: {
-                HStack(spacing: 4) {
-                    DisclosureChevron(expanded: showAdvanced)
+                HStack(spacing: 6) {
                     Text("高级设置（投稿服务地址 / ownerToken）")
                         .font(.caption.weight(.semibold))
-                    Spacer()
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
+                    Spacer(minLength: 4)
                     if !CommunityMarketConfig.isConfigured {
                         Text("未配置")
                             .font(.caption2.weight(.semibold))
                             .foregroundColor(Palette.amber)
                     }
+                    Text(showAdvanced ? "收起" : "展开")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundColor(Palette.toneB)
+                    DisclosureChevron(expanded: showAdvanced)
                 }
                 .foregroundColor(Palette.textSecondary)
             }

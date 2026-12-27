@@ -537,13 +537,16 @@ struct AppUpdateCard: View {
                 withAnimation(.spring(response: 0.40, dampingFraction: 0.84)) { showSettings.toggle() }
             } label: {
                 HStack(spacing: 6) {
-                    DisclosureChevron(expanded: showSettings)
                     Text("下载线路与检查来源")
                         .font(.footnote.weight(.semibold))
-                    Spacer(minLength: 0)
+                    Spacer(minLength: 4)
                     Text(model.appUpdateRoute.title)
                         .font(.system(.caption, design: .monospaced))
                         .foregroundColor(Palette.textSecondary)
+                        .lineLimit(1)
+                    Text(showSettings ? "收起" : "展开")
+                        .font(.caption2.weight(.semibold))
+                    DisclosureChevron(expanded: showSettings)
                 }
                 .foregroundColor(Palette.toneB)
                 .frame(minHeight: 36)

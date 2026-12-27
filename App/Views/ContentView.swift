@@ -413,8 +413,7 @@ struct StatusHeaderView: View {
                 Button(action: toggleExpanded) {
                     HStack(spacing: 4) {
                         Text(expanded ? "收起详情" : "展开详情")
-                        Image(systemName: "chevron.down")
-                            .rotationEffect(.degrees(expanded ? 180 : 0))
+                        DisclosureChevron(expanded: expanded)
                     }
                     .font(.caption.weight(.bold))
                     .foregroundColor(Palette.toneB)

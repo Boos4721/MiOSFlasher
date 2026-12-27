@@ -218,11 +218,14 @@ struct ThemeHealthCheckView: View {
                 withAnimation(.spring(response: 0.40, dampingFraction: 0.84)) { showPassed.toggle() }
             } label: {
                 HStack(spacing: 6) {
-                    DisclosureChevron(expanded: showPassed)
                     Text("通过项（\(checker.report?.passed ?? 0)）")
                         .font(.footnote.weight(.semibold))
                         .foregroundColor(Palette.text)
-                    Spacer(minLength: 0)
+                    Spacer(minLength: 4)
+                    Text(showPassed ? "收起" : "展开")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundColor(Palette.toneB)
+                    DisclosureChevron(expanded: showPassed)
                 }
                 .padding(.vertical, 6)
                 .contentShape(Rectangle())
