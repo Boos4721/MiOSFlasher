@@ -5,8 +5,11 @@ import MiOSFlasherCore
 struct ThemeMarketView: View {
     @EnvironmentObject private var model: AppModel
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var searchText = ""
     @State private var selectedEntry: ThemeMarketEntry?
+    /// 长按卡片放大预览：只看图不进详情，点任意处/关闭按钮收起。
+    @State private var enlargedPreview: EnlargedMarketPreview?
     @State private var showSubmit = false
     @State private var filter: MarketFilter = .all
     @State private var sort: MarketSort = .recommended
@@ -87,7 +90,15 @@ struct ThemeMarketView: View {
                     Haptics.light()
                     model.refreshThemeMarketIndex(force: true)
                 }
+                if let enlargedPreview {
+                    enlargedPreviewOverlay(enlargedPreview)
+                        .transition(reduceMotion ? .opacity
+                                    : .opacity.combined(with: .scale(scale: 0.92)))
+                        .zIndex(10)
+                }
             }
+            .animation(reduceMotion ? Motion.fade : Motion.expand,
+                       value: enlargedPreview?.id)
             .navigationTitle("主题市场")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -115,6 +126,82 @@ struct ThemeMarketView: View {
             }
         }
         .onAppear { model.openThemeMarket() }
+    }
+
+    // MARK: 长按放大预览
+
+    private func enlargedPreviewOverlay(_ preview: EnlargedMarketPreview) -> some View {
+        ZStack {
+            Color.black.opacity(0.72)
+                .ignoresSafeArea()
+                .onTapGesture { closeEnlargedPreview() }
+                .accessibilityLabel("关闭放大预览")
+                .accessibilityAddTraits(.isButton)
+            VStack(spacing: 12) {
+                Group {
+                    if let image = preview.image {
+                        Image(uiImage: image)
+                            .resizable()
+                            .aspectRatio(854.0 / 480.0, contentMode: .fit)
+                    } else {
+                        ZStack {
+                            SkeletonBlock(cornerRadius: 0)
+                            VStack(spacing: 6) {
+                                Image(systemName: "photo")
+                                    .font(.title3)
+                                Text("预览图加载中")
+                                    .font(.caption)
+                            }
+                            .foregroundColor(Palette.textSecondary)
+                        }
+                        .aspectRatio(854.0 / 480.0, contentMode: .fit)
+                    }
+                }
+                .frame(maxWidth: .infinity)
+                .clipShape(RoundedRectangle(cornerRadius: Layout.slotRadius, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: Layout.slotRadius, style: .continuous)
+                    .stroke(Color.white.opacity(0.25), lineWidth: 1))
+                .shadow(color: Color.black.opacity(0.45), radius: 18, x: 0, y: 8)
+                HStack(spacing: 8) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(preview.entry.name)
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundColor(.white)
+                            .lineLimit(2)
+                        Text("\(preview.entry.author) · 固件 \(preview.entry.firmware) · \(preview.entry.sizeLabel)")
+                            .font(.caption)
+                            .foregroundColor(Color.white.opacity(0.75))
+                            .lineLimit(1)
+                    }
+                    Spacer(minLength: 8)
+                    Button {
+                        closeEnlargedPreview()
+                    } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .font(.title3)
+                            .foregroundColor(Color.white.opacity(0.9))
+                            .frame(width: 40, height: 40)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(PressableButtonStyle())
+                    .accessibilityLabel("关闭放大预览")
+                }
+                Text("点任意处关闭 · 点按卡片进详情")
+                    .font(.caption2)
+                    .foregroundColor(Color.white.opacity(0.6))
+            }
+            .padding(Layout.screenPadding)
+            .onTapGesture { closeEnlargedPreview() }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("放大预览 \(preview.entry.name)，作者 \(preview.entry.author)")
+    }
+
+    private func closeEnlargedPreview() {
+        Haptics.selection()
+        withAnimation(reduceMotion ? Motion.fade : Motion.expand) {
+            enlargedPreview = nil
+        }
     }
 
     // MARK: 头图 + 投稿
@@ -340,7 +427,18 @@ struct ThemeMarketView: View {
                                     downloading: model.marketDownloadingID == entry.id,
                                     badge: model.marketNewEntryIDs.contains(entry.id) ? "新"
                                         : (model.marketUpdatedEntryIDs.contains(entry.id) ? "已更新" : nil),
-                                    onOpen: { selectedEntry = entry })
+                                    onOpen: {
+                                        // 长按放大后松手的点按不进详情，避免误触。
+                                        guard enlargedPreview == nil else { return }
+                                        selectedEntry = entry
+                                    },
+                                    onLongPress: { image in
+                                        Haptics.light()
+                                        withAnimation(reduceMotion ? Motion.fade : Motion.expand) {
+                                            enlargedPreview = EnlargedMarketPreview(entry: entry,
+                                                                                    image: image)
+                                        }
+                                    })
                 }
             }
             .animation(Motion.expand, value: displayedEntries.map(\.id))
@@ -355,12 +453,19 @@ struct ThemeMarketView: View {
     }
 }
 
+private struct EnlargedMarketPreview: Identifiable {
+    let entry: ThemeMarketEntry
+    let image: UIImage?
+    var id: String { entry.id }
+}
+
 private struct ThemeMarketCard: View {
     let entry: ThemeMarketEntry
     let installed: Bool
     let downloading: Bool
     var badge: String? = nil
     var onOpen: () -> Void
+    var onLongPress: (UIImage?) -> Void = { _ in }
     @StateObject private var previewLoader = MarketPreviewImageLoader()
 
     var body: some View {
@@ -399,7 +504,13 @@ private struct ThemeMarketCard: View {
             .appCardShadow()
         }
         .buttonStyle(CardPressableButtonStyle())
-        .accessibilityLabel("市场主题 \(entry.name)，作者 \(entry.author)\(installed ? "，已导入" : "")")
+        .onLongPressGesture(minimumDuration: 0.45) {
+            onLongPress(previewLoader.image)
+        }
+        .accessibilityLabel("市场主题 \(entry.name)，作者 \(entry.author)\(installed ? "，已导入" : "")，长按放大预览")
+        .accessibilityAction(named: "放大预览") {
+            onLongPress(previewLoader.image)
+        }
         .animation(Motion.fade, value: previewLoader.image == nil)
         .onAppear { previewLoader.load(entry: entry) }
         .onDisappear { previewLoader.cancel() }

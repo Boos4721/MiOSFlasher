@@ -5,6 +5,23 @@ enum AppTab: Hashable {
     case flash
     case themes
     case logs
+
+    /// 边缘滑动切换顺序：刷机 → 主题 → 日志。
+    var next: AppTab? {
+        switch self {
+        case .flash: return .themes
+        case .themes: return .logs
+        case .logs: return nil
+        }
+    }
+
+    var previous: AppTab? {
+        switch self {
+        case .flash: return nil
+        case .themes: return .flash
+        case .logs: return .themes
+        }
+    }
 }
 
 struct ContentView: View {
@@ -37,6 +54,7 @@ struct ContentView: View {
     }
 
     var body: some View {
+        GeometryReader { geo in
         ZStack {
             Palette.bg.ignoresSafeArea()
             VStack(spacing: 0) {
@@ -54,6 +72,16 @@ struct ContentView: View {
                         .tabItem { Label("日志", systemImage: "text.alignleft") }
                 }
             }
+        }
+        // 边缘滑动切 tab：只认屏幕左右边缘 28pt 内起手、横向占优的滑动，
+        // simultaneous 不抢市场筛选横滑/搜索/模拟器/列表手势；切换仍走
+        // 刷机守护确认，刷写中滑动离开同样要确认，不能绕过。
+        .simultaneousGesture(
+            DragGesture(minimumDistance: 24, coordinateSpace: .local)
+                .onEnded { value in
+                    handleEdgeSwipe(value, width: geo.size.width)
+                }
+        )
         }
         .tint(Palette.toneA)
         .preferredColorScheme(appearance.colorScheme)
@@ -161,6 +189,29 @@ struct ContentView: View {
         .sheet(item: $model.appUpdatePrompt) { prompt in
             AppUpdateSheet(prompt: prompt)
                 .appSheetPresentation()
+        }
+    }
+
+    /// 边缘滑动：左边缘向右滑回上一 tab，右边缘向左滑去下一 tab。
+    /// 阈值与横向占优保证不误触纵向滚动与横滑控件；目标切换复用守护逻辑。
+    private func handleEdgeSwipe(_ value: DragGesture.Value, width: CGFloat) {
+        let edge: CGFloat = 28
+        let dx = value.translation.width
+        let dy = value.translation.height
+        guard abs(dx) > 56, abs(dx) > abs(dy) * 2 else { return }
+        let target: AppTab?
+        if value.startLocation.x <= edge, dx > 0 {
+            target = selectedTab.previous
+        } else if value.startLocation.x >= width - edge, dx < 0 {
+            target = selectedTab.next
+        } else {
+            target = nil
+        }
+        guard let target, target != selectedTab else { return }
+        if model.isFlashGuardActive {
+            pendingTab = target
+        } else {
+            goToTab(target)
         }
     }
 

@@ -38,9 +38,32 @@ struct LogScreen: View {
     @State private var copiedAll = false
     @State private var confirmClear = false
     @State private var logFilter: LogFilter = .all
+    @State private var searchText = ""
+    /// 错误一键定位：当前定位到的错误行与滚动触发器。
+    @State private var focusedErrorID: LogEntry.ID?
+    @State private var errorScrollTrigger = 0
+
+    private var trimmedSearch: String {
+        searchText.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private func matchesSearch(_ text: String) -> Bool {
+        trimmedSearch.isEmpty
+            || text.localizedCaseInsensitiveContains(trimmedSearch)
+    }
 
     private var filteredLogs: [LogEntry] {
-        model.logs.filter { logFilter.matches($0.text) }
+        model.logs.filter { logFilter.matches($0.text) && matchesSearch($0.text) }
+    }
+
+    /// 当前搜索范围内（不受全部/错误/警告筛选限制）的错误行，定位时自动切回可见。
+    private var searchableErrors: [LogEntry] {
+        model.logs.filter { $0.text.contains("[ERR]") && matchesSearch($0.text) }
+    }
+
+    private var focusedErrorIndex: Int? {
+        guard let focusedErrorID else { return nil }
+        return searchableErrors.firstIndex { $0.id == focusedErrorID }
     }
 
     var body: some View {
@@ -53,6 +76,7 @@ struct LogScreen: View {
                     case .logs:
                         VStack(spacing: 12) {
                             header
+                            searchBar
                             filterBar
                             logPanel
                             footer
@@ -152,12 +176,81 @@ struct LogScreen: View {
                 .accessibilityAddTraits(selected ? .isSelected : [])
             }
             Spacer(minLength: 0)
-            if logFilter != .all {
+            if let index = focusedErrorIndex {
+                Text("错误 \(index + 1)/\(searchableErrors.count)")
+                    .font(.caption2.weight(.semibold))
+                    .foregroundColor(Palette.red)
+                    .monospacedDigit()
+            } else if logFilter != .all || !trimmedSearch.isEmpty {
                 Text("复制/导出仍为全部")
                     .font(.caption2)
                     .foregroundColor(Palette.muted)
             }
         }
+    }
+
+    private var searchBar: some View {
+        HStack(spacing: 8) {
+            AppSearchField(placeholder: "搜索日志关键词",
+                           text: $searchText,
+                           accessibilityLabel: "搜索日志关键词")
+            errorNavButton(systemImage: "chevron.up", label: "上一条错误") {
+                locateError(step: -1)
+            }
+            errorNavButton(systemImage: "chevron.down", label: "下一条错误") {
+                locateError(step: 1)
+            }
+        }
+        .onChange(of: searchText) { _ in
+            focusedErrorID = nil
+        }
+    }
+
+    private func errorNavButton(systemImage: String, label: String,
+                                action: @escaping () -> Void) -> some View {
+        let total = searchableErrors.count
+        return Button {
+            Haptics.selection()
+            action()
+        } label: {
+            HStack(spacing: 3) {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .font(.caption2.weight(.bold))
+                Image(systemName: systemImage)
+                    .font(.caption2.weight(.bold))
+            }
+            .foregroundColor(total == 0 ? Palette.muted : Palette.red)
+            .frame(width: 44, height: 38)
+            .background(RoundedRectangle(cornerRadius: Layout.innerRadius, style: .continuous)
+                .fill(total == 0 ? Palette.surface : Palette.red.opacity(0.12)))
+            .overlay(RoundedRectangle(cornerRadius: Layout.innerRadius, style: .continuous)
+                .stroke(total == 0 ? Palette.border : Palette.red.opacity(0.35), lineWidth: 1))
+            .contentShape(RoundedRectangle(cornerRadius: Layout.innerRadius, style: .continuous))
+        }
+        .buttonStyle(PressableButtonStyle())
+        .disabled(total == 0)
+        .accessibilityLabel(total == 0 ? "\(label)，当前没有错误日志"
+                            : "\(label)，共 \(total) 条错误\(focusedErrorIndex.map { "，当前第 \($0 + 1) 条" } ?? "")")
+    }
+
+    /// 一键定位上一条/下一条错误：循环跳转，当前筛选看不到错误时先切回「全部」。
+    private func locateError(step: Int) {
+        let errors = searchableErrors
+        guard !errors.isEmpty else { return }
+        let current = focusedErrorIndex
+        let nextIndex: Int
+        if let current {
+            nextIndex = (current + step + errors.count) % errors.count
+        } else {
+            nextIndex = step > 0 ? 0 : errors.count - 1
+        }
+        if logFilter == .warn {
+            withAnimation(reduceMotion ? Motion.quickFade : Motion.standard) {
+                logFilter = .all
+            }
+        }
+        focusedErrorID = errors[nextIndex].id
+        errorScrollTrigger += 1
     }
 
     private var headerTitle: some View {
@@ -167,7 +260,9 @@ struct LogScreen: View {
                 Text("运行日志")
                     .font(.headline)
                     .foregroundColor(Palette.text)
-                Text("共 \(model.logs.count) 条 · 自动滚动")
+                Text(trimmedSearch.isEmpty
+                     ? "共 \(model.logs.count) 条 · 自动滚动"
+                     : "搜索命中 \(filteredLogs.count) 条 · 共 \(model.logs.count) 条")
                     .animation(Motion.fade, value: model.logs.count)
                     .font(.caption)
                     .foregroundColor(Palette.textSecondary)
@@ -227,20 +322,40 @@ struct LogScreen: View {
                     .padding(.horizontal, 16)
                 } else if filteredLogs.isEmpty {
                     VStack(spacing: 8) {
-                        Image(systemName: "checkmark.circle")
+                        Image(systemName: trimmedSearch.isEmpty ? "checkmark.circle" : "magnifyingglass")
                             .font(.title3)
-                            .foregroundColor(Palette.green)
-                        Text("没有\(logFilter.rawValue)日志")
+                            .foregroundColor(trimmedSearch.isEmpty ? Palette.green : Palette.toneB)
+                        Text(trimmedSearch.isEmpty
+                             ? "没有\(logFilter.rawValue)日志"
+                             : "没有包含「\(trimmedSearch)」的日志")
                             .font(.subheadline.weight(.semibold))
                             .foregroundColor(Palette.text)
-                        Text("切回「全部」可查看完整记录。")
+                            .multilineTextAlignment(.center)
+                        Text(trimmedSearch.isEmpty
+                             ? "切回「全部」可查看完整记录。"
+                             : "换个关键词，或清除搜索查看全部记录。复制/导出不受搜索影响。")
                             .font(.caption)
                             .foregroundColor(Palette.textSecondary)
+                            .multilineTextAlignment(.center)
+                        if !trimmedSearch.isEmpty {
+                            Button("清除搜索") {
+                                Haptics.selection()
+                                withAnimation(reduceMotion ? Motion.quickFade : Motion.standard) {
+                                    searchText = ""
+                                }
+                            }
+                            .font(.caption.weight(.bold))
+                            .foregroundColor(Palette.toneB)
+                            .accessibilityLabel("清除日志搜索关键词")
+                        }
                     }
                     .frame(maxWidth: .infinity, alignment: .center)
                     .padding(.top, 36)
+                    .padding(.horizontal, 16)
                 } else {
-                    LogRowsView(logs: filteredLogs).equatable()
+                    LogRowsView(logs: filteredLogs,
+                                query: trimmedSearch,
+                                focusedID: focusedErrorID).equatable()
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -252,8 +367,19 @@ struct LogScreen: View {
             .background(RoundedRectangle(cornerRadius: Layout.floatingRadius, style: .continuous).fill(Palette.surfaceInset))
             .overlay(RoundedRectangle(cornerRadius: Layout.floatingRadius, style: .continuous).stroke(Palette.border, lineWidth: 1))
             .onAppear { scrollToLatest(proxy) }
+            .onChange(of: errorScrollTrigger) { _ in
+                guard let focusedErrorID else { return }
+                // 等筛选切换后的列表布局完成再滚动，避免定位到旧位置。
+                DispatchQueue.main.async {
+                    withAnimation(reduceMotion ? Motion.quickFade : Motion.standard) {
+                        proxy.scrollTo(focusedErrorID, anchor: .center)
+                    }
+                }
+            }
             .onReceive(model.$logs) { logs in
-                guard let last = logs.filter({ logFilter.matches($0.text) }).last else { return }
+                // 搜索/定位错误时不自动滚到底部打扰查看；平时跟随最新日志。
+                guard trimmedSearch.isEmpty, focusedErrorID == nil,
+                      let last = logs.filter({ logFilter.matches($0.text) }).last else { return }
                 withAnimation(Motion.quickFade) {
                     proxy.scrollTo(last.id, anchor: .bottom)
                 }
@@ -286,23 +412,54 @@ struct LogScreen: View {
 /// 日志行只在 `logs` 真正变化时重建；其它 @Published 高频刷新（进度/状态）不再触发全量重绘。
 private struct LogRowsView: View, Equatable {
     let logs: [LogEntry]
+    var query: String = ""
+    var focusedID: LogEntry.ID?
 
     static func == (lhs: LogRowsView, rhs: LogRowsView) -> Bool {
-        lhs.logs == rhs.logs
+        lhs.logs == rhs.logs && lhs.query == rhs.query && lhs.focusedID == rhs.focusedID
     }
 
     var body: some View {
         LazyVStack(alignment: .leading, spacing: 3) {
             ForEach(logs) { entry in
-                Text(entry.text)
+                Text(highlighted(entry.text))
                     .font(.system(.caption2, design: .monospaced))
                     .foregroundColor(color(for: entry.text))
                     .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, entry.id == focusedID ? 6 : 0)
+                    .padding(.vertical, entry.id == focusedID ? 4 : 0)
+                    .background(
+                        RoundedRectangle(cornerRadius: Layout.microRadius, style: .continuous)
+                            .fill(entry.id == focusedID ? Palette.red.opacity(0.12) : Color.clear)
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: Layout.microRadius, style: .continuous)
+                            .stroke(entry.id == focusedID ? Palette.red.opacity(0.45) : Color.clear,
+                                    lineWidth: 1)
+                    )
                     .textSelection(.enabled)
                     .fixedSize(horizontal: false, vertical: true)
                     .id(entry.id)
             }
         }
+    }
+
+    /// 搜索关键词高亮（不分大小写）；无关键词时原文直出，避免大日志逐行构建开销。
+    private func highlighted(_ text: String) -> AttributedString {
+        var result = AttributedString(text)
+        guard !query.isEmpty else { return result }
+        var searchStart = text.startIndex
+        while let range = text.range(of: query,
+                                     options: .caseInsensitive,
+                                     range: searchStart..<text.endIndex) {
+            if let attrRange = Range(range, in: result) {
+                result[attrRange].backgroundColor = Palette.toneA.opacity(0.38)
+                result[attrRange].foregroundColor = Palette.text
+            }
+            searchStart = range.upperBound
+            if searchStart >= text.endIndex { break }
+        }
+        return result
     }
 
     private func color(for line: String) -> Color {

@@ -5,6 +5,7 @@ import MiOSFlasherCore
 struct VehicleStatusView: View {
     @EnvironmentObject private var model: AppModel
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     var onGoConnect: () -> Void = {}
 
     var body: some View {
@@ -235,6 +236,11 @@ struct VehicleStatusView: View {
                 .foregroundColor(row.value == "未读取" ? Palette.muted : color)
                 .multilineTextAlignment(.trailing)
                 .fixedSize(horizontal: false, vertical: true)
+                // 数值刷新平滑过渡：等宽数字不跳宽，iOS 16+ 数字滚动，
+                // 减弱动态效果时只淡入。未读取/缓存标注逻辑不变。
+                .monospacedDigit()
+                .modifier(NumericValueTransition(reduceMotion: reduceMotion))
+                .animation(reduceMotion ? Motion.fade : Motion.standard, value: row.value)
         }
         .padding(Layout.rowPadding)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -283,6 +289,9 @@ struct VehicleStatusView: View {
         let minValue = values.min() ?? 0
         let maxValue = values.max() ?? 0
         let span = max(maxValue - minValue, 0.0001)
+        // 上下留边距，避免峰值贴边被裁；曲线只连接真实读数，缺测不补点。
+        let paddedMin = minValue - span * 0.12
+        let paddedSpan = span * 1.24
         return VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 6) {
                 Text(title)
@@ -292,23 +301,43 @@ struct VehicleStatusView: View {
                 Text(String(format: "%.1f–%.1f %@", minValue, maxValue, unit))
                     .font(.caption2)
                     .foregroundColor(Palette.muted)
+                    .monospacedDigit()
+                    .animation(reduceMotion ? Motion.fade : Motion.standard,
+                               value: "\(minValue)-\(maxValue)-\(values.count)")
+                if let last = values.last {
+                    Text(String(format: "最新 %.1f %@", last, unit))
+                        .font(.caption2.weight(.semibold))
+                        .foregroundColor(color)
+                        .monospacedDigit()
+                        .modifier(NumericValueTransition(reduceMotion: reduceMotion))
+                        .animation(reduceMotion ? Motion.fade : Motion.standard, value: last)
+                }
             }
             GeometryReader { geo in
-                Path { path in
-                    for (index, value) in values.enumerated() {
-                        let x = geo.size.width * CGFloat(index) / CGFloat(max(values.count - 1, 1))
-                        let y = geo.size.height * (1 - CGFloat((value - minValue) / span))
-                        if index == 0 {
-                            path.move(to: CGPoint(x: x, y: y))
-                        } else {
-                            path.addLine(to: CGPoint(x: x, y: y))
-                        }
+                let points = values.enumerated().map { index, value in
+                    CGPoint(x: geo.size.width * CGFloat(index) / CGFloat(max(values.count - 1, 1)),
+                            y: geo.size.height * (1 - CGFloat((value - paddedMin) / paddedSpan)))
+                }
+                ZStack {
+                    // 面积填充淡色，帮助读趋势；不改变读数本身。
+                    SmoothSparklinePath(points: points, closedToBottom: geo.size.height)
+                        .fill(color.opacity(0.12))
+                    SmoothSparklinePath(points: points, closedToBottom: nil)
+                        .stroke(color, style: StrokeStyle(lineWidth: 2,
+                                                           lineCap: .round, lineJoin: .round))
+                    if let lastPoint = points.last {
+                        Circle()
+                            .fill(color)
+                            .frame(width: 6, height: 6)
+                            .overlay(Circle().stroke(Palette.surface, lineWidth: 1.5))
+                            .position(lastPoint)
                     }
                 }
-                .stroke(color, style: StrokeStyle(lineWidth: 2, lineJoin: .round))
+                .animation(reduceMotion ? Motion.fade : Motion.expand,
+                           value: values)
             }
             .frame(height: 44)
-            .accessibilityLabel("\(title)历史曲线，\(values.count) 个读数")
+            .accessibilityLabel("\(title)历史曲线，\(values.count) 个读数，最新 \(values.last.map { String(format: "%.1f %@", $0, unit) } ?? "无")")
         }
     }
 
@@ -339,5 +368,58 @@ struct VehicleStatusView: View {
         let formatter = DateFormatter()
         formatter.dateFormat = "yyyy-MM-dd HH:mm:ss"
         return formatter.string(from: date)
+    }
+}
+
+/// 数值变化过渡：iOS 16+ 数字滚动，旧系统/减弱动态效果时淡入。
+private struct NumericValueTransition: ViewModifier {
+    let reduceMotion: Bool
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if #available(iOS 16.0, *), !reduceMotion {
+            content.contentTransition(.numericText())
+        } else {
+            content.contentTransition(.opacity)
+        }
+    }
+}
+
+/// 历史曲线平滑路径：Catmull-Rom 转三次贝塞尔，只平滑连线不补造读数点。
+/// points 变化时 Shape 可动画，新读数追加时曲线平滑过渡。
+private struct SmoothSparklinePath: Shape {
+    var points: [CGPoint]
+    var closedToBottom: CGFloat?
+
+    var animatableData: AnimatablePair<CGFloat, CGFloat> {
+        get { AnimatablePair(points.last?.x ?? 0, points.last?.y ?? 0) }
+        set { _ = newValue }
+    }
+
+    func path(in rect: CGRect) -> Path {
+        var path = Path()
+        guard let first = points.first else { return path }
+        path.move(to: first)
+        if points.count == 2 {
+            path.addLine(to: points[1])
+        } else if points.count > 2 {
+            for index in 0..<(points.count - 1) {
+                let p0 = points[max(index - 1, 0)]
+                let p1 = points[index]
+                let p2 = points[index + 1]
+                let p3 = points[min(index + 2, points.count - 1)]
+                let control1 = CGPoint(x: p1.x + (p2.x - p0.x) / 6,
+                                       y: p1.y + (p2.y - p0.y) / 6)
+                let control2 = CGPoint(x: p2.x - (p3.x - p1.x) / 6,
+                                       y: p2.y - (p3.y - p1.y) / 6)
+                path.addCurve(to: p2, control1: control1, control2: control2)
+            }
+        }
+        if let closedToBottom, let last = points.last {
+            path.addLine(to: CGPoint(x: last.x, y: closedToBottom))
+            path.addLine(to: CGPoint(x: first.x, y: closedToBottom))
+            path.closeSubpath()
+        }
+        return path
     }
 }
