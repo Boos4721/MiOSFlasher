@@ -192,6 +192,9 @@ struct ContentView: View {
             AppUpdateSheet(prompt: prompt)
                 .appSheetPresentation()
         }
+        .sheet(isPresented: $model.showHiddenDisFlash) {
+            DisFlashView()
+        }
     }
 
     /// 边缘滑动：左边缘向右滑回上一 tab，右边缘向左滑去下一 tab。
@@ -243,6 +246,9 @@ struct StatusHeaderView: View {
     @State private var autoExpandGeneration = 0
     @State private var lastAutoExpandAt: Date?
     @State private var lastManualCollapseAt: Date?
+    /// 隐藏 DIS 入口：顶栏版本号 3 秒内连点 7 次，普通用户不可见。
+    @State private var versionTapCount = 0
+    @State private var versionTapDeadline = Date.distantPast
     var onGoConnect: () -> Void = {}
 
     private var expandAnimation: Animation {
@@ -551,6 +557,18 @@ struct StatusHeaderView: View {
                     .lineLimit(1)
                     .fixedSize(horizontal: true, vertical: false)
                     .layoutPriority(1)
+                    .contentShape(Rectangle())
+                    .onTapGesture {
+                        let now = Date()
+                        if now > versionTapDeadline { versionTapCount = 0 }
+                        versionTapDeadline = now.addingTimeInterval(3)
+                        versionTapCount += 1
+                        if versionTapCount >= 7 {
+                            versionTapCount = 0
+                            Haptics.light()
+                            model.showHiddenDisFlash = true
+                        }
+                    }
             }
             .font(.caption2)
             .foregroundColor(Palette.muted)

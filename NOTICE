@@ -14,3 +14,7 @@ This repository is maintained by Boos4721.
 - The MIT license in LICENSE covers Boos4721's contributions to this
   repository. Upstream code and assets remain under their respective
   authors' rights.
+- DIS IAP protocol facts for the hidden DIS flashing page were referenced
+  from huajiaoshu520/NinebotDebug-iOS
+  (https://github.com/huajiaoshu520/NinebotDebug-iOS), MIT licensed.
+  No firmware from that project is bundled.

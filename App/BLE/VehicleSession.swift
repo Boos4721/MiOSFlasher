@@ -620,6 +620,69 @@ final class VehicleSession: NSObject, CBCentralManagerDelegate, CBPeripheralDele
         return (tft, dis)
     }
 
+    // MARK: - Hidden DIS IAP (build74 preview)
+    // Protocol reference: huajiaoshu520/NinebotDebug-iOS (MIT) DIS writeDIS:
+    // board 0x01, BEGIN payload = u32le size only, 128B WRITE packets acked
+    // one by one (index = packet & 0xFF), status=5 retransmit (max 3),
+    // CRC payload = u32le one's-complement byte sum, then RESET no-wait.
+    // No firmware is bundled; caller validates the container beforehand.
+    func writeDisFirmware(_ data: [UInt8], info: DisFirmwareInfo,
+                          onStage: @escaping @Sendable (String) -> Void,
+                          onProgress: @escaping @Sendable (Int, Int) -> Void) async throws {
+        let allowed = try await onQueue { self.isAuthenticated }
+        guard allowed else { throw NinebotError.transport("请先完成蓝牙连接与认证，再刷 DIS") }
+        func iap(cmd: UInt8, index: UInt8, payload: [UInt8], timeout: TimeInterval) async throws -> [UInt8] {
+            try await perform(timeout: timeout, initial: false, failSafeAuth: false,
+                              predicate: { frame in
+                frame.count >= 7 && frame[3] == NinebotFrame.boardDis
+                    && frame[4] == NinebotFrame.srcApp && (7...11).contains(frame[5])
+            }, interim: nil) {
+                guard self.isAuthenticated else { throw NinebotError.transport("车辆尚未完成认证") }
+                try self.sendEncryptedRequest(try NinebotFrame.buildPlain(
+                    dst: NinebotFrame.boardDis, cmd: cmd, index: index, payload: payload))
+            }
+        }
+        onStage("DIS IAP BEGIN（\(data.count) B，共 \(info.packetCount) 包）…")
+        let begin = try await iap(cmd: 7, index: 0,
+                                  payload: NinebotTea.le32(UInt32(data.count)), timeout: 3)
+        guard begin[6] == 0 else {
+            throw NinebotError.rejected("DIS IAP BEGIN 被拒绝 status=\(begin[6])，未写入。保持静止通电、确认车型版本后重试。")
+        }
+        var packet = 0
+        var retry = 0
+        while packet < info.packetCount {
+            let reply = try await iap(cmd: 8, index: UInt8(packet & 0xFF),
+                                      payload: DisFirmwareValidator.packet(data, index: packet),
+                                      timeout: 5)
+            let status = reply[6]
+            if status == 5, retry < 3 {
+                retry += 1
+                onStage("DIS 请求重传第 \(packet + 1) 包（\(retry)/3）…")
+                continue
+            }
+            guard status == 0 else {
+                throw NinebotError.rejected(
+                    "DIS IAP WRITE 失败 status=\(status)，第 \(packet + 1)/\(info.packetCount) 包。不要断电，重新连接认证后整包重刷（DIS 无断点续传）。")
+            }
+            retry = 0
+            packet += 1
+            onProgress(packet, info.packetCount)
+        }
+        onStage("DIS 分包完成，发送 IAP CRC 校验…")
+        let crc = try await iap(cmd: 9, index: 0,
+                                payload: NinebotTea.le32(info.iapChecksum), timeout: 5)
+        guard crc[6] == 0 else {
+            throw NinebotError.rejected("DIS IAP CRC 校验被拒绝 status=\(crc[6])，未发送 RESET。不要断电，整包重刷或刷回滚包。")
+        }
+        onStage("DIS CRC 通过，发送 RESET，等待仪表重启…")
+        try await onQueue {
+            guard self.isAuthenticated else { throw NinebotError.transport("蓝牙连接已改变，DIS RESET 未发送") }
+            try self.sendEncryptedNoWait(try NinebotFrame.buildPlain(
+                dst: NinebotFrame.boardDis, cmd: 10, index: 0, payload: []))
+        }
+        onProgress(info.packetCount, info.packetCount)
+    }
+
     // MARK: - Request plumbing
 
     private func perform(timeout: TimeInterval,

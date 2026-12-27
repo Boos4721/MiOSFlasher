@@ -397,6 +397,10 @@ final class AppModel: ObservableObject {
     /// 供只读寄存器探测访问。
     var registerProbeSession: VehicleSession { session }
 
+    /// build74 隐藏 DIS 刷入：顶栏版本号连点 7 次打开，普通界面无入口。
+    @Published var showHiddenDisFlash = false
+    @Published var disFlashBusy = false
+
     // MARK: - Force flash (build62)
 
     /// 强制刷入仅适用于本地自定义 bin（内置/回滚包不走强制）。
