@@ -32,7 +32,7 @@ struct ContentView: View {
         ZStack {
             Palette.bg.ignoresSafeArea()
             VStack(spacing: 0) {
-                StatusHeaderView()
+                StatusHeaderView(onGoConnect: { selectedTab = .flash })
                 DualToneRule(opacity: 0.75)
                 TabView(selection: guardedTabSelection) {
                     FlashHomeView()
@@ -176,6 +176,16 @@ struct StatusHeaderView: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var pulsing = false
+    /// 连接状态展开：默认适度收紧，点按展开详情；车辆/TFT/蓝牙状态变化时自动展开片刻再收起。
+    @State private var expanded = false
+    @State private var manuallyExpanded = false
+    @State private var autoExpandGeneration = 0
+    var onGoConnect: () -> Void = {}
+
+    private var expandAnimation: Animation {
+        reduceMotion ? .easeOut(duration: 0.18)
+            : .spring(response: 0.42, dampingFraction: 0.82)
+    }
 
     private var isActive: Bool { model.scanning || model.busy }
 
@@ -221,31 +231,156 @@ struct StatusHeaderView: View {
     }
 
     var body: some View {
-        Group {
-            if dynamicTypeSize.isAccessibilitySize {
-                accessibleBody
-            } else {
-                compactBody
+        VStack(alignment: .leading, spacing: expanded ? 9 : 0) {
+            Group {
+                if dynamicTypeSize.isAccessibilitySize {
+                    accessibleBody
+                } else {
+                    compactBody
+                }
+            }
+            if expanded && !dynamicTypeSize.isAccessibilitySize {
+                expandedDetail
+                    .operationExpand(active: expanded)
             }
         }
         .padding(.horizontal, Layout.screenPadding)
-        .padding(.vertical, 10)
+        .padding(.vertical, 9)
         .background(Palette.bg)
+        .animation(expandAnimation, value: expanded)
+        .onChange(of: model.identity?.serial) { _ in autoExpandBriefly() }
+        .onChange(of: model.tftVersionRaw) { _ in autoExpandBriefly() }
+        .onChange(of: model.bluetoothReady) { _ in autoExpandBriefly() }
+    }
+
+    private func toggleExpanded() {
+        Haptics.selection()
+        autoExpandGeneration += 1
+        withAnimation(expandAnimation) {
+            expanded.toggle()
+            manuallyExpanded = expanded
+        }
+    }
+
+    private func autoExpandBriefly() {
+        guard !manuallyExpanded else { return }
+        autoExpandGeneration += 1
+        let generation = autoExpandGeneration
+        withAnimation(expandAnimation) { expanded = true }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2.8) {
+            guard generation == autoExpandGeneration, !manuallyExpanded else { return }
+            withAnimation(expandAnimation) { expanded = false }
+        }
+    }
+
+    /// 展开详情：连接提示、车辆、TFT 与版本完整保留，不因收紧顶栏而丢失。
+    private var expandedDetail: some View {
+        VStack(alignment: .leading, spacing: 7) {
+            HStack(alignment: .top, spacing: 8) {
+                Image(systemName: model.identity == nil ? "antenna.radiowaves.left.and.right" : "checkmark.circle.fill")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundColor(tone)
+                    .padding(.top, 1)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(vehicleText)
+                        .font(.footnote.weight(.medium))
+                        .foregroundColor(Palette.text)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Text(detailHint)
+                        .font(.caption)
+                        .foregroundColor(Palette.textSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: 4)
+                if model.identity == nil {
+                    Button {
+                        Haptics.light()
+                        onGoConnect()
+                    } label: {
+                        HStack(spacing: 3) {
+                            Text("去连接")
+                            Image(systemName: "chevron.right")
+                                .font(.caption2.weight(.bold))
+                        }
+                        .font(.caption.weight(.bold))
+                        .foregroundColor(Palette.toneA)
+                        .padding(.horizontal, 10)
+                        .frame(minHeight: 34)
+                        .background(Capsule().fill(Palette.toneA.opacity(0.14)))
+                        .overlay(Capsule().stroke(Palette.toneA.opacity(0.38), lineWidth: 1))
+                        .contentShape(Capsule())
+                    }
+                    .buttonStyle(PressableButtonStyle())
+                    .accessibilityLabel("前往刷机页连接车辆")
+                }
+            }
+            HStack(spacing: 6) {
+                StatusBadge(text: tftText, icon: tftIcon, color: tftColor)
+                StatusBadge(text: "v\(AppModel.appVersion) · \(model.buildLabel)",
+                            icon: "app.badge", color: Palette.textSecondary)
+                Spacer(minLength: 0)
+                Text("MIOS Flasher · by Boos4721")
+                    .font(.caption2)
+                    .foregroundColor(Palette.muted)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.75)
+            }
+        }
+        .padding(11)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            RoundedRectangle(cornerRadius: Layout.innerRadius, style: .continuous)
+                .fill(LinearGradient(colors: [Palette.toneA.opacity(0.10),
+                                              Palette.surface,
+                                              Palette.toneB.opacity(0.10)],
+                                     startPoint: .leading, endPoint: .trailing))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: Layout.innerRadius, style: .continuous)
+                .stroke(Palette.border, lineWidth: 1)
+        )
+    }
+
+    private var detailHint: String {
+        if !model.bluetoothReady && model.identity == nil {
+            return "蓝牙就绪后，在刷机页扫描并连接车机；主题市场与本机主题离线仍可使用。"
+        }
+        if model.scanning { return "正在扫描附近车辆，找到后点选即可连接。" }
+        if model.busy { return "正在与车辆通信，请保持手机靠近车机。" }
+        if model.identity != nil {
+            return model.tftIP.isEmpty
+                ? "车辆已识别；读取 Wi-Fi 参数后可刷写固件与主题。"
+                : "Wi-Fi 通道 \(model.tftIP)，可刷写固件与主题。"
+        }
+        return "连接后可读取主题目录、一键刷入主题与刷写固件；离线也能逛市场和预览本机主题。"
     }
 
     private var compactBody: some View {
         HStack(alignment: .center, spacing: 8) {
-            HStack(alignment: .center, spacing: 10) {
-                statusIcon
-                titleBlock
-                Spacer(minLength: 4)
-                VStack(alignment: .trailing, spacing: 4) {
-                    StatusBadge(text: tftText, icon: tftIcon, color: tftColor)
-                    buildLabel
+            Button(action: toggleExpanded) {
+                HStack(alignment: .center, spacing: 10) {
+                    statusIcon
+                    titleBlock
+                    Spacer(minLength: 4)
+                    VStack(alignment: .trailing, spacing: 3) {
+                        StatusBadge(text: tftText, icon: tftIcon, color: tftColor)
+                        Text("v\(AppModel.appVersion) · \(model.buildLabel)")
+                            .font(.caption2)
+                            .foregroundColor(Palette.muted)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.85)
+                    }
+                    Image(systemName: "chevron.down")
+                        .font(.caption.weight(.bold))
+                        .foregroundColor(Palette.textSecondary)
+                        .rotationEffect(.degrees(expanded ? 180 : 0))
+                        .frame(width: 24, height: 36)
                 }
-                .frame(width: 112, alignment: .trailing)
+                .contentShape(Rectangle())
             }
-            .accessibilityElement(children: .combine)
+            .buttonStyle(.plain)
+            .accessibilityLabel(expanded ? "收起连接状态详情" : "展开连接状态详情")
+            .accessibilityValue("\(titleText)，\(vehicleText)，\(tftText)")
             AppearanceMenuButton()
         }
     }
@@ -273,7 +408,7 @@ struct StatusHeaderView: View {
         ZStack {
             Circle()
                 .fill(tone.opacity(0.16))
-                .frame(width: 34, height: 34)
+                .frame(width: 32, height: 32)
             Circle()
                 .strokeBorder(
                     LinearGradient(
@@ -283,7 +418,7 @@ struct StatusHeaderView: View {
                     ),
                     lineWidth: 1.5
                 )
-                .frame(width: 34, height: 34)
+                .frame(width: 32, height: 32)
             Circle()
                 .fill(tone)
                 .frame(width: 9, height: 9)

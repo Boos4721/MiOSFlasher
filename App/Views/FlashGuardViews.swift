@@ -12,6 +12,7 @@ struct FlashGuardBanner: View {
                               message: text,
                               title: "中断守护 · \(model.flashGuardActiveTitle)")
                     .accessibilityIdentifier("flashguard-active-banner")
+                    .operationExpand(active: model.flashGuardBannerText != nil)
                 if model.flashGuardLowBattery {
                     StatusBadge(text: "电量 < 20% · 请连接电源", icon: "battery.25", color: Palette.red, filled: true)
                 }
@@ -23,6 +24,7 @@ struct FlashGuardBanner: View {
                 HStack(alignment: .top, spacing: 8) {
                     MessageBanner(tone: resumeTone, message: resume, title: "会话状态（返回前台）")
                         .accessibilityIdentifier("flashguard-resume-banner")
+                    .operationExpand(active: model.flashGuardResumeMessage != nil)
                     Button {
                         model.acknowledgeFlashGuardResume()
                     } label: {

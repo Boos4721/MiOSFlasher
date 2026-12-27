@@ -300,6 +300,117 @@ extension View {
     func cardEntrance(index: Int = 0) -> some View {
         modifier(CardEntranceModifier(index: index))
     }
+
+    /// 长操作展开：内容插入时以高度变化为主，配合透明度与轻微位移 spring 展开；
+    /// 结束/结果态切换同样平滑。减弱动态效果时只淡入淡出，不缩放、不位移。
+    func operationExpand(active: Bool) -> some View {
+        modifier(OperationExpandModifier(active: active))
+    }
+
+    /// 底部浮动条弹出：缩放 + 透明度 + 上移；减弱动态效果时只淡入淡出。
+    func operationPopIn(active: Bool) -> some View {
+        modifier(OperationPopInModifier(active: active))
+    }
+}
+
+private struct OperationExpandModifier: ViewModifier {
+    let active: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    func body(content: Content) -> some View {
+        content
+            .transition(reduceMotion
+                        ? .opacity
+                        : .asymmetric(
+                            insertion: .opacity.combined(with: .move(edge: .top)),
+                            removal: .opacity))
+            .animation(reduceMotion
+                       ? .easeOut(duration: 0.18)
+                       : .spring(response: 0.42, dampingFraction: 0.82),
+                       value: active)
+    }
+}
+
+private struct OperationPopInModifier: ViewModifier {
+    let active: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    func body(content: Content) -> some View {
+        content
+            .transition(reduceMotion
+                        ? .opacity
+                        : .asymmetric(
+                            insertion: .scale(scale: 0.94, anchor: .bottom)
+                                .combined(with: .opacity)
+                                .combined(with: .move(edge: .bottom)),
+                            removal: .scale(scale: 0.97, anchor: .bottom)
+                                .combined(with: .opacity)))
+            .animation(reduceMotion
+                       ? .easeOut(duration: 0.18)
+                       : .spring(response: 0.40, dampingFraction: 0.78),
+                       value: active)
+    }
+}
+
+/// 分组吸顶标题：计数与所属操作贴在标题行，滚动时由 LazyVStack pinnedViews 固定。
+struct StickySectionHeader<Trailing: View>: View {
+    let title: String
+    var subtitle: String? = nil
+    var icon: String? = nil
+    var countText: String? = nil
+    @ViewBuilder var trailing: () -> Trailing
+
+    init(title: String,
+         subtitle: String? = nil,
+         icon: String? = nil,
+         countText: String? = nil,
+         @ViewBuilder trailing: @escaping () -> Trailing = { EmptyView() }) {
+        self.title = title
+        self.subtitle = subtitle
+        self.icon = icon
+        self.countText = countText
+        self.trailing = trailing
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            HStack(alignment: .center, spacing: 7) {
+                if let icon = icon {
+                    Image(systemName: icon)
+                        .font(.footnote.weight(.semibold))
+                        .foregroundColor(Palette.toneB)
+                        .accessibilityHidden(true)
+                }
+                Text(title)
+                    .font(.subheadline.weight(.bold))
+                    .foregroundColor(Palette.text)
+                    .lineLimit(1)
+                if let countText = countText {
+                    Text(countText)
+                        .font(.caption.weight(.semibold))
+                        .foregroundColor(Palette.textSecondary)
+                        .lineLimit(1)
+                }
+                Spacer(minLength: 6)
+                trailing()
+            }
+            if let subtitle = subtitle {
+                Text(subtitle)
+                    .font(.caption2)
+                    .foregroundColor(Palette.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .padding(.horizontal, Layout.screenPadding)
+        .padding(.top, 10)
+        .padding(.bottom, 7)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Palette.bg.opacity(0.96))
+        .overlay(alignment: .bottom) {
+            DualToneRule(opacity: 0.28)
+        }
+        .accessibilityElement(children: .contain)
+    }
 }
 
 private struct CardEntranceModifier: ViewModifier {

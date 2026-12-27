@@ -314,23 +314,25 @@ struct BuiltinThemeCard: View {
                 }
                 .accessibilityLabel("\(theme.title) 主题操作菜单")
             }
-            AppButton(title: "演示视频",
+            AppButton(title: "预览演示",
                       icon: "play.fill",
-                      tone: .accent,
-                      filled: true,
-                      accessibilityLabel: "演示视频 \(theme.title) 内置主题并自动播放场景") {
+                      tone: .secondary,
+                      filled: false,
+                      accessibilityLabel: "预览演示 \(theme.title) 内置主题并自动播放场景") {
                 model.openSimulator(builtinTheme: theme, autoPlayTour: true)
             }
             AdaptiveActionRow {
-                AppButton(title: "一键启用",
+                AppButton(title: model.vehicleConnectedForOneTap ? "一键刷入" : "连接后刷入",
                           icon: "bolt.fill",
                           tone: .accent,
                           filled: true,
                           disabled: model.themeBusy || !hostReady || !model.vehicleConnectedForOneTap || model.themeConflictReason != nil,
-                          accessibilityLabel: "一键启用 \(theme.title) 内置主题") {
+                          accessibilityLabel: model.vehicleConnectedForOneTap
+                              ? "一键刷入 \(theme.title) 内置主题"
+                              : "连接车辆后刷入 \(theme.title) 内置主题") {
                     model.enableThemeOneTap(builtinTheme: theme)
                 }
-                AppButton(title: "手动上传",
+                AppButton(title: hostReady ? "手动上传" : "连接后上传",
                           icon: "arrow.up.circle",
                           tone: .secondary,
                           compact: true,
@@ -382,6 +384,12 @@ struct BuiltinThemeCard: View {
             RoundedRectangle(cornerRadius: Layout.slotRadius, style: .continuous)
                 .stroke(Palette.toneB.opacity(0.30), lineWidth: 1)
         )
+        .contentShape(RoundedRectangle(cornerRadius: Layout.slotRadius, style: .continuous))
+        .onTapGesture {
+            Haptics.light()
+            model.openSimulator(builtinTheme: theme, autoPlayTour: true)
+        }
+        .accessibilityHint("点卡片预览演示，按钮刷入，更多操作在右上角菜单")
     }
 
     private var fileLine: String {

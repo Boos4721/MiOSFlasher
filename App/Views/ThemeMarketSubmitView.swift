@@ -87,14 +87,19 @@ struct ThemeMarketSubmitView: View {
                         intro
                         themePicker
                             .disabled(submitting)
-                        if selectedEntry != nil { previewSection }
+                        if selectedEntry != nil {
+                            previewSection
+                                .operationExpand(active: selectedEntry != nil)
+                        }
                         formSection
                         advancedSection
                         if let resultMessage {
                             MessageBanner(tone: .success, message: resultMessage)
+                                .operationExpand(active: true)
                         }
                         if let errorMessage {
                             MessageBanner(tone: .error, message: errorMessage)
+                                .operationExpand(active: true)
                         }
                         submitButton
                         guideLink
@@ -346,13 +351,27 @@ struct ThemeMarketSubmitView: View {
                       disabled: !canSubmit, showsProgress: submitting) {
                 submit()
             }
-            if submitting, batchTask != nil {
-                ProgressView(value: batchProgressFraction)
-                    .tint(Palette.toneB)
-                AppButton(title: "取消剩余投稿", icon: "xmark.circle",
-                          tone: .neutral, compact: true) {
-                    batchTask?.cancel()
+            if submitting {
+                VStack(alignment: .leading, spacing: 6) {
+                    if batchTask != nil {
+                        ProgressView(value: batchProgressFraction)
+                            .tint(Palette.toneB)
+                        AppButton(title: "取消剩余投稿", icon: "xmark.circle",
+                                  tone: .neutral, compact: true) {
+                            batchTask?.cancel()
+                        }
+                    } else {
+                        HStack(spacing: 7) {
+                            ProgressView()
+                                .progressViewStyle(CircularProgressViewStyle(tint: Palette.toneB))
+                                .scaleEffect(0.75)
+                            Text(batchProgress.isEmpty ? "正在投稿，请勿关闭页面…" : batchProgress)
+                                .font(.caption)
+                                .foregroundColor(Palette.textSecondary)
+                        }
+                    }
                 }
+                .operationExpand(active: submitting)
             }
             if let hint = submitHint {
                 Text(hint)

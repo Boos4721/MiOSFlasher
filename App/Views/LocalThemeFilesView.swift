@@ -259,25 +259,27 @@ struct LocalThemeFileCard: View {
                 }
             }
 
-            AppButton(title: "演示视频",
+            AppButton(title: "预览演示",
                       icon: "play.fill",
-                      tone: .accent,
-                      filled: true,
-                      accessibilityLabel: "演示视频 \(entry.displayName) 并自动播放场景") {
+                      tone: .secondary,
+                      filled: false,
+                      accessibilityLabel: "预览演示 \(entry.displayName) 并自动播放场景") {
                 onPreview()
             }
             AdaptiveActionRow {
-                AppButton(title: "一键启用",
+                AppButton(title: entry.isValid && !model.vehicleConnectedForOneTap ? "连接后刷入" : "一键刷入",
                           icon: "bolt.fill",
                           tone: entry.isValid ? .accent : .danger,
                           filled: entry.isValid,
                           compact: true,
                           expand: true,
                           disabled: oneTapBlocked,
-                          accessibilityLabel: "一键启用 \(entry.displayName)") {
+                          accessibilityLabel: entry.isValid && !model.vehicleConnectedForOneTap
+                              ? "连接车辆后刷入 \(entry.displayName)"
+                              : "一键刷入 \(entry.displayName)") {
                     onOneTap()
                 }
-                AppButton(title: "手动上传",
+                AppButton(title: model.tftIP.trimmingCharacters(in: .whitespaces).isEmpty ? "连接后上传" : "手动上传",
                           icon: "arrow.up.circle",
                           tone: .secondary,
                           compact: true,
@@ -313,7 +315,7 @@ struct LocalThemeFileCard: View {
                     onExportVideo()
                 }
             }
-            Text("一键启用：切回内置槽位 → 上传 → 激活新槽位 → 刷新目录确认。模拟器完全离线，不会连接车辆。")
+            Text("点卡片预览，按钮刷入，⋯ 更多操作。一键刷入：切回内置槽位 → 上传 → 激活新槽位 → 刷新目录确认。模拟器完全离线。")
                 .font(.caption2)
                 .foregroundColor(Palette.muted)
                 .fixedSize(horizontal: false, vertical: true)
@@ -329,7 +331,14 @@ struct LocalThemeFileCard: View {
             RoundedRectangle(cornerRadius: Layout.slotRadius, style: .continuous)
                 .stroke(entry.isValid ? Palette.border : Palette.red.opacity(0.42), lineWidth: 1)
         )
+        .contentShape(RoundedRectangle(cornerRadius: Layout.slotRadius, style: .continuous))
+        .onTapGesture {
+            guard entry.isValid else { return }
+            Haptics.light()
+            onPreview()
+        }
         .accessibilityElement(children: .contain)
+        .accessibilityHint(entry.isValid ? "点卡片预览演示，按钮刷入，更多操作在右上角菜单" : "主题包校验未通过")
     }
 
     private var thumbnailArea: some View {
@@ -380,7 +389,13 @@ struct LocalThemeFileCard: View {
                         .padding(8)
                 }
             }
-            .accessibilityLabel("\(entry.displayName) 主题驾驶舱缩略图")
+            .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .onTapGesture {
+                Haptics.light()
+                onPreview()
+            }
+            .accessibilityLabel("\(entry.displayName) 主题驾驶舱缩略图，点按预览演示")
+            .accessibilityAddTraits(.isButton)
     }
 
     private var actionMenu: some View {
@@ -578,6 +593,7 @@ struct RenameThemeFileDialog: View {
             )
             .overlay(RoundedRectangle(cornerRadius: Layout.cardRadius, style: .continuous).stroke(Palette.border, lineWidth: 1))
             .padding(.horizontal, 24)
+            .operationPopIn(active: true)
             .onAppear { focused = true }
         }
     }

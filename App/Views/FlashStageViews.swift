@@ -217,12 +217,15 @@ struct FlashStatusPanel: View {
         VStack(alignment: .leading, spacing: 12) {
             if state.isActive {
                 FlashStageStepper(state: state)
+                    .operationExpand(active: state.isActive)
             }
             if failed {
                 MessageBanner(tone: .error, message: stageText, title: "刷机未完成", guidance: failureGuidance)
+                    .operationExpand(active: failed)
             } else if state.isComplete {
                 MessageBanner(tone: .success, message: stageText, title: "刷机指令已下发",
                               guidance: "请保持车辆通电，等待仪表写完 4 个分区并自动重启（约 30–60 秒）；重启后再确认版本与功能。")
+                    .operationExpand(active: state.isComplete)
             } else if flashing {
                 VStack(alignment: .leading, spacing: 8) {
                     Text(stageText)
@@ -236,6 +239,7 @@ struct FlashStatusPanel: View {
                         .foregroundColor(Palette.textSecondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
+                .operationExpand(active: flashing)
             } else {
                 StatusRow(text: stageText, color: Palette.muted, icon: "circle.dashed")
             }

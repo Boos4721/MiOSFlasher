@@ -77,12 +77,18 @@ struct FlashHomeView: View {
 
 struct FlashPipelineCard: View {
     @EnvironmentObject private var model: AppModel
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// 实时进度卡折叠状态：待命默认折叠，流水线启动/失败/待确认时自动展开，用户可手动折叠/展开。
     @State private var progressExpanded = false
     @State private var pipelineStartedAt: Date?
 
     private var primaryDisabled: Bool {
         model.pipelineActive || model.flashing || model.busy || model.flashConflictReason != nil
+    }
+
+    private var expandAnimation: Animation {
+        reduceMotion ? .easeOut(duration: 0.18)
+            : .spring(response: 0.42, dampingFraction: 0.82)
     }
 
     private var statusTone: BannerTone {
@@ -121,12 +127,14 @@ struct FlashPipelineCard: View {
 
             if let reason = model.flashConflictReason, !model.pipelineActive {
                 MessageBanner(tone: .warning, message: reason)
+                    .operationExpand(active: model.flashConflictReason != nil && !model.pipelineActive)
             }
 
             realtimeProgressCard
 
             if model.pipelineAwaitingConfirmation, let target = model.pipelineConfirmationTarget {
                 confirmationPanel(target)
+                    .operationExpand(active: model.pipelineAwaitingConfirmation)
             }
 
             if let failure = model.pipelineFailure {
@@ -143,6 +151,7 @@ struct FlashPipelineCard: View {
                     }
                 }
                 .id("pipeline-failure")
+                .operationExpand(active: model.pipelineFailure != nil)
             }
         }
         .id("pipeline-card")
@@ -155,14 +164,14 @@ struct FlashPipelineCard: View {
         .onChange(of: model.pipelineActive) { active in
             if active {
                 pipelineStartedAt = Date()
-                withAnimation(.easeInOut(duration: 0.25)) { progressExpanded = true }
+                withAnimation(expandAnimation) { progressExpanded = true }
             }
         }
         .onChange(of: model.pipelineFailure != nil) { failed in
-            if failed { withAnimation(.easeInOut(duration: 0.25)) { progressExpanded = true } }
+            if failed { withAnimation(expandAnimation) { progressExpanded = true } }
         }
         .onChange(of: model.pipelineAwaitingConfirmation) { waiting in
-            if waiting { withAnimation(.easeInOut(duration: 0.25)) { progressExpanded = true } }
+            if waiting { withAnimation(expandAnimation) { progressExpanded = true } }
         }
     }
 
@@ -228,7 +237,7 @@ struct FlashPipelineCard: View {
         InsetPanel(tint: model.pipelineActive || model.pipelineFinished || model.pipelineFailure != nil ? statusTone.color : nil) {
             VStack(alignment: .leading, spacing: 10) {
                 Button {
-                    withAnimation(.easeInOut(duration: 0.25)) { progressExpanded.toggle() }
+                    withAnimation(expandAnimation) { progressExpanded.toggle() }
                 } label: {
                     HStack(spacing: 6) {
                         Image(systemName: statusIcon)
@@ -255,11 +264,14 @@ struct FlashPipelineCard: View {
                 .accessibilityLabel(progressExpanded ? "折叠实时进度" : "展开实时进度")
 
                 if progressExpanded {
-                    nodeTrack
-                    ProgressView(value: overallProgress)
-                        .tint(model.pipelineFinished ? Palette.green : (model.pipelineFailure != nil ? Palette.red : Palette.toneA))
-                        .animation(.easeInOut(duration: 0.3), value: overallProgress)
-                    realtimeDetail
+                    VStack(alignment: .leading, spacing: 10) {
+                        nodeTrack
+                        ProgressView(value: overallProgress)
+                            .tint(model.pipelineFinished ? Palette.green : (model.pipelineFailure != nil ? Palette.red : Palette.toneA))
+                            .animation(.easeInOut(duration: 0.3), value: overallProgress)
+                        realtimeDetail
+                    }
+                    .operationExpand(active: progressExpanded)
                 } else {
                     Text(collapsedSummary)
                         .font(.caption)
@@ -1201,6 +1213,7 @@ struct OtaCard: View {
 
             if let reason = model.flashConflictReason {
                 MessageBanner(tone: .warning, message: reason)
+                    .operationExpand(active: model.flashConflictReason != nil)
             }
 
             if model.cooldownRemaining > 0 {
@@ -1215,6 +1228,7 @@ struct OtaCard: View {
                             .fixedSize(horizontal: false, vertical: true)
                     }
                 }
+                .operationExpand(active: model.cooldownRemaining > 0)
             }
 
             if model.pendingPostFlashVerify || model.postFlashVerifyResult != nil {
@@ -1228,6 +1242,7 @@ struct OtaCard: View {
                         }
                     }
                 }
+                .operationExpand(active: model.pendingPostFlashVerify || model.postFlashVerifyResult != nil)
             }
 
             AdaptiveActionRow {
@@ -1466,6 +1481,7 @@ private struct FirmwareChoiceRow: View {
 /// 强制刷入免责弹窗：倒计时结束前确认按钮禁用，不可下滑关闭。
 struct ForceFlashDisclaimerView: View {
     @EnvironmentObject private var model: AppModel
+    @State private var appeared = false
 
     var body: some View {
         NavigationView {
@@ -1483,6 +1499,7 @@ struct ForceFlashDisclaimerView: View {
                               systemImage: "hourglass")
                             .font(.footnote.weight(.semibold))
                             .foregroundColor(Palette.amber)
+                            .operationExpand(active: model.forceFlashCountdown > 0)
                     }
                     AppButton(title: model.forceFlashCountdown > 0
                                 ? "我已阅读并自担风险（\(model.forceFlashCountdown)）"
@@ -1497,6 +1514,8 @@ struct ForceFlashDisclaimerView: View {
                     }
                 }
                 .padding(18)
+                .operationPopIn(active: appeared)
+                .onAppear { appeared = true }
             }
             .navigationTitle("强制刷入")
             .navigationBarTitleDisplayMode(.inline)
