@@ -128,7 +128,7 @@ struct VehicleStatusView: View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .top, spacing: 10) {
                 ZStack {
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    RoundedRectangle(cornerRadius: Layout.compactRadius, style: .continuous)
                         .fill(Palette.toneA.opacity(0.16))
                     Image(systemName: "car.fill")
                         .font(.system(size: 16, weight: .semibold))
@@ -172,10 +172,10 @@ struct VehicleStatusView: View {
                               message: "尚未完成车辆认证：当前只显示已知连接信息。连接并认证后点刷新读取完整车况。")
             }
         }
-        .padding(12)
+        .padding(Layout.panelPadding)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: Layout.innerRadius + 2, style: .continuous).fill(Palette.surface))
-        .overlay(RoundedRectangle(cornerRadius: Layout.innerRadius + 2, style: .continuous).stroke(Palette.border, lineWidth: 1))
+        .background(RoundedRectangle(cornerRadius: Layout.slotRadius, style: .continuous).fill(Palette.surface))
+        .overlay(RoundedRectangle(cornerRadius: Layout.slotRadius, style: .continuous).stroke(Palette.border, lineWidth: 1))
         .accessibilityIdentifier("vehicle-status-summary")
     }
 
@@ -200,10 +200,10 @@ struct VehicleStatusView: View {
                 statusRow(row)
             }
         }
-        .padding(12)
+        .padding(Layout.panelPadding)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: Layout.innerRadius + 2, style: .continuous).fill(Palette.surface))
-        .overlay(RoundedRectangle(cornerRadius: Layout.innerRadius + 2, style: .continuous).stroke(Palette.border, lineWidth: 1))
+        .background(RoundedRectangle(cornerRadius: Layout.slotRadius, style: .continuous).fill(Palette.surface))
+        .overlay(RoundedRectangle(cornerRadius: Layout.slotRadius, style: .continuous).stroke(Palette.border, lineWidth: 1))
         .accessibilityIdentifier("vehicle-status-section-\(section.id)")
     }
 
@@ -211,7 +211,7 @@ struct VehicleStatusView: View {
         let color = toneColor(row.tone)
         return HStack(alignment: .top, spacing: 10) {
             ZStack {
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                RoundedRectangle(cornerRadius: Layout.microRadius, style: .continuous)
                     .fill(color.opacity(0.12))
                 Image(systemName: row.icon)
                     .font(.caption.weight(.semibold))
@@ -236,7 +236,7 @@ struct VehicleStatusView: View {
                 .multilineTextAlignment(.trailing)
                 .fixedSize(horizontal: false, vertical: true)
         }
-        .padding(10)
+        .padding(Layout.rowPadding)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(RoundedRectangle(cornerRadius: Layout.innerRadius, style: .continuous).fill(color.opacity(0.06)))
         .overlay(RoundedRectangle(cornerRadius: Layout.innerRadius, style: .continuous).stroke(color.opacity(0.26), lineWidth: 1))
@@ -272,10 +272,10 @@ struct VehicleStatusView: View {
                 .foregroundColor(Palette.muted)
                 .fixedSize(horizontal: false, vertical: true)
         }
-        .padding(12)
+        .padding(Layout.panelPadding)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: Layout.innerRadius + 2, style: .continuous).fill(Palette.surface))
-        .overlay(RoundedRectangle(cornerRadius: Layout.innerRadius + 2, style: .continuous).stroke(Palette.border, lineWidth: 1))
+        .background(RoundedRectangle(cornerRadius: Layout.slotRadius, style: .continuous).fill(Palette.surface))
+        .overlay(RoundedRectangle(cornerRadius: Layout.slotRadius, style: .continuous).stroke(Palette.border, lineWidth: 1))
         .accessibilityIdentifier("vehicle-status-history")
     }
 

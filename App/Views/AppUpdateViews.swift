@@ -304,6 +304,7 @@ struct AppUpdateDownloadView: View {
                 if let progress {
                     if let fraction = progress.fraction {
                         ProgressView(value: fraction)
+                            .animation(Motion.standard, value: fraction)
                             .tint(Palette.toneB)
                             .accessibilityLabel("下载进度")
                             .accessibilityValue("\(Int((fraction * 100).rounded()))%")
@@ -452,7 +453,7 @@ struct AppUpdateRouteRow: View {
                 }
                 Spacer(minLength: 0)
             }
-            .padding(12)
+            .padding(Layout.panelPadding)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(
                 RoundedRectangle(cornerRadius: Layout.innerRadius, style: .continuous)
@@ -534,7 +535,7 @@ struct AppUpdateCard: View {
                 .accessibilityLabel("自动检查更新")
             }
             Button {
-                withAnimation(.spring(response: 0.40, dampingFraction: 0.84)) { showSettings.toggle() }
+                withAnimation(Motion.standard) { showSettings.toggle() }
             } label: {
                 HStack(spacing: 6) {
                     Text("下载线路与检查来源")
@@ -611,7 +612,7 @@ struct AppUpdateCard: View {
             }
             Spacer(minLength: 0)
         }
-        .padding(10)
+        .padding(Layout.rowPadding)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(RoundedRectangle(cornerRadius: Layout.innerRadius, style: .continuous).fill(tone.color.opacity(0.10)))
         .overlay(RoundedRectangle(cornerRadius: Layout.innerRadius, style: .continuous).stroke(tone.color.opacity(0.32), lineWidth: 1))

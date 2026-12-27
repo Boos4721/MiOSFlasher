@@ -153,7 +153,7 @@ struct ThemeMarketSubmitView: View {
                         .font(.caption2).foregroundColor(Palette.textSecondary)
                     Spacer(minLength: 0)
                     Button("全选") {
-                        withAnimation(.spring(response: 0.36, dampingFraction: 0.82)) {
+                        withAnimation(Motion.standard) {
                             selectedPaths = Set(validLocalThemes.map(\.path))
                         }
                     }
@@ -167,6 +167,7 @@ struct ThemeMarketSubmitView: View {
                 }
                 .foregroundColor(Palette.toneB)
             }
+            LazyVStack(alignment: .leading, spacing: 8) {
             ForEach(validLocalThemes) { entry in
                 Button {
                     toggleSelection(entry)
@@ -176,7 +177,7 @@ struct ThemeMarketSubmitView: View {
                               ? "checkmark.circle.fill" : "circle")
                             .foregroundColor(Palette.toneB)
                             .scaleEffect(selectedPaths.contains(entry.path) ? 1.12 : 1)
-                            .animation(.spring(response: 0.32, dampingFraction: 0.70),
+                            .animation(Motion.press,
                                        value: selectedPaths.contains(entry.path))
                         VStack(alignment: .leading, spacing: 1) {
                             Text(entry.displayName)
@@ -190,7 +191,7 @@ struct ThemeMarketSubmitView: View {
                         }
                         Spacer(minLength: 4)
                     }
-                    .padding(10)
+                    .padding(Layout.rowPadding)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .background(RoundedRectangle(cornerRadius: Layout.innerRadius,
                                                  style: .continuous)
@@ -203,6 +204,8 @@ struct ThemeMarketSubmitView: View {
                 }
                 .buttonStyle(PressableButtonStyle())
                 .accessibilityLabel("选择主题 \(entry.displayName) 投稿")
+                .accessibilityAddTraits(selectedPaths.contains(entry.path) ? .isSelected : [])
+            }
             }
             AppButton(title: "从文件选择 .ntm", icon: "folder",
                       tone: .secondary) {
@@ -222,10 +225,10 @@ struct ThemeMarketSubmitView: View {
                     .resizable()
                     .aspectRatio(854.0 / 480.0, contentMode: .fit)
                     .frame(maxWidth: .infinity)
-                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    .clipShape(RoundedRectangle(cornerRadius: Layout.compactRadius, style: .continuous))
             } else {
                 ZStack {
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    RoundedRectangle(cornerRadius: Layout.compactRadius, style: .continuous)
                         .fill(Palette.surfaceInset)
                     if renderingPreview {
                         ProgressView()
@@ -286,7 +289,7 @@ struct ThemeMarketSubmitView: View {
                 .foregroundColor(Palette.textSecondary)
             TextField(placeholder, text: text)
                 .font(.subheadline)
-                .padding(10)
+                .padding(Layout.rowPadding)
                 .background(RoundedRectangle(cornerRadius: Layout.innerRadius,
                                              style: .continuous)
                     .fill(Palette.surface))
@@ -300,7 +303,7 @@ struct ThemeMarketSubmitView: View {
     private var advancedSection: some View {
         VStack(alignment: .leading, spacing: 8) {
             Button {
-                withAnimation(.spring(response: 0.40, dampingFraction: 0.84)) { showAdvanced.toggle() }
+                withAnimation(Motion.standard) { showAdvanced.toggle() }
             } label: {
                 HStack(spacing: 6) {
                     Text("高级设置（投稿服务地址 / ownerToken）")
@@ -331,7 +334,7 @@ struct ThemeMarketSubmitView: View {
                     SecureField("投稿返回或管理员给的令牌，可留空",
                                 text: $manageTokenText)
                         .font(.subheadline)
-                        .padding(10)
+                        .padding(Layout.rowPadding)
                         .background(RoundedRectangle(cornerRadius: Layout.innerRadius,
                                                      style: .continuous)
                             .fill(Palette.surface))
@@ -375,6 +378,7 @@ struct ThemeMarketSubmitView: View {
                 VStack(alignment: .leading, spacing: 6) {
                     if batchTask != nil {
                         ProgressView(value: batchProgressFraction)
+                            .animation(Motion.standard, value: batchProgressFraction)
                             .tint(Palette.toneB)
                         AppButton(title: "取消剩余投稿", icon: "xmark.circle",
                                   tone: .neutral, compact: true) {

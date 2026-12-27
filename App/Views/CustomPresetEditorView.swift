@@ -141,9 +141,9 @@ struct CustomPresetEditorView: View {
                 .submitLabel(.done)
                 .padding(.horizontal, 10)
                 .padding(.vertical, 10)
-                .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Palette.surfaceInset))
+                .background(RoundedRectangle(cornerRadius: Layout.compactRadius, style: .continuous).fill(Palette.surfaceInset))
                 .overlay(
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    RoundedRectangle(cornerRadius: Layout.compactRadius, style: .continuous)
                         .stroke(nameError == nil ? Palette.border : Palette.red.opacity(0.6), lineWidth: 1)
                 )
                 .accessibilityLabel("自定义预设名称")
@@ -466,8 +466,8 @@ struct CustomPresetEditorView: View {
                         .foregroundColor(Palette.text)
                         .padding(.horizontal, 10)
                         .padding(.vertical, 9)
-                        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Palette.surfaceInset))
-                        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(Palette.border, lineWidth: 1))
+                        .background(RoundedRectangle(cornerRadius: Layout.compactRadius, style: .continuous).fill(Palette.surfaceInset))
+                        .overlay(RoundedRectangle(cornerRadius: Layout.compactRadius, style: .continuous).stroke(Palette.border, lineWidth: 1))
                         .accessibilityLabel("来电联系人")
                         .accessibilityIdentifier("custom-preset-call-contact-field")
                 }

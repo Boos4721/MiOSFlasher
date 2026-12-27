@@ -116,7 +116,7 @@ struct AppearanceMenuButton: View {
             ForEach(AppAppearance.allCases) { option in
                 Button {
                     Haptics.selection()
-                    withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) {
+                    withAnimation(Motion.standard) {
                         appearanceRaw = option.rawValue
                     }
                 } label: {
@@ -184,11 +184,78 @@ enum Layout {
     static let tabBarClearance: CGFloat = 56
     static let screenPadding: CGFloat = 16
     static let cardPadding: CGFloat = 16
+    /// 内嵌面板 / 横幅内边距；紧凑行内边距。外层卡片统一 cardPadding。
+    static let panelPadding: CGFloat = 12
+    static let rowPadding: CGFloat = 10
+    /// 圆角层级全 App 只用这五档：大卡 18 / 槽位与浮动条 16 / 内嵌面板与按钮 12 /
+    /// 紧凑行与缩略图 10 / 小图标容器 8。不要再写裸数字，避免各页各一套。
     static let cardRadius: CGFloat = 18
     static let slotRadius: CGFloat = 16
+    static let floatingRadius: CGFloat = 16
     static let innerRadius: CGFloat = 12
+    static let compactRadius: CGFloat = 10
+    static let microRadius: CGFloat = 8
     static let sectionSpacing: CGFloat = 16
     static let controlSpacing: CGFloat = 8
+}
+
+/// 全界面统一动画节奏：展开、常规切换、按压、淡入只用这几档，
+/// 新增动效从这里取，不要再写裸 spring 参数，保证各页手感一致。
+enum Motion {
+    /// 折叠/展开、长操作进度区展开。
+    static let expand = Animation.spring(response: 0.42, dampingFraction: 0.82)
+    /// 列表重排、筛选切换、状态切换等常规过渡。
+    static let standard = Animation.spring(response: 0.40, dampingFraction: 0.84)
+    /// 底部浮动条弹出。
+    static let pop = Animation.spring(response: 0.40, dampingFraction: 0.78)
+    /// 按压反馈与勾选缩放。
+    static let press = Animation.spring(response: 0.28, dampingFraction: 0.72)
+    /// 减弱动态效果时的淡入淡出，以及文字/徽标变化。
+    static let fade = Animation.easeOut(duration: 0.18)
+    static let quickFade = Animation.easeOut(duration: 0.15)
+
+    static func expand(reduceMotion: Bool) -> Animation { reduceMotion ? fade : expand }
+    static func standard(reduceMotion: Bool) -> Animation { reduceMotion ? fade : standard }
+}
+
+extension View {
+    /// 普通卡片统一阴影；浮动条/主入口用 elevated 档，不要各页自定半径。
+    func appCardShadow(elevated: Bool = false) -> some View {
+        shadow(color: Palette.cardShadow,
+               radius: elevated ? 14 : 10, x: 0, y: elevated ? 5 : 4)
+    }
+
+    /// 百分比数字平滑滚动（iOS 16+ 数字过渡，旧系统等宽数字不跳宽）。
+    @ViewBuilder
+    func smoothPercentText() -> some View {
+        if #available(iOS 16.0, *) {
+            self.monospacedDigit()
+                .contentTransition(.numericText())
+        } else {
+            self.monospacedDigit()
+        }
+    }
+}
+
+/// 加载骨架块：占位尺寸与真实内容一致，加载完成不跳变；
+/// 减弱动态效果时静止显示，不呼吸。
+struct SkeletonBlock: View {
+    var cornerRadius: CGFloat = Layout.microRadius
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var pulsing = false
+
+    var body: some View {
+        RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+            .fill(Palette.surfaceInset)
+            .opacity(pulsing && !reduceMotion ? 0.55 : 1)
+            .onAppear {
+                guard !reduceMotion else { return }
+                withAnimation(.easeInOut(duration: 0.9).repeatForever(autoreverses: true)) {
+                    pulsing = true
+                }
+            }
+            .accessibilityHidden(true)
+    }
 }
 
 enum FileSizeText {
@@ -220,7 +287,19 @@ struct PressableButtonStyle: ButtonStyle {
         configuration.label
             .opacity(configuration.isPressed ? 0.78 : 1)
             .scaleEffect(configuration.isPressed && !reduceMotion ? 0.97 : 1)
-            .animation(.spring(response: 0.28, dampingFraction: 0.72), value: configuration.isPressed)
+            .animation(Motion.press, value: configuration.isPressed)
+    }
+}
+
+/// 大卡片按压反馈：比按钮更克制（0.98），整卡点选时有明确手感又不晃眼。
+struct CardPressableButtonStyle: ButtonStyle {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .opacity(configuration.isPressed ? 0.92 : 1)
+            .scaleEffect(configuration.isPressed && !reduceMotion ? 0.98 : 1)
+            .animation(Motion.press, value: configuration.isPressed)
     }
 }
 
@@ -249,7 +328,7 @@ struct AppSearchField: View {
             if !text.isEmpty {
                 Button {
                     Haptics.selection()
-                    withAnimation(.easeOut(duration: 0.15)) { text = "" }
+                    withAnimation(Motion.quickFade) { text = "" }
                 } label: {
                     Image(systemName: "xmark.circle.fill")
                         .font(.footnote)
@@ -265,12 +344,12 @@ struct AppSearchField: View {
         .padding(.leading, 12)
         .padding(.trailing, text.isEmpty ? 12 : 4)
         .padding(.vertical, 7)
-        .background(RoundedRectangle(cornerRadius: inset ? 10 : Layout.innerRadius, style: .continuous)
+        .background(RoundedRectangle(cornerRadius: inset ? Layout.compactRadius : Layout.innerRadius, style: .continuous)
             .fill(inset ? Palette.surfaceInset : Palette.surface))
-        .overlay(RoundedRectangle(cornerRadius: inset ? 10 : Layout.innerRadius, style: .continuous)
+        .overlay(RoundedRectangle(cornerRadius: inset ? Layout.compactRadius : Layout.innerRadius, style: .continuous)
             .stroke(focused ? Palette.toneB.opacity(0.65) : Palette.border, lineWidth: focused ? 1.5 : 1))
-        .animation(.easeOut(duration: 0.18), value: focused)
-        .animation(.easeOut(duration: 0.15), value: text.isEmpty)
+        .animation(Motion.fade, value: focused)
+        .animation(Motion.quickFade, value: text.isEmpty)
     }
 }
 
@@ -325,8 +404,8 @@ private struct OperationExpandModifier: ViewModifier {
                             insertion: .opacity.combined(with: .move(edge: .top)),
                             removal: .opacity))
             .animation(reduceMotion
-                       ? .easeOut(duration: 0.18)
-                       : .spring(response: 0.42, dampingFraction: 0.82),
+                       ? Motion.fade
+                       : Motion.expand,
                        value: active)
     }
 }
@@ -346,8 +425,8 @@ private struct OperationPopInModifier: ViewModifier {
                             removal: .scale(scale: 0.97, anchor: .bottom)
                                 .combined(with: .opacity)))
             .animation(reduceMotion
-                       ? .easeOut(duration: 0.18)
-                       : .spring(response: 0.40, dampingFraction: 0.78),
+                       ? Motion.fade
+                       : Motion.pop,
                        value: active)
     }
 }
@@ -366,8 +445,8 @@ struct DisclosureChevron: View {
             .frame(width: 26, height: 26)
             .background(Circle().fill(tint.opacity(expanded ? 0.20 : 0.12)))
             .overlay(Circle().stroke(tint.opacity(0.32), lineWidth: 1))
-            .animation(reduceMotion ? .easeOut(duration: 0.15)
-                       : .spring(response: 0.36, dampingFraction: 0.82),
+            .animation(reduceMotion ? Motion.quickFade
+                       : Motion.standard,
                        value: expanded)
             .accessibilityHidden(true)
     }
@@ -445,7 +524,7 @@ private struct CardEntranceModifier: ViewModifier {
             .offset(y: appeared || reduceMotion ? 0 : 14)
             .onAppear {
                 guard !appeared else { return }
-                withAnimation(.spring(response: 0.45, dampingFraction: 0.85)
+                withAnimation(Motion.expand
                     .delay(Double(index) * 0.06)) {
                     appeared = true
                 }
@@ -523,11 +602,11 @@ struct AppButton: View {
         .buttonStyle(PressableButtonStyle())
         .disabled(disabled)
         .opacity(disabled ? 0.42 : 1)
-        .animation(reduceMotion ? .easeOut(duration: 0.15)
-                   : .spring(response: 0.34, dampingFraction: 0.86), value: disabled)
-        .animation(reduceMotion ? .easeOut(duration: 0.15)
-                   : .spring(response: 0.34, dampingFraction: 0.86), value: showsProgress)
-        .animation(.easeOut(duration: 0.18), value: title)
+        .animation(reduceMotion ? Motion.quickFade
+                   : Motion.standard, value: disabled)
+        .animation(reduceMotion ? Motion.quickFade
+                   : Motion.standard, value: showsProgress)
+        .animation(Motion.fade, value: title)
         .accessibilityLabel(accessibilityLabel ?? title)
         .accessibilityHint(disabled ? "当前不可用" : "")
     }
@@ -590,7 +669,7 @@ struct QuickActionTile: View {
         .buttonStyle(PressableButtonStyle())
         .disabled(disabled)
         .opacity(disabled ? 0.42 : 1)
-        .animation(.easeOut(duration: 0.18), value: disabled)
+        .animation(Motion.fade, value: disabled)
         .accessibilityLabel(title)
         .accessibilityHint(disabled ? "当前不可用" : "")
     }
@@ -639,8 +718,8 @@ struct StatusBadge: View {
         .padding(.vertical, 4)
         .background(Capsule().fill(filled ? color : color.opacity(0.14)))
         .overlay(Capsule().stroke(color.opacity(filled ? 0 : 0.38), lineWidth: 1))
-        .animation(.easeOut(duration: 0.2), value: text)
-        .animation(.easeOut(duration: 0.2), value: filled)
+        .animation(Motion.fade, value: text)
+        .animation(Motion.fade, value: filled)
     }
 }
 
@@ -669,10 +748,10 @@ struct KeyValueRow: View {
                 Button {
                     UIPasteboard.general.string = value
                     Haptics.success()
-                    withAnimation(.spring(response: 0.3, dampingFraction: 0.7)) { copied = true }
+                    withAnimation(Motion.press) { copied = true }
                     UIAccessibility.post(notification: .announcement, argument: "已复制\(key)")
                     DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) {
-                        withAnimation(.easeOut(duration: 0.2)) { copied = false }
+                        withAnimation(Motion.fade) { copied = false }
                     }
                 } label: {
                     Image(systemName: copied ? "checkmark" : "doc.on.doc")
@@ -717,8 +796,8 @@ struct StatusRow: View {
         .padding(.horizontal, 12)
         .padding(.vertical, 9)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Palette.surfaceInset))
-        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(Palette.border, lineWidth: 1))
+        .background(RoundedRectangle(cornerRadius: Layout.compactRadius, style: .continuous).fill(Palette.surfaceInset))
+        .overlay(RoundedRectangle(cornerRadius: Layout.compactRadius, style: .continuous).stroke(Palette.border, lineWidth: 1))
     }
 }
 
@@ -775,7 +854,7 @@ struct MessageBanner: View {
             }
             Spacer(minLength: 0)
         }
-        .padding(12)
+        .padding(Layout.panelPadding)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(RoundedRectangle(cornerRadius: Layout.innerRadius, style: .continuous).fill(tone.color.opacity(0.10)))
         .overlay(RoundedRectangle(cornerRadius: Layout.innerRadius, style: .continuous).stroke(tone.color.opacity(0.32), lineWidth: 1))
@@ -830,7 +909,7 @@ struct SectionCard<Content: View>: View {
         VStack(alignment: .leading, spacing: 14) {
             HStack(alignment: .top, spacing: 12) {
                 ZStack {
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    RoundedRectangle(cornerRadius: Layout.compactRadius, style: .continuous)
                         .fill(tint.opacity(0.16))
                     Image(systemName: icon)
                         .font(.system(size: 15, weight: .semibold))
@@ -868,7 +947,7 @@ struct SectionCard<Content: View>: View {
         .background(
             RoundedRectangle(cornerRadius: Layout.cardRadius, style: .continuous)
                 .fill(Palette.surface)
-                .shadow(color: Palette.cardShadow, radius: 10, x: 0, y: 4)
+                .appCardShadow()
         )
         .overlay(
             RoundedRectangle(cornerRadius: Layout.cardRadius, style: .continuous)
@@ -941,9 +1020,9 @@ struct EmptyStateCard: View {
                     .padding(.top, 2)
             }
         }
-        .padding(18)
+        .padding(Layout.screenPadding)
         .frame(maxWidth: .infinity)
-        .background(RoundedRectangle(cornerRadius: Layout.slotRadius, style: .continuous).fill(Palette.surface).shadow(color: Palette.cardShadow, radius: 10, x: 0, y: 4))
+        .background(RoundedRectangle(cornerRadius: Layout.slotRadius, style: .continuous).fill(Palette.surface).appCardShadow())
         .overlay(RoundedRectangle(cornerRadius: Layout.slotRadius, style: .continuous).stroke(Palette.border, lineWidth: 1))
     }
 }
@@ -967,9 +1046,9 @@ struct LoadingStateCard: View {
             }
             Spacer(minLength: 0)
         }
-        .padding(16)
+        .padding(Layout.cardPadding)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: Layout.slotRadius, style: .continuous).fill(Palette.surface).shadow(color: Palette.cardShadow, radius: 10, x: 0, y: 4))
+        .background(RoundedRectangle(cornerRadius: Layout.slotRadius, style: .continuous).fill(Palette.surface).appCardShadow())
         .overlay(RoundedRectangle(cornerRadius: Layout.slotRadius, style: .continuous).stroke(Palette.border, lineWidth: 1))
     }
 }
@@ -1103,8 +1182,8 @@ struct LocalFileList: View {
                             .disabled(model.flashing || model.themeBusy)
                             .accessibilityLabel("管理本机文件 \(file.name)")
                         }
-                        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Palette.surfaceInset))
-                        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(Palette.border, lineWidth: 1))
+                        .background(RoundedRectangle(cornerRadius: Layout.compactRadius, style: .continuous).fill(Palette.surfaceInset))
+                        .overlay(RoundedRectangle(cornerRadius: Layout.compactRadius, style: .continuous).stroke(Palette.border, lineWidth: 1))
                     }
                 }
                 .confirmationDialog(

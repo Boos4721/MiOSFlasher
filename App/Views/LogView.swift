@@ -63,8 +63,8 @@ struct LogScreen: View {
                 }
                 .transition(reduceMotion ? .opacity
                             : .opacity.combined(with: .move(edge: .trailing)))
-                .animation(reduceMotion ? .easeOut(duration: 0.18)
-                           : .spring(response: 0.40, dampingFraction: 0.86),
+                .animation(reduceMotion ? Motion.fade
+                           : Motion.standard,
                            value: section)
             }
             .padding(.horizontal, Layout.screenPadding)
@@ -128,8 +128,8 @@ struct LogScreen: View {
                 let selected = logFilter == item
                 Button {
                     Haptics.selection()
-                    withAnimation(reduceMotion ? .easeOut(duration: 0.15)
-                                  : .spring(response: 0.36, dampingFraction: 0.82)) {
+                    withAnimation(reduceMotion ? Motion.quickFade
+                                  : Motion.standard) {
                         logFilter = item
                     }
                 } label: {
@@ -168,7 +168,7 @@ struct LogScreen: View {
                     .font(.headline)
                     .foregroundColor(Palette.text)
                 Text("共 \(model.logs.count) 条 · 自动滚动")
-                    .animation(.easeOut(duration: 0.2), value: model.logs.count)
+                    .animation(Motion.fade, value: model.logs.count)
                     .font(.caption)
                     .foregroundColor(Palette.textSecondary)
             }
@@ -182,9 +182,9 @@ struct LogScreen: View {
                   disabled: model.logs.isEmpty) {
             UIPasteboard.general.string = model.logExportText()
             Haptics.success()
-            withAnimation(.spring(response: 0.3, dampingFraction: 0.7)) { copiedAll = true }
+            withAnimation(Motion.press) { copiedAll = true }
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.4) {
-                withAnimation(.easeOut(duration: 0.2)) { copiedAll = false }
+                withAnimation(Motion.fade) { copiedAll = false }
             }
         }
     }
@@ -244,17 +244,17 @@ struct LogScreen: View {
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-            .animation(reduceMotion ? .easeOut(duration: 0.15)
-                       : .spring(response: 0.36, dampingFraction: 0.88), value: logFilter)
-            .animation(reduceMotion ? .easeOut(duration: 0.15)
-                       : .spring(response: 0.36, dampingFraction: 0.88), value: model.logs.isEmpty)
-            .padding(10)
-            .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Palette.surfaceInset))
-            .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(Palette.border, lineWidth: 1))
+            .animation(reduceMotion ? Motion.quickFade
+                       : Motion.standard, value: logFilter)
+            .animation(reduceMotion ? Motion.quickFade
+                       : Motion.standard, value: model.logs.isEmpty)
+            .padding(Layout.rowPadding)
+            .background(RoundedRectangle(cornerRadius: Layout.floatingRadius, style: .continuous).fill(Palette.surfaceInset))
+            .overlay(RoundedRectangle(cornerRadius: Layout.floatingRadius, style: .continuous).stroke(Palette.border, lineWidth: 1))
             .onAppear { scrollToLatest(proxy) }
             .onReceive(model.$logs) { logs in
                 guard let last = logs.filter({ logFilter.matches($0.text) }).last else { return }
-                withAnimation(.easeOut(duration: 0.15)) {
+                withAnimation(Motion.quickFade) {
                     proxy.scrollTo(last.id, anchor: .bottom)
                 }
             }
@@ -277,7 +277,7 @@ struct LogScreen: View {
 
     private func scrollToLatest(_ proxy: ScrollViewProxy) {
         guard let last = filteredLogs.last else { return }
-        withAnimation(.easeOut(duration: 0.15)) {
+        withAnimation(Motion.quickFade) {
             proxy.scrollTo(last.id, anchor: .bottom)
         }
     }

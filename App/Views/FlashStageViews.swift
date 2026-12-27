@@ -228,12 +228,21 @@ struct FlashStatusPanel: View {
                     .operationExpand(active: state.isComplete)
             } else if flashing {
                 VStack(alignment: .leading, spacing: 8) {
-                    Text(stageText)
-                        .font(.footnote.weight(.medium))
-                        .foregroundColor(Palette.text)
-                        .fixedSize(horizontal: false, vertical: true)
+                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                        Text(stageText)
+                            .font(.footnote.weight(.medium))
+                            .foregroundColor(Palette.text)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Spacer(minLength: 4)
+                        Text("\(Int((min(max(progress, 0), 1) * 100).rounded()))%")
+                            .font(.footnote.weight(.bold))
+                            .foregroundColor(Palette.toneA)
+                            .smoothPercentText()
+                            .animation(Motion.standard, value: progress)
+                    }
                     ProgressView(value: min(max(progress, 0), 1))
                         .tint(Palette.toneA)
+                        .animation(Motion.standard, value: progress)
                     Text(stats)
                         .font(.system(.caption2, design: .monospaced))
                         .foregroundColor(Palette.textSecondary)
@@ -244,7 +253,7 @@ struct FlashStatusPanel: View {
                 StatusRow(text: stageText, color: Palette.muted, icon: "circle.dashed")
             }
         }
-        .padding(12)
+        .padding(Layout.panelPadding)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(
             RoundedRectangle(cornerRadius: Layout.innerRadius, style: .continuous)

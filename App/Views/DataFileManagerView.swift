@@ -11,7 +11,7 @@ struct DataFileManagerView: View {
         ZStack {
             Palette.bg.ignoresSafeArea()
             ScrollView {
-                VStack(alignment: .leading, spacing: 12) {
+                LazyVStack(alignment: .leading, spacing: 12) {
                     header
                     breadcrumbBar
                     if let notice = model.dataFileNotice {
@@ -229,7 +229,7 @@ struct DataFileManagerView: View {
                 pendingDelete = entry
             }
         }
-        .padding(12)
+        .padding(Layout.panelPadding)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(RoundedRectangle(cornerRadius: Layout.innerRadius, style: .continuous)
             .fill(Palette.surface))

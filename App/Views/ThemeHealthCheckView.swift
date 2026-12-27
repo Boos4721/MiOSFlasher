@@ -104,6 +104,7 @@ struct ThemeHealthCheckView: View {
                     .foregroundColor(Palette.text)
             }
             ProgressView(value: checker.total > 0 ? Double(checker.completed) / Double(checker.total) : 0)
+                .animation(Motion.standard, value: checker.total > 0 ? Double(checker.completed) / Double(checker.total) : 0)
                 .tint(Palette.toneA)
             AdaptiveActionRow {
                 AppButton(title: "取消体检", icon: "stop.circle", tone: .danger, compact: true, expand: false) {
@@ -111,7 +112,7 @@ struct ThemeHealthCheckView: View {
                 }
             }
         }
-        .padding(12)
+        .padding(Layout.panelPadding)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(RoundedRectangle(cornerRadius: Layout.innerRadius, style: .continuous).fill(Palette.surface))
         .overlay(RoundedRectangle(cornerRadius: Layout.innerRadius, style: .continuous).stroke(Palette.border, lineWidth: 1))
@@ -129,7 +130,7 @@ struct ThemeHealthCheckView: View {
                 .foregroundColor(Palette.textSecondary)
                 .fixedSize(horizontal: false, vertical: true)
         }
-        .padding(12)
+        .padding(Layout.panelPadding)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(RoundedRectangle(cornerRadius: Layout.innerRadius, style: .continuous).fill(Palette.surface))
         .overlay(RoundedRectangle(cornerRadius: Layout.innerRadius, style: .continuous).stroke(Palette.border, lineWidth: 1))
@@ -145,8 +146,8 @@ struct ThemeHealthCheckView: View {
                 .foregroundColor(Palette.textSecondary)
         }
         .frame(maxWidth: .infinity, minHeight: 54)
-        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(color.opacity(0.12)))
-        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(color.opacity(0.35), lineWidth: 1))
+        .background(RoundedRectangle(cornerRadius: Layout.compactRadius, style: .continuous).fill(color.opacity(0.12)))
+        .overlay(RoundedRectangle(cornerRadius: Layout.compactRadius, style: .continuous).stroke(color.opacity(0.35), lineWidth: 1))
     }
 
     private var issuesSection: some View {
@@ -168,7 +169,7 @@ struct ThemeHealthCheckView: View {
                 }
             } label: {
                 ZStack {
-                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    RoundedRectangle(cornerRadius: Layout.microRadius, style: .continuous)
                         .fill(Palette.surfaceInset)
                     if let dataURL = finding.frameDataURL, let data = ThemeHealthChecker.decodeDataURL(dataURL),
                        let image = UIImage(data: data) {
@@ -181,8 +182,8 @@ struct ThemeHealthCheckView: View {
                     }
                 }
                 .frame(width: 96, height: 54)
-                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).stroke(Palette.amber.opacity(0.5), lineWidth: 1))
+                .clipShape(RoundedRectangle(cornerRadius: Layout.microRadius, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: Layout.microRadius, style: .continuous).stroke(Palette.amber.opacity(0.5), lineWidth: 1))
             }
             .buttonStyle(PressableButtonStyle())
             .disabled(finding.frameDataURL == nil)
@@ -207,7 +208,7 @@ struct ThemeHealthCheckView: View {
             }
             Spacer(minLength: 0)
         }
-        .padding(10)
+        .padding(Layout.rowPadding)
         .background(RoundedRectangle(cornerRadius: Layout.innerRadius, style: .continuous).fill(Palette.surface))
         .overlay(RoundedRectangle(cornerRadius: Layout.innerRadius, style: .continuous).stroke(Palette.amber.opacity(0.30), lineWidth: 1))
     }
@@ -215,7 +216,7 @@ struct ThemeHealthCheckView: View {
     private var passedSection: some View {
         VStack(alignment: .leading, spacing: 8) {
             Button {
-                withAnimation(.spring(response: 0.40, dampingFraction: 0.84)) { showPassed.toggle() }
+                withAnimation(Motion.standard) { showPassed.toggle() }
             } label: {
                 HStack(spacing: 6) {
                     Text("通过项（\(checker.report?.passed ?? 0)）")
@@ -237,7 +238,7 @@ struct ThemeHealthCheckView: View {
                 let failing = report.failedVectorIDs
                 let all = HealthMatrixCatalog.loadBundled()
                 let passed = all.filter { !failing.contains($0.id) }
-                VStack(alignment: .leading, spacing: 4) {
+                LazyVStack(alignment: .leading, spacing: 4) {
                     ForEach(passed, id: \.id) { vector in
                         HStack(spacing: 6) {
                             Image(systemName: "checkmark.circle.fill")
@@ -252,7 +253,7 @@ struct ThemeHealthCheckView: View {
                 }
             }
         }
-        .padding(12)
+        .padding(Layout.panelPadding)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(RoundedRectangle(cornerRadius: Layout.innerRadius, style: .continuous).fill(Palette.surface))
         .overlay(RoundedRectangle(cornerRadius: Layout.innerRadius, style: .continuous).stroke(Palette.border, lineWidth: 1))
@@ -267,7 +268,7 @@ struct ThemeHealthCheckView: View {
                     Image(uiImage: image)
                         .resizable()
                         .scaledToFit()
-                        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        .clipShape(RoundedRectangle(cornerRadius: Layout.compactRadius, style: .continuous))
                 }
                 Text("\(finding.vectorTitle) · \(finding.issue.title)")
                     .font(.footnote.weight(.semibold))
@@ -281,7 +282,7 @@ struct ThemeHealthCheckView: View {
                     previewFinding = nil
                 }
             }
-            .padding(16)
+            .padding(Layout.cardPadding)
         }
     }
 }

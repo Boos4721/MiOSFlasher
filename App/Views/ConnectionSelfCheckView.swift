@@ -97,8 +97,8 @@ struct ConnectionSelfCheckView: View {
                 .foregroundColor(Palette.textSecondary)
         }
         .frame(maxWidth: .infinity, minHeight: 44)
-        .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(color.opacity(0.12)))
-        .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).stroke(color.opacity(0.35), lineWidth: 1))
+        .background(RoundedRectangle(cornerRadius: Layout.microRadius, style: .continuous).fill(color.opacity(0.12)))
+        .overlay(RoundedRectangle(cornerRadius: Layout.microRadius, style: .continuous).stroke(color.opacity(0.35), lineWidth: 1))
     }
 
     private func statusColor(_ status: ConnectionSelfCheck.Status) -> Color {
@@ -159,7 +159,7 @@ struct ConnectionSelfCheckView: View {
                 }
             }
         }
-        .padding(12)
+        .padding(Layout.panelPadding)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(RoundedRectangle(cornerRadius: Layout.innerRadius, style: .continuous)
             .fill(Palette.surface))

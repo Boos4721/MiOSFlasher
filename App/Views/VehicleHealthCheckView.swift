@@ -111,7 +111,7 @@ struct VehicleHealthCheckView: View {
                 countPill("异常", count: count(report, .abnormal), color: Palette.red)
             }
         }
-        .padding(12)
+        .padding(Layout.panelPadding)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(RoundedRectangle(cornerRadius: Layout.innerRadius, style: .continuous).fill(Palette.surface))
         .overlay(RoundedRectangle(cornerRadius: Layout.innerRadius, style: .continuous).stroke(tone.color.opacity(0.4), lineWidth: 1))
@@ -128,8 +128,8 @@ struct VehicleHealthCheckView: View {
                 .foregroundColor(Palette.textSecondary)
         }
         .frame(maxWidth: .infinity, minHeight: 44)
-        .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(color.opacity(0.12)))
-        .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).stroke(color.opacity(0.35), lineWidth: 1))
+        .background(RoundedRectangle(cornerRadius: Layout.microRadius, style: .continuous).fill(color.opacity(0.12)))
+        .overlay(RoundedRectangle(cornerRadius: Layout.microRadius, style: .continuous).stroke(color.opacity(0.35), lineWidth: 1))
     }
 
     private func checklistCard(_ report: VehicleHealthReport) -> some View {
@@ -147,10 +147,10 @@ struct VehicleHealthCheckView: View {
                 checklistRow(item)
             }
         }
-        .padding(12)
+        .padding(Layout.panelPadding)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: Layout.innerRadius + 2, style: .continuous).fill(Palette.surface))
-        .overlay(RoundedRectangle(cornerRadius: Layout.innerRadius + 2, style: .continuous).stroke(Palette.border, lineWidth: 1))
+        .background(RoundedRectangle(cornerRadius: Layout.slotRadius, style: .continuous).fill(Palette.surface))
+        .overlay(RoundedRectangle(cornerRadius: Layout.slotRadius, style: .continuous).stroke(Palette.border, lineWidth: 1))
     }
 
     private func checklistRow(_ item: VehicleHealthItem) -> some View {
@@ -177,7 +177,7 @@ struct VehicleHealthCheckView: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
-        .padding(10)
+        .padding(Layout.rowPadding)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(RoundedRectangle(cornerRadius: Layout.innerRadius, style: .continuous).fill(color.opacity(0.07)))
         .overlay(RoundedRectangle(cornerRadius: Layout.innerRadius, style: .continuous).stroke(color.opacity(0.30), lineWidth: 1))

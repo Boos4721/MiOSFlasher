@@ -89,8 +89,8 @@ struct FlashPipelineCard: View {
     }
 
     private var expandAnimation: Animation {
-        reduceMotion ? .easeOut(duration: 0.18)
-            : .spring(response: 0.42, dampingFraction: 0.82)
+        reduceMotion ? Motion.fade
+            : Motion.expand
     }
 
     private var statusTone: BannerTone {
@@ -269,6 +269,7 @@ struct FlashPipelineCard: View {
                     VStack(alignment: .leading, spacing: 10) {
                         nodeTrack
                         ProgressView(value: overallProgress)
+                            .animation(Motion.standard, value: overallProgress)
                             .tint(model.pipelineFinished ? Palette.green : (model.pipelineFailure != nil ? Palette.red : Palette.toneA))
                             .animation(.easeInOut(duration: 0.3), value: overallProgress)
                         realtimeDetail
@@ -439,8 +440,8 @@ struct ConnectionCard: View {
     @State private var myCarExpansionInitialized = false
 
     private var expandAnimation: Animation {
-        reduceMotion ? .easeOut(duration: 0.18)
-            : .spring(response: 0.42, dampingFraction: 0.82)
+        reduceMotion ? Motion.fade
+            : Motion.expand
     }
 
     private var filtered: [DiscoveredDevice] {
@@ -487,8 +488,8 @@ struct ConnectionCard: View {
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 9)
-            .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Palette.surfaceInset))
-            .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(Palette.border, lineWidth: 1))
+            .background(RoundedRectangle(cornerRadius: Layout.compactRadius, style: .continuous).fill(Palette.surfaceInset))
+            .overlay(RoundedRectangle(cornerRadius: Layout.compactRadius, style: .continuous).stroke(Palette.border, lineWidth: 1))
 
             if !filtered.isEmpty {
                 VStack(spacing: 8) {
@@ -504,8 +505,8 @@ struct ConnectionCard: View {
                                     : .opacity.combined(with: .move(edge: .top)))
                     }
                 }
-                .animation(reduceMotion ? .easeOut(duration: 0.18)
-                           : .spring(response: 0.38, dampingFraction: 0.86),
+                .animation(reduceMotion ? Motion.fade
+                           : Motion.standard,
                            value: filtered.map(\.id))
             } else if model.scanning {
                 HStack(spacing: 10) {
@@ -518,7 +519,7 @@ struct ConnectionCard: View {
                         .fixedSize(horizontal: false, vertical: true)
                     Spacer(minLength: 0)
                 }
-                .padding(12)
+                .padding(Layout.panelPadding)
                 .background(RoundedRectangle(cornerRadius: Layout.innerRadius, style: .continuous).fill(Palette.surfaceInset))
                 .overlay(RoundedRectangle(cornerRadius: Layout.innerRadius, style: .continuous).stroke(Palette.border, lineWidth: 1))
                 .operationExpand(active: model.scanning)
@@ -771,7 +772,7 @@ private struct DeviceRow: View {
     var body: some View {
         HStack(spacing: 10) {
             ZStack {
-                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                RoundedRectangle(cornerRadius: Layout.compactRadius, style: .continuous)
                     .fill((isMine ? Palette.toneA : Palette.toneB).opacity(0.14))
                 Image(systemName: isMine ? "pin.fill" : "bluetooth")
                     .font(.system(size: 13, weight: .semibold))
@@ -890,7 +891,7 @@ private struct HotspotStageProgressView: View {
                 }
             }
         }
-        .padding(10)
+        .padding(Layout.rowPadding)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(RoundedRectangle(cornerRadius: Layout.innerRadius, style: .continuous).fill(Palette.surfaceInset))
         .overlay(RoundedRectangle(cornerRadius: Layout.innerRadius, style: .continuous).stroke(Palette.border, lineWidth: 1))
@@ -995,8 +996,8 @@ struct WifiCard: View {
                         .foregroundColor(Palette.text)
                         .padding(.horizontal, 10)
                         .padding(.vertical, 10)
-                        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Palette.surfaceInset))
-                        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(Palette.border, lineWidth: 1))
+                        .background(RoundedRectangle(cornerRadius: Layout.compactRadius, style: .continuous).fill(Palette.surfaceInset))
+                        .overlay(RoundedRectangle(cornerRadius: Layout.compactRadius, style: .continuous).stroke(Palette.border, lineWidth: 1))
                         .accessibilityLabel("目标 IP")
                         .disabled(model.wifiBusy || model.wifiConflictReason != nil)
                 }
@@ -1010,8 +1011,8 @@ struct WifiCard: View {
                         .foregroundColor(Palette.text)
                         .padding(.horizontal, 10)
                         .padding(.vertical, 10)
-                        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Palette.surfaceInset))
-                        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(Palette.border, lineWidth: 1))
+                        .background(RoundedRectangle(cornerRadius: Layout.compactRadius, style: .continuous).fill(Palette.surfaceInset))
+                        .overlay(RoundedRectangle(cornerRadius: Layout.compactRadius, style: .continuous).stroke(Palette.border, lineWidth: 1))
                         .frame(width: 88)
                         .accessibilityLabel("端口")
                         .disabled(model.wifiBusy || model.wifiConflictReason != nil)
@@ -1043,8 +1044,8 @@ struct WifiCard: View {
                 VStack(alignment: .leading, spacing: 8) {
                     Button {
                         Haptics.light()
-                        withAnimation(reduceMotion ? .easeOut(duration: 0.18)
-                                      : .spring(response: 0.42, dampingFraction: 0.82)) {
+                        withAnimation(reduceMotion ? Motion.fade
+                                      : Motion.expand) {
                             stepsExpanded.toggle()
                         }
                     } label: {
@@ -1254,7 +1255,7 @@ struct OtaCard: View {
             InsetPanel {
                 VStack(alignment: .leading, spacing: 6) {
                     Button {
-                        withAnimation(.spring(response: 0.42, dampingFraction: 0.84)) {
+                        withAnimation(Motion.expand) {
                             firmwareVersionsExpanded.toggle()
                         }
                     } label: {
@@ -1441,6 +1442,7 @@ struct OtaCard: View {
                 switch state {
                 case .downloading(_, let route, let received, let total, let speed):
                     ProgressView(value: FirmwareDownloadFormat.fraction(received: received, total: total) ?? 0)
+                        .animation(Motion.standard, value: FirmwareDownloadFormat.fraction(received: received, total: total) ?? 0)
                         .tint(Palette.toneA)
                     Text(firmwareProgressText(route: route, received: received, total: total, speed: speed))
                         .font(.caption2)
@@ -1566,7 +1568,7 @@ private struct FirmwareChoiceRow: View {
                 }
                 Spacer(minLength: 0)
             }
-            .padding(12)
+            .padding(Layout.panelPadding)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(
                 RoundedRectangle(cornerRadius: Layout.innerRadius, style: .continuous)
@@ -1624,7 +1626,7 @@ struct ForceFlashDisclaimerView: View {
                         model.cancelForceFlashDisclaimer()
                     }
                 }
-                .padding(18)
+                .padding(Layout.screenPadding)
                 .operationPopIn(active: appeared)
                 .onAppear { appeared = true }
             }

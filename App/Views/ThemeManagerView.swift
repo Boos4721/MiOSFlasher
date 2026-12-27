@@ -147,14 +147,14 @@ struct ThemeManagerView: View {
                         .operationPopIn(active: model.themeBusy)
                 }
             }
-            .animation(reduceMotion ? .easeOut(duration: 0.18)
-                       : .spring(response: 0.40, dampingFraction: 0.80),
+            .animation(reduceMotion ? Motion.fade
+                       : Motion.standard,
                        value: batchSelecting)
-            .animation(reduceMotion ? .easeOut(duration: 0.18)
-                       : .spring(response: 0.40, dampingFraction: 0.80),
+            .animation(reduceMotion ? Motion.fade
+                       : Motion.standard,
                        value: model.themeBusy)
-            .animation(reduceMotion ? .easeOut(duration: 0.18)
-                       : .spring(response: 0.40, dampingFraction: 0.80),
+            .animation(reduceMotion ? Motion.fade
+                       : Motion.standard,
                        value: model.batchThemeOperation != nil)
         }
         .confirmationDialog(deletionTitle,
@@ -234,8 +234,8 @@ struct ThemeManagerView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var operationAnimation: Animation {
-        reduceMotion ? .easeOut(duration: 0.18)
-            : .spring(response: 0.42, dampingFraction: 0.82)
+        reduceMotion ? Motion.fade
+            : Motion.expand
     }
 
     private func toggleBatchSelecting() {
@@ -300,12 +300,12 @@ struct ThemeManagerView: View {
         .padding(.horizontal, 14)
         .padding(.vertical, 11)
         .background(
-            RoundedRectangle(cornerRadius: 16, style: .continuous)
+            RoundedRectangle(cornerRadius: Layout.slotRadius, style: .continuous)
                 .fill(Palette.surface)
-                .shadow(color: Palette.cardShadow, radius: 14, x: 0, y: 5)
+                .appCardShadow(elevated: true)
         )
         .overlay(
-            RoundedRectangle(cornerRadius: 16, style: .continuous)
+            RoundedRectangle(cornerRadius: Layout.slotRadius, style: .continuous)
                 .stroke(Palette.toneB.opacity(0.38), lineWidth: 1)
         )
         .padding(.horizontal, Layout.screenPadding)
@@ -380,7 +380,7 @@ struct ThemeManagerView: View {
             .opacity(model.themeBusy || model.themeConflictReason != nil ? 0.45 : 1)
             .accessibilityLabel(hasHost ? "读取车机主题目录" : "前往连接车机")
         }
-        .padding(13)
+        .padding(Layout.panelPadding)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(
             RoundedRectangle(cornerRadius: Layout.innerRadius, style: .continuous)
@@ -611,7 +611,7 @@ struct ThemeManagerView: View {
                                     .font(.title3)
                                     .foregroundColor(batchSelectedPaths.contains(entry.path)
                                                      ? Palette.toneB : Palette.muted)
-                                    .padding(10)
+                                    .padding(Layout.rowPadding)
                                     .scaleEffect(batchSelectedPaths.contains(entry.path) && !reduceMotion ? 1.08 : 1)
                                     .animation(operationAnimation,
                                                value: batchSelectedPaths.contains(entry.path))
@@ -664,11 +664,11 @@ struct ThemeManagerView: View {
                     .animation(operationAnimation, value: batchSelecting)
               }
               // 搜索/筛选/增删时列表平滑重排，不整页跳变。
-              .animation(reduceMotion ? .easeOut(duration: 0.18)
-                         : .spring(response: 0.38, dampingFraction: 0.88),
+              .animation(reduceMotion ? Motion.fade
+                         : Motion.standard,
                          value: filteredSlots.map(\.slot))
-              .animation(reduceMotion ? .easeOut(duration: 0.18)
-                         : .spring(response: 0.38, dampingFraction: 0.88),
+              .animation(reduceMotion ? Motion.fade
+                         : Motion.standard,
                          value: filteredLocalThemeFiles.map(\.path))
             }
             .background(Palette.bg)
@@ -760,7 +760,7 @@ private struct ThemeMarketEntryCard: View {
                     .font(.headline.weight(.bold))
                     .foregroundColor(Palette.onFill)
                     .frame(width: 38, height: 38)
-                    .background(RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .background(RoundedRectangle(cornerRadius: Layout.compactRadius, style: .continuous)
                         .fill(LinearGradient(colors: [Palette.toneA, Palette.toneB],
                                              startPoint: .topLeading, endPoint: .bottomTrailing)))
                 VStack(alignment: .leading, spacing: 1) {
@@ -856,7 +856,7 @@ struct ThemeOverviewCard: View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(alignment: .top, spacing: 12) {
                 ZStack {
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    RoundedRectangle(cornerRadius: Layout.compactRadius, style: .continuous)
                         .fill(Palette.toneA.opacity(0.16))
                     Image(systemName: "paintpalette.fill")
                         .font(.system(size: 15, weight: .semibold))
@@ -946,7 +946,7 @@ struct ThemeOverviewCard: View {
         .background(
             RoundedRectangle(cornerRadius: Layout.cardRadius, style: .continuous)
                 .fill(Palette.surface)
-                .shadow(color: Palette.cardShadow, radius: 10, x: 0, y: 4)
+                .appCardShadow()
         )
         .overlay(RoundedRectangle(cornerRadius: Layout.cardRadius, style: .continuous).stroke(Palette.border, lineWidth: 1))
     }
@@ -981,12 +981,13 @@ struct ThemeTransferCard: View {
                         Spacer(minLength: 0)
                     }
                     ProgressView(value: min(max(model.themeProgress, 0), 1))
+                        .animation(Motion.standard, value: min(max(model.themeProgress, 0), 1))
                         .tint(Palette.toneB)
                     Text("\(Int((model.themeProgress * 100).rounded()))%")
                         .font(.system(.caption2, design: .monospaced))
                         .foregroundColor(Palette.textSecondary)
                 }
-                .padding(12)
+                .padding(Layout.panelPadding)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .background(RoundedRectangle(cornerRadius: Layout.innerRadius, style: .continuous).fill(Palette.toneB.opacity(0.09)))
                 .overlay(RoundedRectangle(cornerRadius: Layout.innerRadius, style: .continuous).stroke(Palette.toneB.opacity(0.30), lineWidth: 1))
@@ -1032,19 +1033,22 @@ struct ThemeTransferBanner: View {
                 Text("\(Int((model.themeProgress * 100).rounded()))%")
                     .font(.system(.caption, design: .monospaced).weight(.semibold))
                     .foregroundColor(Palette.toneB)
+                    .smoothPercentText()
+                    .animation(Motion.standard, value: model.themeProgress)
             }
             ProgressView(value: min(max(model.themeProgress, 0), 1))
                 .tint(Palette.toneB)
+                .animation(Motion.standard, value: model.themeProgress)
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 10)
         .background(
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
+            RoundedRectangle(cornerRadius: Layout.floatingRadius, style: .continuous)
                 .fill(Palette.surface)
-                .shadow(color: Palette.cardShadow, radius: 12, x: 0, y: 4)
+                .appCardShadow(elevated: true)
         )
         .overlay(
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
+            RoundedRectangle(cornerRadius: Layout.floatingRadius, style: .continuous)
                 .stroke(Palette.toneB.opacity(0.40), lineWidth: 1)
         )
         .padding(.horizontal, Layout.screenPadding)
@@ -1081,7 +1085,8 @@ private struct DataCapacityCard: View {
             }
             if let stat {
                 ProgressView(value: stat.usedFraction)
-                    .tint(stat.usedFraction > 0.9 ? Color.red : Palette.toneA)
+                    .animation(Motion.standard, value: stat.usedFraction)
+                    .tint(stat.usedFraction > 0.9 ? Palette.red : Palette.toneA)
                 Text("总容量 \(FileSizeText.format(stat.totalBytes)) · 已用 \(FileSizeText.format(stat.usedBytes)) (\(Int((stat.usedFraction * 100).rounded()))%) · MiOS 占用 \(FileSizeText.format(stat.miosBytes)) (\(stat.miosFiles) 项)")
                     .font(.caption)
                     .foregroundColor(Palette.textSecondary)
@@ -1117,12 +1122,12 @@ private struct DataCapacityCard: View {
                 onBrowse()
             }
         }
-        .padding(14)
+        .padding(Layout.cardPadding)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(
             RoundedRectangle(cornerRadius: Layout.slotRadius, style: .continuous)
                 .fill(Palette.surface)
-                .shadow(color: Palette.cardShadow, radius: 10, x: 0, y: 4)
+                .appCardShadow()
         )
         .overlay(
             RoundedRectangle(cornerRadius: Layout.slotRadius, style: .continuous)

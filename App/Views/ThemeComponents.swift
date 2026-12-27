@@ -21,11 +21,11 @@ struct ThemeSlotCard: View {
                     .padding(.horizontal, 8)
                     .padding(.vertical, 5)
                     .background(
-                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        RoundedRectangle(cornerRadius: Layout.microRadius, style: .continuous)
                             .fill(isActive ? Palette.toneA.opacity(0.16) : Palette.surfaceInset)
                     )
                     .overlay(
-                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        RoundedRectangle(cornerRadius: Layout.microRadius, style: .continuous)
                             .stroke(isActive ? Palette.toneA.opacity(0.45) : Palette.border, lineWidth: 1)
                     )
                 VStack(alignment: .leading, spacing: 4) {
@@ -60,7 +60,7 @@ struct ThemeSlotCard: View {
 
             actionArea
         }
-        .padding(14)
+        .padding(Layout.cardPadding)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(
             ZStack {
@@ -71,7 +71,7 @@ struct ThemeSlotCard: View {
                         .fill(Palette.toneA.opacity(0.075))
                 }
             }
-            .shadow(color: Palette.cardShadow, radius: 10, x: 0, y: 4)
+            .appCardShadow()
         )
         .overlay(
             RoundedRectangle(cornerRadius: Layout.slotRadius, style: .continuous)
@@ -170,7 +170,7 @@ struct BuiltinSlotCard: View {
     var body: some View {
         HStack(alignment: .top, spacing: 10) {
             ZStack {
-                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                RoundedRectangle(cornerRadius: Layout.compactRadius, style: .continuous)
                     .fill(isActive ? Palette.toneA.opacity(0.16) : Palette.surfaceInset)
                 Image(systemName: "shippingbox.fill")
                     .font(.system(size: 13, weight: .semibold))
@@ -195,7 +195,7 @@ struct BuiltinSlotCard: View {
             }
             Spacer(minLength: 0)
         }
-        .padding(14)
+        .padding(Layout.cardPadding)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(
             ZStack {
@@ -206,7 +206,7 @@ struct BuiltinSlotCard: View {
                         .fill(Palette.toneA.opacity(0.075))
                 }
             }
-            .shadow(color: Palette.cardShadow, radius: 10, x: 0, y: 4)
+            .appCardShadow()
         )
         .overlay(
             RoundedRectangle(cornerRadius: Layout.slotRadius, style: .continuous)
@@ -263,7 +263,7 @@ struct BuiltinThemeCard: View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(alignment: .top, spacing: 12) {
                 ZStack {
-                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    RoundedRectangle(cornerRadius: Layout.innerRadius, style: .continuous)
                         .fill(style.color.opacity(0.20))
                     Image(systemName: style.icon)
                         .font(.system(size: 18, weight: .semibold))
@@ -341,7 +341,7 @@ struct BuiltinThemeCard: View {
                           accessibilityLabel: "手动上传并启用 \(theme.title) 内置主题") {
                     model.uploadTheme(builtinTheme: theme)
                 }
-                AppButton(title: "模拟器",
+                AppButton(title: "手动模拟",
                           icon: "play.rectangle",
                           tone: .neutral,
                           compact: true,
@@ -369,7 +369,7 @@ struct BuiltinThemeCard: View {
                 }
             }
         }
-        .padding(14)
+        .padding(Layout.cardPadding)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(
             ZStack {
@@ -378,7 +378,7 @@ struct BuiltinThemeCard: View {
                 RoundedRectangle(cornerRadius: Layout.slotRadius, style: .continuous)
                     .fill(style.color.opacity(0.07))
             }
-            .shadow(color: Palette.cardShadow, radius: 10, x: 0, y: 4)
+            .appCardShadow()
         )
         .overlay(
             RoundedRectangle(cornerRadius: Layout.slotRadius, style: .continuous)

@@ -26,8 +26,8 @@ struct ContentView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private func goToTab(_ tab: AppTab) {
-        withAnimation(reduceMotion ? .easeOut(duration: 0.15)
-                      : .spring(response: 0.38, dampingFraction: 0.88)) {
+        withAnimation(reduceMotion ? Motion.quickFade
+                      : Motion.standard) {
             selectedTab = tab
         }
     }
@@ -193,8 +193,8 @@ struct StatusHeaderView: View {
     var onGoConnect: () -> Void = {}
 
     private var expandAnimation: Animation {
-        reduceMotion ? .easeOut(duration: 0.18)
-            : .spring(response: 0.42, dampingFraction: 0.82)
+        reduceMotion ? Motion.fade
+            : Motion.expand
     }
 
     private var isActive: Bool { model.scanning || model.busy }
@@ -470,7 +470,7 @@ struct StatusHeaderView: View {
                 pulsing = true
             }
         } else {
-            withAnimation(.easeOut(duration: 0.2)) { pulsing = false }
+            withAnimation(Motion.fade) { pulsing = false }
         }
     }
 
@@ -478,7 +478,7 @@ struct StatusHeaderView: View {
         VStack(alignment: .leading, spacing: 2) {
             Text(titleText)
                 .font(.subheadline.weight(.semibold))
-                .animation(.easeOut(duration: 0.2), value: titleText)
+                .animation(Motion.fade, value: titleText)
                 .foregroundColor(Palette.text)
                 .lineLimit(dynamicTypeSize.isAccessibilitySize ? 3 : 1)
                 .truncationMode(.tail)

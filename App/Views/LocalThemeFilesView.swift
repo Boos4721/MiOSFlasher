@@ -95,7 +95,7 @@ struct LocalThemeFilesToolbarCard: View {
         .background(
             RoundedRectangle(cornerRadius: Layout.cardRadius, style: .continuous)
                 .fill(Palette.surface)
-                .shadow(color: Palette.cardShadow, radius: 10, x: 0, y: 4)
+                .appCardShadow()
         )
         .overlay(RoundedRectangle(cornerRadius: Layout.cardRadius, style: .continuous).stroke(Palette.border, lineWidth: 1))
     }
@@ -202,7 +202,7 @@ struct LocalThemeFileCard: View {
             }
             HStack(alignment: .top, spacing: 10) {
                 ZStack {
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    RoundedRectangle(cornerRadius: Layout.compactRadius, style: .continuous)
                         .fill(statusColor.opacity(0.14))
                     Image(systemName: entry.isValid ? "doc.text.fill" : "exclamationmark.triangle.fill")
                         .font(.system(size: 14, weight: .semibold))
@@ -299,7 +299,7 @@ struct LocalThemeFileCard: View {
                           accessibilityLabel: "手动上传并启用 \(entry.displayName)") {
                     onUpload()
                 }
-                AppButton(title: "模拟器",
+                AppButton(title: "手动模拟",
                           icon: "play.rectangle",
                           tone: .neutral,
                           compact: true,
@@ -331,12 +331,12 @@ struct LocalThemeFileCard: View {
                 .foregroundColor(Palette.muted)
                 .fixedSize(horizontal: false, vertical: true)
         }
-        .padding(14)
+        .padding(Layout.cardPadding)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(
             RoundedRectangle(cornerRadius: Layout.slotRadius, style: .continuous)
                 .fill(Palette.surface)
-                .shadow(color: Palette.cardShadow, radius: 10, x: 0, y: 4)
+                .appCardShadow()
         )
         .overlay(
             RoundedRectangle(cornerRadius: Layout.slotRadius, style: .continuous)
@@ -387,8 +387,8 @@ struct LocalThemeFileCard: View {
                     }
                 }
             )
-            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(Palette.border, lineWidth: 1))
+            .clipShape(RoundedRectangle(cornerRadius: Layout.compactRadius, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: Layout.compactRadius, style: .continuous).stroke(Palette.border, lineWidth: 1))
             .overlay(alignment: .bottomLeading) {
                 if thumbnailStore.images[entry.path] != nil {
                     Text("D · 42 km/h · 86% · 白天")
@@ -400,7 +400,7 @@ struct LocalThemeFileCard: View {
                         .padding(8)
                 }
             }
-            .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .contentShape(RoundedRectangle(cornerRadius: Layout.compactRadius, style: .continuous))
             .onTapGesture {
                 Haptics.light()
                 onPreview()
@@ -434,7 +434,7 @@ struct LocalThemeFileCard: View {
             Button {
                 onSimulate()
             } label: {
-                Label("模拟器", systemImage: "play.rectangle")
+                Label("手动模拟", systemImage: "play.rectangle")
             }
 
             Button {
@@ -564,9 +564,9 @@ struct RenameThemeFileDialog: View {
                     .onSubmit(submit)
                     .padding(.horizontal, 10)
                     .padding(.vertical, 10)
-                    .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Palette.surfaceInset))
+                    .background(RoundedRectangle(cornerRadius: Layout.compactRadius, style: .continuous).fill(Palette.surfaceInset))
                     .overlay(
-                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        RoundedRectangle(cornerRadius: Layout.compactRadius, style: .continuous)
                             .stroke(errorText == nil ? Palette.border : Palette.red.opacity(0.6), lineWidth: 1)
                     )
                     .accessibilityLabel("新文件名")
@@ -595,12 +595,12 @@ struct RenameThemeFileDialog: View {
                     }
                 }
             }
-            .padding(16)
+            .padding(Layout.cardPadding)
             .frame(maxWidth: 360)
             .background(
                 RoundedRectangle(cornerRadius: Layout.cardRadius, style: .continuous)
                     .fill(Palette.surface)
-                    .shadow(color: Palette.cardShadow, radius: 24, x: 0, y: 10)
+                    .appCardShadow(elevated: true)
             )
             .overlay(RoundedRectangle(cornerRadius: Layout.cardRadius, style: .continuous).stroke(Palette.border, lineWidth: 1))
             .padding(.horizontal, 24)

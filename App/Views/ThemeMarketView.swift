@@ -79,7 +79,7 @@ struct ThemeMarketView: View {
                     }
                     .padding(.top, 12)
                     .padding(.bottom, 24)
-                    .animation(.spring(response: 0.40, dampingFraction: 0.84),
+                    .animation(Motion.standard,
                                value: model.marketLoading)
                 }
                 .appScrollDismissKeyboard()
@@ -167,7 +167,7 @@ struct ThemeMarketView: View {
                 .accessibilityLabel("提交我的主题，打开一键投稿")
             }
             .foregroundColor(Palette.onFill)
-            .padding(18)
+            .padding(Layout.screenPadding)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .background(
@@ -211,7 +211,7 @@ struct ThemeMarketView: View {
                 ForEach(MarketSort.allCases, id: \.self) { item in
                     Button {
                         Haptics.selection()
-                        withAnimation(.spring(response: 0.38, dampingFraction: 0.82)) { sort = item }
+                        withAnimation(Motion.standard) { sort = item }
                     } label: {
                         if sort == item {
                             Label(item.rawValue, systemImage: "checkmark")
@@ -240,7 +240,7 @@ struct ThemeMarketView: View {
         let selected = filter == item
         return Button {
             Haptics.selection()
-            withAnimation(.spring(response: 0.38, dampingFraction: 0.82)) { filter = item }
+            withAnimation(Motion.standard) { filter = item }
         } label: {
             Text("\(item.rawValue) \(count(for: item))")
                 .font(.caption.weight(.semibold))
@@ -252,6 +252,7 @@ struct ThemeMarketView: View {
         }
         .buttonStyle(PressableButtonStyle())
         .accessibilityLabel("筛选\(item.rawValue)，共\(count(for: item))个")
+        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
     // MARK: 状态横幅
@@ -297,8 +298,19 @@ struct ThemeMarketView: View {
     @ViewBuilder
     private var content: some View {
         if model.marketIndex == nil && model.marketLoading {
-            LoadingStateCard(title: "正在加载主题市场…",
-                             message: "多域名并行拉取索引，任一成功即显示。")
+            VStack(spacing: 12) {
+                LoadingStateCard(title: "正在加载主题市场…",
+                                 message: "多域名并行拉取索引，任一成功即显示。")
+                // 骨架网格与真实双列卡同尺寸，索引到达时不跳变。
+                LazyVGrid(columns: [GridItem(.flexible(), spacing: 12),
+                                    GridItem(.flexible(), spacing: 12)],
+                          spacing: 12) {
+                    ForEach(0..<6, id: \.self) { _ in
+                        ThemeMarketCardSkeleton()
+                    }
+                }
+                .accessibilityHidden(true)
+            }
         } else if model.marketIndex == nil {
             EmptyStateCard(icon: "storefront",
                            title: "市场索引未加载",
@@ -331,7 +343,7 @@ struct ThemeMarketView: View {
                                     onOpen: { selectedEntry = entry })
                 }
             }
-            .animation(.spring(response: 0.42, dampingFraction: 0.86), value: displayedEntries.map(\.id))
+            .animation(Motion.expand, value: displayedEntries.map(\.id))
         }
     }
 
@@ -384,10 +396,11 @@ private struct ThemeMarketCard: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(RoundedRectangle(cornerRadius: Layout.slotRadius, style: .continuous).fill(Palette.surface))
             .overlay(RoundedRectangle(cornerRadius: Layout.slotRadius, style: .continuous).stroke(Palette.border, lineWidth: 1))
-            .shadow(color: Palette.cardShadow, radius: 8, x: 0, y: 3)
+            .appCardShadow()
         }
-        .buttonStyle(PressableButtonStyle())
+        .buttonStyle(CardPressableButtonStyle())
         .accessibilityLabel("市场主题 \(entry.name)，作者 \(entry.author)\(installed ? "，已导入" : "")")
+        .animation(Motion.fade, value: previewLoader.image == nil)
         .onAppear { previewLoader.load(entry: entry) }
         .onDisappear { previewLoader.cancel() }
     }
@@ -399,9 +412,10 @@ private struct ThemeMarketCard: View {
                     Image(uiImage: image)
                         .resizable()
                         .aspectRatio(854.0 / 480.0, contentMode: .fill)
+                        .transition(.opacity)
                 } else {
                     ZStack {
-                        Palette.surfaceInset
+                        SkeletonBlock(cornerRadius: 0)
                         Image(systemName: "photo")
                             .foregroundColor(Palette.textSecondary)
                     }
@@ -436,6 +450,32 @@ private struct ThemeMarketCard: View {
             }
             .padding(7)
         }
+        .clipShape(RoundedRectangle(cornerRadius: Layout.slotRadius, style: .continuous))
+    }
+}
+
+
+/// 市场卡骨架：与真实卡同布局（预览图 + 标题两行 + 作者 + chips），加载完成不跳变。
+private struct ThemeMarketCardSkeleton: View {
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            SkeletonBlock(cornerRadius: 0)
+                .aspectRatio(854.0 / 480.0, contentMode: .fit)
+            VStack(alignment: .leading, spacing: 6) {
+                SkeletonBlock().frame(height: 14)
+                SkeletonBlock().frame(width: 72, height: 14)
+                SkeletonBlock().frame(width: 88, height: 11)
+                HStack(spacing: 5) {
+                    SkeletonBlock(cornerRadius: Layout.microRadius).frame(width: 52, height: 16)
+                    SkeletonBlock(cornerRadius: Layout.microRadius).frame(width: 44, height: 16)
+                }
+            }
+            .padding(.horizontal, 10)
+            .padding(.bottom, 10)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: Layout.slotRadius, style: .continuous).fill(Palette.surface))
+        .overlay(RoundedRectangle(cornerRadius: Layout.slotRadius, style: .continuous).stroke(Palette.border, lineWidth: 1))
         .clipShape(RoundedRectangle(cornerRadius: Layout.slotRadius, style: .continuous))
     }
 }
@@ -496,7 +536,7 @@ private struct ThemeMarketDetailView: View {
                         }
 
                         VStack(spacing: 9) {
-                            primaryButton(title: model.vehicleConnectedForOneTap ? "一键刷入车机" : "未连接车辆，无法一键刷入",
+                            primaryButton(title: model.vehicleConnectedForOneTap ? "一键刷入车机" : "连接后一键刷入",
                                           icon: "bolt.horizontal.circle.fill",
                                           disabled: !model.vehicleConnectedForOneTap,
                                           action: { model.downloadMarketTheme(entry, action: .flash) })
@@ -516,16 +556,23 @@ private struct ThemeMarketDetailView: View {
                                 ProgressView(value: model.marketDownloadProgress ?? 0)
                                     .progressViewStyle(.linear)
                                     .tint(Palette.toneB)
+                                    .animation(Motion.standard, value: model.marketDownloadProgress ?? 0)
                                 Text("多域名竞速下载中 \(Int(((model.marketDownloadProgress ?? 0) * 100).rounded()))%\(model.marketDownloadSpeedLabel.map { " · \($0)" } ?? "") · 先到且校验通过的链胜出")
                                     .font(.caption)
                                     .foregroundColor(Palette.textSecondary)
                             }
-                            .padding(12)
+                            .padding(Layout.panelPadding)
                             .background(RoundedRectangle(cornerRadius: Layout.innerRadius, style: .continuous).fill(Palette.surface))
                             .overlay(RoundedRectangle(cornerRadius: Layout.innerRadius, style: .continuous).stroke(Palette.border, lineWidth: 1))
                             .operationExpand(active: downloading)
                         }
 
+                        if !model.vehicleConnectedForOneTap {
+                            Text("还没连接车辆：一键刷入需先在刷机页连接车机；现在可先模拟器预览或导入主题库。")
+                                .font(.caption)
+                                .foregroundColor(Palette.textSecondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
                         Text("下载后先校验 SHA-256 / CRC32 / NTM 包结构，校验不过不会导入。一键刷入会先做只读车辆体检，确认后才上传启用。")
                             .font(.caption2)
                             .foregroundColor(Palette.textSecondary)
@@ -566,7 +613,7 @@ private struct ThemeMarketDetailView: View {
                     .aspectRatio(854.0 / 480.0, contentMode: .fit)
             } else {
                 ZStack {
-                    Palette.surfaceInset
+                    SkeletonBlock(cornerRadius: 0)
                     ProgressView()
                 }
                 .aspectRatio(854.0 / 480.0, contentMode: .fit)
@@ -575,7 +622,7 @@ private struct ThemeMarketDetailView: View {
         .frame(maxWidth: .infinity)
         .clipShape(RoundedRectangle(cornerRadius: Layout.slotRadius, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: Layout.slotRadius, style: .continuous).stroke(Palette.border, lineWidth: 1))
-        .shadow(color: Palette.cardShadow, radius: 10, x: 0, y: 4)
+        .appCardShadow()
     }
 
     private func primaryButton(title: String,

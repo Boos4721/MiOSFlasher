@@ -74,7 +74,7 @@ struct ThemeComparePickerView: View {
         } label: {
             HStack(spacing: 10) {
                 ZStack {
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    RoundedRectangle(cornerRadius: Layout.compactRadius, style: .continuous)
                         .fill(Palette.toneB.opacity(0.14))
                     Image(systemName: "rectangle.split.2x1")
                         .font(.system(size: 14, weight: .semibold))
@@ -97,7 +97,7 @@ struct ThemeComparePickerView: View {
                     .font(.caption.weight(.semibold))
                     .foregroundColor(Palette.textSecondary)
             }
-            .padding(12)
+            .padding(Layout.panelPadding)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(RoundedRectangle(cornerRadius: Layout.innerRadius, style: .continuous).fill(Palette.surface))
             .overlay(RoundedRectangle(cornerRadius: Layout.innerRadius, style: .continuous).stroke(Palette.border, lineWidth: 1))

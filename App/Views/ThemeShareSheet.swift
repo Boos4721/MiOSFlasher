@@ -108,7 +108,7 @@ struct ThemeShareSheet: View {
         }
         if config.scrollToQR {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) {
-                withAnimation(.easeOut(duration: 0.2)) {
+                withAnimation(Motion.fade) {
                     scrollProxy?.scrollTo("share-qr-anchor", anchor: .top)
                 }
             }
@@ -180,7 +180,7 @@ struct ThemeShareSheet: View {
             ForEach(ShareTab.allCases) { tab in
                 Button {
                     Haptics.selection()
-                    withAnimation(.easeOut(duration: 0.15)) { shareTab = tab }
+                    withAnimation(Motion.quickFade) { shareTab = tab }
                 } label: {
                     HStack(spacing: 4) {
                         Image(systemName: tab.icon)
@@ -195,11 +195,11 @@ struct ThemeShareSheet: View {
                     .padding(.vertical, 8)
                     .frame(maxWidth: .infinity)
                     .background(
-                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        RoundedRectangle(cornerRadius: Layout.compactRadius, style: .continuous)
                             .fill(shareTab == tab ? Palette.toneA : Palette.surfaceInset)
                     )
                     .overlay(
-                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        RoundedRectangle(cornerRadius: Layout.compactRadius, style: .continuous)
                             .stroke(shareTab == tab ? Color.clear : Palette.border, lineWidth: 1)
                     )
                 }
@@ -278,7 +278,7 @@ struct ThemeShareSheet: View {
                     }
                 }
                 .tint(Palette.toneA)
-                .padding(10)
+                .padding(Layout.rowPadding)
                 .background(RoundedRectangle(cornerRadius: Layout.innerRadius, style: .continuous).fill(Palette.surfaceInset))
                 .overlay(RoundedRectangle(cornerRadius: Layout.innerRadius, style: .continuous).stroke(Palette.border, lineWidth: 1))
                 .disabled(model.shareUploading)
@@ -314,7 +314,7 @@ struct ThemeShareSheet: View {
                 }
                 Spacer(minLength: 0)
             }
-            .padding(10)
+            .padding(Layout.rowPadding)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(RoundedRectangle(cornerRadius: Layout.innerRadius, style: .continuous)
                 .fill(selected ? Palette.toneA.opacity(0.10) : Palette.surfaceInset))
@@ -349,7 +349,7 @@ struct ThemeShareSheet: View {
                 }
             }
         }
-        .padding(12)
+        .padding(Layout.panelPadding)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(RoundedRectangle(cornerRadius: Layout.innerRadius, style: .continuous).fill(Palette.surfaceInset))
         .overlay(RoundedRectangle(cornerRadius: Layout.innerRadius, style: .continuous).stroke(Palette.border, lineWidth: 1))
@@ -369,6 +369,7 @@ struct ThemeShareSheet: View {
             switch state {
             case .uploading(let fraction):
                 ProgressView(value: min(1, max(0, fraction)))
+                    .animation(Motion.standard, value: min(1, max(0, fraction)))
                     .tint(Palette.toneA)
                     .accessibilityLabel("\(route.title) 上传进度")
             case .success(let url):
@@ -553,7 +554,7 @@ struct ThemeShareSheet: View {
                 Text("还没有分享记录。上传主题或粘贴直链生成二维码后会显示在这里。")
                     .font(.caption)
                     .foregroundColor(Palette.textSecondary)
-                    .padding(12)
+                    .padding(Layout.panelPadding)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .background(RoundedRectangle(cornerRadius: Layout.innerRadius, style: .continuous).fill(Palette.surfaceInset))
                     .overlay(RoundedRectangle(cornerRadius: Layout.innerRadius, style: .continuous).stroke(Palette.border, lineWidth: 1))
@@ -609,7 +610,7 @@ struct ThemeShareSheet: View {
                 }
             }
         }
-        .padding(12)
+        .padding(Layout.panelPadding)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(RoundedRectangle(cornerRadius: Layout.innerRadius, style: .continuous).fill(Palette.surfaceInset))
         .overlay(RoundedRectangle(cornerRadius: Layout.innerRadius, style: .continuous).stroke(Palette.border, lineWidth: 1))
@@ -663,8 +664,8 @@ struct ThemeShareSheet: View {
                     .textInputAutocapitalization(.never)
                     .padding(.horizontal, 10)
                     .padding(.vertical, 8)
-                    .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Palette.surfaceInset))
-                    .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(Palette.border, lineWidth: 1))
+                    .background(RoundedRectangle(cornerRadius: Layout.compactRadius, style: .continuous).fill(Palette.surfaceInset))
+                    .overlay(RoundedRectangle(cornerRadius: Layout.compactRadius, style: .continuous).stroke(Palette.border, lineWidth: 1))
                     .accessibilityLabel("粘贴主题分享深链")
             }
             AppButton(title: "解析链接", icon: "link", tone: .secondary, compact: true,
@@ -678,7 +679,7 @@ struct ThemeShareSheet: View {
                         .font(.footnote.weight(.semibold))
                         .foregroundColor(Palette.text)
                 }
-                .padding(12)
+                .padding(Layout.panelPadding)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .background(RoundedRectangle(cornerRadius: Layout.innerRadius, style: .continuous).fill(Palette.surfaceInset))
                 .overlay(RoundedRectangle(cornerRadius: Layout.innerRadius, style: .continuous).stroke(Palette.border, lineWidth: 1))
@@ -758,8 +759,8 @@ struct ThemeShareSheet: View {
             .keyboardType(.URL)
             .padding(.horizontal, 10)
             .padding(.vertical, 8)
-            .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Palette.surfaceInset))
-            .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(Palette.border, lineWidth: 1))
+            .background(RoundedRectangle(cornerRadius: Layout.compactRadius, style: .continuous).fill(Palette.surfaceInset))
+            .overlay(RoundedRectangle(cornerRadius: Layout.compactRadius, style: .continuous).stroke(Palette.border, lineWidth: 1))
             .accessibilityLabel(label)
     }
     /// 相册选图导入：Vision 解码二维码后走与相机扫码相同的导入流程（深链解析 → HTTPS 下载 → SHA-256 校验 → 预览确认）。

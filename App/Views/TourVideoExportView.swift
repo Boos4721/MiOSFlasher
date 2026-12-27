@@ -367,7 +367,7 @@ struct TourVideoExportView: View {
                 }
                 Spacer(minLength: 0)
             }
-            .padding(10)
+            .padding(Layout.rowPadding)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(
                 RoundedRectangle(cornerRadius: Layout.innerRadius, style: .continuous)
@@ -399,6 +399,7 @@ struct TourVideoExportView: View {
                     .foregroundColor(Palette.toneA)
             }
             ProgressView(value: progress.fraction)
+                .animation(Motion.standard, value: progress.fraction)
                 .tint(Palette.toneA)
             Text("当前场景：\(progress.currentSceneTitle)"
                  + (exporter.framesPerSecond > 0
