@@ -90,6 +90,11 @@ public enum DisFirmwareValidator {
             warnings.append("未知 DIS 标签 \(label)，无法确认车型线，刷错可能整车无法上电。")
         }
         var finalRisk = risk
+        if !decoded.checksumValid, risk == .standard {
+            // A stock-length package must carry the standard tail checksum;
+            // mismatch there means corruption, not a packaging variant.
+            throw NinebotError.validation("DIS 包 TEA 尾部校验和不匹配，包已损坏，已拦截。")
+        }
         if !decoded.checksumValid {
             warnings.append("TEA 尾部校验和与标准口径不符（包头 CRC 仍自洽），属封装变体，需额外确认。")
             if finalRisk == .standard { finalRisk = .extended }
