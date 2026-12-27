@@ -28,6 +28,13 @@ final class BackgroundContinuationManager {
 
     /// Log sink wired by AppModel so background events land in the in-app log.
     var onLog: ((String) -> Void)?
+    /// BGProcessingTask wake with no in-process operation (app was killed):
+    /// wired to demo-video checkpoint resume. Returns true when work started.
+    /// Upload/flash deliberately never auto-resume writes from here.
+    var onProcessingWake: (() async -> Bool)?
+    /// Background assertion expired with no processing/continued task cover:
+    /// wired to pause native export at the next batch (checkpoint retained).
+    var onAssertionExpiration: (() -> Void)?
 
     /// 当前正在后台保活的操作名（标题即键，如「导出演示视频」「主题上传」「固件刷写」）。
     private(set) var activeOperations: Set<String> = []
@@ -131,6 +138,9 @@ final class BackgroundContinuationManager {
         let names = activeOperations.sorted().joined(separator: "、")
         onLog?("[后台] 系统后台宽限到期，\(names)可能被挂起；已登记后台处理任务，回到 App 后将按续传/重试路径继续")
         scheduleProcessingTask()
+        if !isProcessingTaskActive && !ContinuedProcessingCoordinator.shared.isActive {
+            onAssertionExpiration?()
+        }
         deliverNotification(
             title: "后台时间到期",
             body: "\(names)可能已暂停。回到 MIOS Flasher 将继续或确认实际状态，请勿断电、不要远离车机热点。")
@@ -138,7 +148,9 @@ final class BackgroundContinuationManager {
 
     // MARK: - BGProcessingTask
 
-    private func scheduleProcessingTask() {
+    /// Register a BGProcessingTask wake (also used when an export pauses at
+    /// a checkpoint, so the system can wake the app to continue it).
+    func scheduleProcessingTask() {
         #if canImport(BackgroundTasks)
         let request = BGProcessingTaskRequest(identifier: Self.processingTaskIdentifier)
         request.requiresNetworkConnectivity = false
@@ -162,13 +174,7 @@ final class BackgroundContinuationManager {
     /// 系统唤醒时给一段 CPU 时间：等当前操作跑完（或系统到期）再交还。
     /// 操作本身跑在各自的 Task/线程上，这里只负责把进程留住。
     private func handleProcessingTask(_ task: BGProcessingTask) {
-        guard hasActiveOperation else {
-            task.setTaskCompleted(success: true)
-            return
-        }
         isProcessingTaskActive = true
-        let names = activeOperations.sorted().joined(separator: "、")
-        onLog?("[后台] 系统后台处理时间已到，继续推进：\(names)")
         var finished = false
         task.expirationHandler = { [weak self] in
             Task { @MainActor in
@@ -177,19 +183,34 @@ final class BackgroundContinuationManager {
                 self.isProcessingTaskActive = false
                 self.onLog?("[后台] 后台处理时间到期，操作可能再次挂起；回到 App 后继续")
                 self.scheduleProcessingTask()
+                self.onAssertionExpiration?()
                 task.setTaskCompleted(success: false)
             }
         }
         Task { @MainActor [weak self] in
-            while let self, self.hasActiveOperation, !finished {
+            guard let self else { return }
+            // App may have been killed: no in-process operation survives, so
+            // give the checkpoint owner a chance to resume durable work.
+            if !self.hasActiveOperation {
+                let resumed = await self.onProcessingWake?() ?? false
+                if resumed {
+                    self.onLog?("[后台] 系统后台处理时间已到，已从检查点续导演示视频")
+                }
+            }
+            if self.hasActiveOperation {
+                let names = self.activeOperations.sorted().joined(separator: "、")
+                self.onLog?("[后台] 系统后台处理时间已到，继续推进：\(names)")
+            }
+            while self.hasActiveOperation, !finished {
                 try? await Task.sleep(nanoseconds: 500_000_000)
             }
-            guard let self, !finished else { return }
+            guard !finished else { return }
             finished = true
             self.isProcessingTaskActive = false
             task.setTaskCompleted(success: true)
         }
     }
+
     #endif
 
     // MARK: - Local notifications
@@ -217,5 +238,105 @@ final class BackgroundContinuationManager {
             content: content,
             trigger: UNTimeIntervalNotificationTrigger(timeInterval: 0.5, repeats: false))
         UNUserNotificationCenter.current().add(request, withCompletionHandler: nil)
+    }
+}
+
+/// iOS 26 `BGContinuedProcessingTask` enhancement (build72).
+///
+/// Only user-started, pausable work (demo-video export) is submitted here;
+/// firmware flashing never depends on it, so the system cancel button can
+/// never abort a dashboard write. Strategy is `.fail`: if the system cannot
+/// start immediately the caller falls back to the checkpoint pipeline
+/// (beginBackgroundTask + BGProcessingTask) in the same tap. No GPU
+/// entitlement is requested, so adhoc/self-signed packages keep working;
+/// identifiers use the declared `com.mios.flasher.continued.*` wildcard
+/// with a unique suffix per job (registering the same identifier twice in
+/// one process is fatal). On iOS < 26 every entry point is a no-op.
+@MainActor
+final class ContinuedProcessingCoordinator {
+    static let shared = ContinuedProcessingCoordinator()
+
+    private var activeId: String?
+    private var finishers: [String: (Bool) -> Void] = [:]
+    private var progressUpdaters: [String: (Int, Int, String) -> Void] = [:]
+
+    private init() {}
+
+    var isActive: Bool { activeId != nil }
+
+    /// Submit a continued-processing task. Returns true when submitted; the
+    /// work must start inside `onStart` (the system handler), not before.
+    /// Returns false on iOS < 26 or any register/submit failure, in which
+    /// case the caller runs the fallback path immediately.
+    func start(title: String,
+               subtitle: String,
+               onStart: @escaping () -> Void,
+               onExpire: @escaping () -> Void) -> Bool {
+        #if canImport(BackgroundTasks)
+        guard #available(iOS 26.0, *) else { return false }
+        let suffix = UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased()
+        let identifier = "com.mios.flasher.continued.\(suffix)"
+        let registered = BGTaskScheduler.shared.register(
+            forTaskWithIdentifier: identifier, using: .main
+        ) { [weak self] task in
+            guard let continued = task as? BGContinuedProcessingTask else {
+                task.setTaskCompleted(success: false)
+                return
+            }
+            MainActor.assumeIsolated {
+                guard let self else {
+                    continued.setTaskCompleted(success: false)
+                    return
+                }
+                self.activeId = identifier
+                var completed = false
+                self.finishers[identifier] = { success in
+                    guard !completed else { return }
+                    completed = true
+                    continued.setTaskCompleted(success: success)
+                }
+                self.progressUpdaters[identifier] = { done, total, stage in
+                    continued.progress.totalUnitCount = Int64(max(1, total))
+                    continued.progress.completedUnitCount = Int64(min(max(0, done), max(1, total)))
+                    continued.updateTitle(title, subtitle: stage)
+                }
+                continued.progress.totalUnitCount = 100
+                continued.progress.completedUnitCount = 0
+                continued.expirationHandler = { [weak self] in
+                    Task { @MainActor in
+                        onExpire()
+                        self?.finish(success: false)
+                    }
+                }
+                onStart()
+            }
+        }
+        guard registered else { return false }
+        let request = BGContinuedProcessingTaskRequest(
+            identifier: identifier, title: title, subtitle: subtitle)
+        request.strategy = .fail
+        do {
+            try BGTaskScheduler.shared.submit(request)
+            return true
+        } catch {
+            return false
+        }
+        #else
+        return false
+        #endif
+    }
+
+    func updateProgress(completed: Int, total: Int, stage: String) {
+        guard let activeId, let updater = progressUpdaters[activeId] else { return }
+        updater(completed, total, stage)
+    }
+
+    /// Complete the active task exactly once; safe to call repeatedly.
+    func finish(success: Bool) {
+        guard let activeId else { return }
+        self.activeId = nil
+        let finisher = finishers.removeValue(forKey: activeId)
+        progressUpdaters.removeValue(forKey: activeId)
+        finisher?(success)
     }
 }

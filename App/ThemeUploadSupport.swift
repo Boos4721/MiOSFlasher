@@ -46,7 +46,7 @@ extension AppModel {
         startThemeOneTap(source: .file(entry))
     }
 
-    private func startThemeOneTap(source: ThemeUploadSource) {
+    func startThemeOneTap(source: ThemeUploadSource) {
         if let reason = oneTapBlockedReason {
             themeFailed = true
             themeProgress = 0
@@ -95,14 +95,18 @@ extension AppModel {
                 self.importedThemePath = entry.path
             }
             self.log("一键启用开始: \(loaded.info.displayLabel) | \(loaded.info.size) B | CRC \(loaded.info.crcLabel)")
+            self.beginThemeJournal(kind: .themeOneTap, loaded: loaded, host: host)
             let data = loaded.data
             let outcome = await Task.detached(priority: .userInitiated) { () -> (ThemeOneTapOutcome, MthClient.Catalog?) in
                 do {
                     let package = try NtmPackage.validate(data)
                     let client = try self.makeThemeClient(host: host)
                     defer { client.close() }
+                    if let baseline = try? client.catalog() {
+                        self.updateJournalBaseline(catalog: baseline)
+                    }
                     let throttle = ProgressThrottle()
-                    return client.enableOneTap(package: package, data: data) { offset, total, message in
+                    return client.enableOneTap(package: package, data: data, progress: { offset, total, message in
                         let percent = total > 0 ? offset * 100 / total : 0
                         let isStageMessage = !message.hasPrefix("已上传")
                         guard throttle.shouldEmit(percent: percent, force: isStageMessage) else { return }
@@ -111,7 +115,9 @@ extension AppModel {
                             self.themeProgress = total > 0 ? Double(offset) / Double(total) : 0
                             self.themeStage = message
                         }
-                    }
+                    }, eventHandler: { event in
+                        self.handleThemeUploadEvent(event)
+                    })
                 } catch {
                     return (.failure(step: .upload, reason: FriendlyError.message(for: error, context: "上传主题")), nil)
                 }
@@ -127,6 +133,7 @@ extension AppModel {
                 self.themeFailed = false
                 self.themeStage = "一键启用成功: \(label) -> 槽位 #\(slot)"
                 self.log("一键启用成功: \(label) -> 槽位 #\(slot)")
+                self.finishJournalSuccess()
                 self.finishFlashGuardSuccess(.themeUpload, detail: "\(label) -> 槽位 #\(slot)")
             case .uploadedButUnverified(let slot, let reason):
                 self.themeFailed = true
@@ -134,12 +141,15 @@ extension AppModel {
                 self.themeStage = reason
                 let slotText = slot.map { "#\($0)" } ?? "未知"
                 self.log("[WARN] 主题已上传但未确认启用 (槽位 \(slotText)): \(reason)")
+                self.finishJournalFailure(reason)
                 self.finishFlashGuardFailure(.themeUpload, reason: reason)
+                self.reconcileOperationRecoveryIfNeeded()
             case .failure(let step, let reason):
                 self.themeFailed = true
                 self.themeProgress = 0
                 self.themeStage = "一键启用失败[\(step.title)]: \(reason)"
                 self.log("[ERR] 一键启用失败[\(step.title)]: \(reason)")
+                self.finishJournalFailure(reason)
                 self.finishFlashGuardFailure(.themeUpload, reason: reason)
             }
         }
@@ -227,14 +237,18 @@ extension AppModel {
                 self.importedThemePath = entry.path
             }
             self.log("主题包校验通过: \(loaded.info.displayLabel) | \(loaded.info.size) B | CRC \(loaded.info.crcLabel)")
+            self.beginThemeJournal(kind: .themeUpload, loaded: loaded, host: host)
             let data = loaded.data
             let label = loaded.label
             let outcome = await Task.detached(priority: .userInitiated) { () -> ThemeUploadOutcome in
                 do {
                     let package = try NtmPackage.validate(data)
                     let client = try self.makeThemeClient(host: host)
+                    if let baseline = try? client.catalog() {
+                        self.updateJournalBaseline(catalog: baseline)
+                    }
                     let throttle = ProgressThrottle()
-                    let slot = try client.upload(package, data: data, autoActivate: true) { offset, total, message in
+                    let slot = try client.upload(package, data: data, autoActivate: true, progress: { offset, total, message in
                         let percent = total > 0 ? offset * 100 / total : 0
                         let isStageMessage = !message.hasPrefix("已上传")
                         guard throttle.shouldEmit(percent: percent, force: isStageMessage) else { return }
@@ -243,7 +257,10 @@ extension AppModel {
                             self.themeProgress = total > 0 ? Double(offset) / Double(total) : 0
                             self.themeStage = "\(message)"
                         }
-                    }
+                        self.updateJournalProgress(offset: offset, total: total)
+                    }, eventHandler: { event in
+                        self.handleThemeUploadEvent(event)
+                    })
                     let catalog = try client.catalog()
                     client.close()
                     let matched = catalog.slots.contains { $0.used && $0.slot == slot && $0.crc32 == package.fullCrc32 }
@@ -259,6 +276,7 @@ extension AppModel {
                 self.themeProgress = 0
                 self.themeStage = "主题上传失败: \(error)"
                 self.log("[ERR] 主题上传失败: \(error)")
+                self.finishJournalFailure(error)
                 self.finishFlashGuardFailure(.themeUpload, reason: error)
             } else if let catalog = outcome.catalog {
                 self.themeProgress = 1
@@ -266,12 +284,15 @@ extension AppModel {
                 if catalog.activeSlot != outcome.slot || !outcome.matched {
                     self.themeFailed = true
                     self.themeStage = "主题已上传，但还没确认启用成功：请刷新目录查看当前主题，必要时手动切换"
+                    self.finishJournalFailure("主题已上传，但还没确认启用成功")
                     self.finishFlashGuardFailure(.themeUpload,
                                                  reason: "主题已上传，但还没确认启用成功：请刷新目录查看当前主题，必要时手动切换")
+                    self.reconcileOperationRecoveryIfNeeded()
                 } else {
                     self.themeFailed = false
                     self.themeStage = "主题切换成功: \(outcome.label) -> 槽位 #\(outcome.slot)"
                     self.log("主题上传完成: \(outcome.label) -> 槽位 #\(outcome.slot)")
+                    self.finishJournalSuccess()
                     self.finishFlashGuardSuccess(.themeUpload, detail: "\(outcome.label) -> 槽位 #\(outcome.slot)")
                 }
             }

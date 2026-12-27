@@ -89,13 +89,15 @@ public extension MthClient {
     /// 一键启用：可选先切回内置槽位 -> 上传（不自动激活）-> 明确激活新槽位 -> 刷新目录并确认。
     func enableOneTap(package: NtmPackage,
                       data: [UInt8],
-                      progress: ProgressHandler? = nil) -> (outcome: ThemeOneTapOutcome, catalog: Catalog?) {
+                      progress: ProgressHandler? = nil,
+                      eventHandler: UploadEventHandler? = nil) -> (outcome: ThemeOneTapOutcome, catalog: Catalog?) {
         var uploadSucceeded = false
         var uploadedSlot: Int?
 
         do {
             let initial = try catalog()
             if initial.activeSlot != MthClient.builtinSlot {
+                eventHandler?(.switchingToBuiltin)
                 progress?(0, package.totalBytes, "① 切换回内置主题 (槽位 #\(MthClient.builtinSlot))...")
                 _ = try select(slot: MthClient.builtinSlot,
                                expectedSeq: initial.seq,
@@ -114,7 +116,7 @@ public extension MthClient {
 
         do {
             progress?(0, package.totalBytes, "② 上传主题包...")
-            let slot = try upload(package, data: data, autoActivate: false, progress: progress)
+            let slot = try upload(package, data: data, autoActivate: false, progress: progress, eventHandler: eventHandler)
             uploadedSlot = slot
             uploadSucceeded = true
         } catch let outcomeError as MthCommitOutcomeError {
@@ -161,6 +163,7 @@ public extension MthClient {
         }
 
         do {
+            eventHandler?(.activating(slot: slot))
             progress?(package.totalBytes, package.totalBytes, "③ 激活新上传的槽位 #\(slot)...")
             _ = try selectWithRecovery(slot: slot, expectedCrc: slotInfo.crc32)
         } catch {
@@ -174,6 +177,7 @@ public extension MthClient {
         }
 
         // 阶段 4：刷新目录并确认激活槽位与 CRC。
+        eventHandler?(.verifying)
         progress?(package.totalBytes, package.totalBytes, "④ 刷新目录并确认激活状态...")
         let finalCatalog: Catalog
         do {

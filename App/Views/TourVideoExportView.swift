@@ -48,7 +48,10 @@ struct TourVideoExportView: View {
                 VStack(alignment: .leading, spacing: 12) {
                     header
                     if !exporter.isExporting, exporter.outputURL == nil,
-                       let interrupted = exporter.interruptedCheckpoint {
+                       let checkpoint = exporter.checkpointSummary {
+                        checkpointCard(checkpoint)
+                    } else if !exporter.isExporting, exporter.outputURL == nil,
+                              let interrupted = exporter.interruptedCheckpoint {
                         MessageBanner(tone: .warning, message: interrupted, title: "上次导出被中断")
                     }
                     if exporter.isExporting, let progress = exporter.progress {
@@ -61,7 +64,8 @@ struct TourVideoExportView: View {
                         optionsCard
                     }
                     if !exporter.isExporting && exporter.outputURL == nil {
-                        AppButton(title: "开始导出", icon: "square.and.arrow.up.on.square",
+                        AppButton(title: exporter.checkpointSummary == nil ? "开始导出" : "放弃断点并重新导出",
+                                  icon: "square.and.arrow.up.on.square",
                                   tone: .accent, filled: true) {
                             exporter.export(themeData: themeData,
                                             themeTitle: themeName,
@@ -109,6 +113,22 @@ struct TourVideoExportView: View {
                 }
             }
             #endif
+        }
+    }
+
+    private func checkpointCard(_ checkpoint: TourExportCheckpoint) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            MessageBanner(
+                tone: .warning,
+                message: "上次演示视频导出（\(checkpoint.themeTitle)）已完成 \(checkpoint.completedFrames)/\(checkpoint.totalFrames) 帧并保存检查点（占用约 \(String(format: "%.1f", Double(exporter.checkpointDiskBytes) / 1_048_576)) MB）。可从断点续导，不用从头来；切后台/锁屏会尽量继续，被系统暂停后回到这里续导。",
+                title: exporter.isCheckpointPaused ? "导出已暂停，可续导" : "上次导出被中断，可续导")
+            AppButton(title: "从断点续导（\(checkpoint.completedFrames)/\(checkpoint.totalFrames) 帧）",
+                      icon: "play.circle.fill", tone: .accent, filled: true) {
+                exporter.resumeCheckpoint()
+            }
+            AppButton(title: "删除检查点", icon: "trash", tone: .danger) {
+                exporter.deleteCheckpoint()
+            }
         }
     }
 
@@ -165,7 +185,7 @@ struct TourVideoExportView: View {
                 }
             }
             .accessibilityIdentifier("tour-export-plan-summary")
-            Text("导出在本地离线完成，不会连接车辆或网络；可切后台/锁屏继续导出，灵动岛看进度、完成发通知。系统后台宽限到期可能暂停，回到 App 自动继续同一进度；保持充电可提高后台完成概率。")
+            Text("导出在本地离线完成，不会连接车辆或网络；原生管线分段落盘，可切后台/锁屏继续，灵动岛看进度、完成发通知。系统后台时间到期会暂停并保留检查点，回到 App 从断点续导；保持充电可提高后台完成概率。")
                 .font(.caption2)
                 .foregroundColor(Palette.muted)
                 .fixedSize(horizontal: false, vertical: true)

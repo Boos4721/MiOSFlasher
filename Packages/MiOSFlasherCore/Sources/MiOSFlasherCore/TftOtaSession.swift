@@ -28,6 +28,18 @@ public final class TftOtaSession {
         }
     }
 
+    /// Structured write-ahead events for operation journaling (build72).
+    /// `beginSent` / `crcSent` / `resetSent` fire before the command is
+    /// written; `beginAcknowledged` carries the dashboard resume index.
+    public enum Event: Equatable, Sendable {
+        case beginSent
+        case beginAcknowledged(resumeIndex: Int, totalPackets: Int)
+        case transferring(packetIndex: Int, totalPackets: Int)
+        case crcSent
+        case resetSent
+    }
+    public typealias EventHandler = (Event) -> Void
+
     public static let chunkSize = 128
     private let link: OtaLink
     private let firmware: [UInt8]
@@ -47,13 +59,15 @@ public final class TftOtaSession {
     @discardableResult
     public func run(stage: @escaping (String) -> Void,
                     progress: @escaping (Progress) -> Void,
-                    isCancelled: () -> Bool = { false }) throws -> Bool {
+                    isCancelled: () -> Bool = { false },
+                    eventHandler: EventHandler? = nil) throws -> Bool {
         let runStart = Date()
         let md5 = packageInfo.md5
         var beginPayload = LE.u32(firmware.count)
         beginPayload.append(contentsOf: md5)
 
         stage(String(format: "TCP 已连接，发送 BEGIN (size=%d B, MD5=%@...)", firmware.count, Hex.encode(Array(md5[0..<6]))))
+        eventHandler?(.beginSent)
         try link.write(try NinebotFrame.buildIap(dst: NinebotFrame.boardTft, cmd: NinebotFrame.IapCmd.begin.rawValue, index: 0, payload: beginPayload))
         try link.flush()
 
@@ -75,6 +89,7 @@ public final class TftOtaSession {
         guard packetIndex >= 0 && packetIndex <= totalPackets else {
             throw NinebotError.rejected("TFT 断点索引异常: \(resumeIndex)/\(totalPackets)")
         }
+        eventHandler?(.beginAcknowledged(resumeIndex: resumeIndex, totalPackets: totalPackets))
         stage(String(format: "BEGIN 握手成功 (batchAck=%d, resume=%d, 共 %d 包)，开始高速传输...",
                      responsePackCount, resumeIndex, totalPackets))
 
@@ -159,6 +174,7 @@ public final class TftOtaSession {
                 let elapsed = Swift.max(0.1, now.timeIntervalSince(rateStartTime))
                 let deltaBytes = Swift.max(0, packetIndex - rateStartIndex) * TftOtaSession.chunkSize
                 let sentBytes = Swift.max(0, packetIndex - startIndex) * TftOtaSession.chunkSize
+                eventHandler?(.transferring(packetIndex: packetIndex, totalPackets: totalPackets))
                 progress(Progress(percent: percent,
                                   packetIndex: packetIndex,
                                   totalPackets: totalPackets,
@@ -174,6 +190,7 @@ public final class TftOtaSession {
         let crc = NinebotFrame.iapCrc(firmware)
         stage(String(format: "%.2f MB 传输完成，正在等待车机校验 MD5 与 CRC (0x%08X)...",
                      Double(firmware.count) / 1_048_576.0, crc))
+        eventHandler?(.crcSent)
         try link.write(try NinebotFrame.buildIap(dst: NinebotFrame.boardTft,
                                                  cmd: NinebotFrame.IapCmd.crc.rawValue,
                                                  index: 0,
@@ -183,6 +200,7 @@ public final class TftOtaSession {
         try requireStatusZero(crcAck, stage: "TFT Wi-Fi CRC")
 
         stage("MD5 与 CRC 双校验通过！正在发送 RESET 指令重启进入 OTA 刷写界面...")
+        eventHandler?(.resetSent)
         try link.write(try NinebotFrame.buildIap(dst: NinebotFrame.boardTft,
                                                  cmd: NinebotFrame.IapCmd.reset.rawValue,
                                                  index: 0,

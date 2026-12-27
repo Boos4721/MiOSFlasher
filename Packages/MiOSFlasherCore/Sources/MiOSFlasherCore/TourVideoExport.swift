@@ -169,11 +169,17 @@ public struct TourExportProgress: Equatable, Sendable {
     public private(set) var isCancelled: Bool
     public private(set) var isFinished: Bool
 
-    public init(plan: TourVideoPlan) {
+    public init(plan: TourVideoPlan, completedFrames: Int = 0) {
         self.plan = plan
-        self.completedFrames = 0
+        self.completedFrames = min(max(0, completedFrames), plan.frameCount)
         self.isCancelled = false
-        self.isFinished = false
+        self.isFinished = self.completedFrames >= plan.frameCount
+    }
+
+    public mutating func setCompletedFrames(_ frames: Int) {
+        guard !isCancelled else { return }
+        completedFrames = min(max(0, frames), plan.frameCount)
+        isFinished = completedFrames >= plan.frameCount
     }
 
     public var fraction: Double {

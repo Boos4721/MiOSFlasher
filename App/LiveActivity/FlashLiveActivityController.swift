@@ -25,6 +25,18 @@ final class FlashLiveActivityController {
 
     var isRunning: Bool { currentTitle != nil }
 
+    /// End activities left behind by a killed process so the island does
+    /// not show a zombie operation forever (build72). Finite staleDate on
+    /// every update is the second line of defence.
+    func cleanupStaleActivities() {
+        #if canImport(ActivityKit)
+        guard #available(iOS 16.2, *), currentTitle == nil else { return }
+        for stale in Activity<FlashActivityAttributes>.activities {
+            Task { await stale.end(nil, dismissalPolicy: .immediate) }
+        }
+        #endif
+    }
+
     // MARK: - Lifecycle
 
     func start(operation: FlashGuard.Operation, stage: String, progress: Double, detail: String) {
@@ -94,7 +106,7 @@ final class FlashLiveActivityController {
             progress: snapshot.progress, detail: snapshot.detail,
             finished: false, failed: false)
         do {
-            let content = ActivityContent(state: state, staleDate: nil)
+            let content = ActivityContent(state: state, staleDate: Date().addingTimeInterval(90))
             activity = try Activity.request(attributes: attributes, content: content)
             onLog?("[灵动岛] Live Activity 已启动: \(snapshot.title)（进度显示在灵动岛/锁屏）")
         } catch {
@@ -118,7 +130,7 @@ final class FlashLiveActivityController {
             progress: snapshot.progress, detail: snapshot.detail,
             finished: snapshot.finished, failed: snapshot.failed)
         Task {
-            await activity.update(ActivityContent(state: state, staleDate: nil))
+            await activity.update(ActivityContent(state: state, staleDate: Date().addingTimeInterval(90)))
         }
         #endif
     }
@@ -133,7 +145,7 @@ final class FlashLiveActivityController {
             progress: snapshot.progress, detail: snapshot.detail,
             finished: snapshot.finished, failed: snapshot.failed)
         Task {
-            await activity.end(ActivityContent(state: state, staleDate: nil),
+            await activity.end(ActivityContent(state: state, staleDate: Date().addingTimeInterval(30)),
                                dismissalPolicy: .after(Date().addingTimeInterval(30)))
         }
         #endif

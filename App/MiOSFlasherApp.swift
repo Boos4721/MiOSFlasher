@@ -8,6 +8,16 @@ final class MiOSFlasherAppDelegate: NSObject, UIApplicationDelegate {
         didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil
     ) -> Bool {
         BackgroundContinuationManager.shared.registerProcessingTask()
+        // Killed-process recovery wiring (build72): a BGProcessingTask wake
+        // resumes the demo-video checkpoint; assertion expiry pauses it at
+        // the next batch. Upload/flash never auto-write from here.
+        BackgroundContinuationManager.shared.onProcessingWake = {
+            await TourVideoExporter.shared.resumeCheckpointForBackgroundWake()
+        }
+        BackgroundContinuationManager.shared.onAssertionExpiration = {
+            TourVideoExporter.shared.requestPauseAtCheckpoint()
+        }
+        FlashLiveActivityController.shared.cleanupStaleActivities()
         return true
     }
 }

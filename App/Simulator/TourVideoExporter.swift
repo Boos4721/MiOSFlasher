@@ -10,8 +10,15 @@ final class TourVideoExporter: ObservableObject {
     /// 重新打开面板看到同一进度/结果，完成时发本地通知。
     static let shared = TourVideoExporter()
 
-    /// 上次导出被系统回收/杀进程中断的留痕（启动时从检查点读出，面板提示重新导出）。
+    /// 上次导出被系统回收/杀进程中断的留痕（旧 WK 管线回退时使用）。
     @Published private(set) var interruptedCheckpoint: String?
+    /// Native checkpoint available for resume (build72).
+    @Published private(set) var checkpointSummary: TourExportCheckpoint?
+    @Published private(set) var checkpointDiskBytes = 0
+    @Published private(set) var isCheckpointPaused = false
+    var pauseRequested = false
+    var usingNativePipeline = false
+    var sessionStartFrames = 0
     private static let checkpointKey = "mios.tourExport.checkpoint"
     private var checkpointTitle: String?
     private var checkpointTotalFrames = 0
@@ -41,6 +48,33 @@ final class TourVideoExporter: ObservableObject {
         if let saved = UserDefaults.standard.string(forKey: Self.checkpointKey), !saved.isEmpty {
             interruptedCheckpoint = saved
         }
+        refreshCheckpointSummary()
+    }
+
+    func refreshCheckpointSummary() {
+        if let loaded = TourExportCheckpointStore.loadLatest() {
+            checkpointSummary = loaded.checkpoint
+            checkpointDiskBytes = TourExportCheckpointStore.diskBytes(in: loaded.directory)
+            interruptedCheckpoint = nil
+        } else {
+            checkpointSummary = nil
+            checkpointDiskBytes = 0
+        }
+    }
+
+    func deleteCheckpoint() {
+        guard !isExporting else { return }
+        TourExportCheckpointStore.deleteAll()
+        checkpointSummary = nil
+        checkpointDiskBytes = 0
+        isCheckpointPaused = false
+        clearCheckpoint()
+    }
+
+    /// Pause native export at the next batch, keeping committed segments.
+    func requestPauseAtCheckpoint() {
+        guard isExporting, usingNativePipeline else { return }
+        pauseRequested = true
     }
 
     private func saveCheckpoint(completed: Int) {
@@ -66,10 +100,14 @@ final class TourVideoExporter: ObservableObject {
 
     func cancel() {
         cancelled = true
+        pauseRequested = false
         progress?.cancel()
     }
 
-    /// Export the scripted preview tour from the already-loaded theme data.`fps` 贯穿全程：VM 固定步长 dt = 1/fps，AVAssetWrite…
+    /// Export the scripted preview tour. Native segmented pipeline is the
+    /// primary path (background-capable, checkpointed); the WKWebView path
+    /// below is only a fallback when native rendering fails before the
+    /// first segment commits. `fps`贯穿全程：dt = 1/fps。
     func export(themeData: Data,
                 themeTitle: String,
                 includeCaptions: Bool,
@@ -79,12 +117,60 @@ final class TourVideoExporter: ObservableObject {
                 baseState: ThemeSimulatorState? = nil,
                 presetName: String? = nil) {
         guard !isExporting else { return }
+        // Starting a new export explicitly discards any old checkpoint.
+        TourExportCheckpointStore.deleteAll()
+        checkpointSummary = nil
+        checkpointDiskBytes = 0
+        beginExportSession(title: themeTitle, presetName: presetName)
+        runWithContinuedTask(subtitle: themeTitle) { [weak self] in
+            guard let self else { return false }
+            return await self.runNativeExport(themeData: themeData,
+                                              themeTitle: themeTitle,
+                                              includeCaptions: includeCaptions,
+                                              fps: fps,
+                                              startAtScene: startAtScene,
+                                              maxFrames: maxFrames,
+                                              baseState: baseState,
+                                              presetName: presetName)
+        }
+    }
+
+    /// Resume the on-disk checkpoint from the export panel (user action, so
+    /// iOS 26 continued processing may take it over).
+    func resumeCheckpoint() {
+        guard !isExporting, checkpointSummary != nil else { return }
+        beginExportSession(title: checkpointSummary?.themeTitle ?? "演示视频",
+                           presetName: checkpointSummary?.presetName)
+        runWithContinuedTask(subtitle: checkpointSummary?.themeTitle ?? "演示视频") { [weak self] in
+            guard let self else { return false }
+            return await self.runNativeResume()
+        }
+    }
+
+    /// BGProcessingTask wake after the process was killed: resume the
+    /// checkpoint without a continued-processing submission (that API
+    /// requires a foreground user action). Returns true if work started.
+    func resumeCheckpointForBackgroundWake() async -> Bool {
+        refreshCheckpointSummary()
+        guard !isExporting, checkpointSummary != nil else { return false }
+        beginExportSession(title: checkpointSummary?.themeTitle ?? "演示视频",
+                           presetName: checkpointSummary?.presetName)
+        Task { @MainActor [weak self] in
+            _ = await self?.runNativeResume()
+        }
+        return true
+    }
+
+    func beginExportSession(title: String, presetName: String?) {
         isExporting = true
+        isCheckpointPaused = false
         interruptedCheckpoint = nil
-        // 前台导出时防自动锁屏；切后台后靠后台断言/BGProcessingTask 继续。
         UIApplication.shared.isIdleTimerDisabled = true
         BackgroundContinuationManager.shared.requestNotificationAuthorizationIfNeeded()
         cancelled = false
+        pauseRequested = false
+        usingNativePipeline = true
+        sessionStartFrames = 0
         framesPerSecond = 0
         estimatedRemainingSeconds = nil
         exportStartedAt = Date()
@@ -92,10 +178,47 @@ final class TourVideoExporter: ObservableObject {
         captionCache = [:]
         FlashLiveActivityController.shared.start(
             title: "导出演示视频", stage: "加载主题", progress: 0,
-            detail: presetName.map { "\(themeTitle) · 预设「\($0)」" } ?? themeTitle)
+            detail: presetName.map { "\(title) · 预设「\($0)」" } ?? title)
         cleanupTempFile()
         outputURL = nil
         errorMessage = nil
+    }
+
+    /// iOS 26 continued processing when available; otherwise (or on any
+    /// submit failure) run immediately on the checkpoint pipeline.
+    func runWithContinuedTask(subtitle: String,
+                              work: @escaping () async -> Bool) {
+        let submitted = ContinuedProcessingCoordinator.shared.start(
+            title: "导出演示视频", subtitle: subtitle,
+            onStart: {
+                Task { @MainActor in
+                    let success = await work()
+                    ContinuedProcessingCoordinator.shared.finish(success: success)
+                }
+            },
+            onExpire: { [weak self] in
+                self?.requestPauseAtCheckpoint()
+            })
+        if !submitted {
+            Task { @MainActor in
+                _ = await work()
+            }
+        }
+    }
+
+    /// Legacy WKWebView pipeline, kept as fallback only.
+    func exportLegacy(themeData: Data,
+                      themeTitle: String,
+                      includeCaptions: Bool,
+                      fps: Int,
+                      startAtScene: PreviewTourScene?,
+                      maxFrames: Int?,
+                      baseState: ThemeSimulatorState?) {
+        usingNativePipeline = false
+        sessionStartFrames = 0
+        exportStartedAt = Date()
+        FlashLiveActivityController.shared.update(
+            stage: "加载主题（兼容管线）", progress: 0, detail: themeTitle)
         let engine = ThemeSimulatorEngine()
         self.engine = engine
         engine.loadTheme(data: themeData, title: themeTitle) { [weak self] ok in
@@ -108,7 +231,6 @@ final class TourVideoExporter: ObservableObject {
                 }
                 let layout = engine.themeInfo?.dockLayout
                     ?? ThemeSimulatorDockProbe.probe(programs: [], flags: 0)
-                // 自定义预设演示：预设决定电量/天气日夜/里程/胎压/音乐等基底，演示脚本仍控制档位/车速/页面时序；无预设时用默认驾驶舱。
                 var base = baseState ?? ThemeSimulatorState.cockpitDefault
                 base.applyDockLayout(layout)
                 let plan = TourVideoPlan(steps: PreviewTour.buildSteps(baseState: base),
@@ -267,7 +389,7 @@ final class TourVideoExporter: ObservableObject {
                 let dashboard: CGImage?
                 if let payload { dashboard = applyDashboardDiff(payload) }
                 else { dashboard = lastDashboard }
-                guard let dashboard, let buffer = makeBuffer(plan: plan, dashboard: dashboard, caption: job.caption) else {
+                guard let dashboard, let buffer = makeBuffer(adaptor: adaptor, dashboard: dashboard, caption: job.caption, includeCaptions: plan.includeCaptions) else {
                     fail("第 \(job.frame) 帧渲染失败"); return
                 }
                 while !(writerInput?.isReadyForMoreMediaData ?? false) {
@@ -290,9 +412,11 @@ final class TourVideoExporter: ObservableObject {
 
     private func updateSpeedAndIsland(plan: TourVideoPlan) {
         guard let progress, let started = exportStartedAt else { return }
-        saveCheckpoint(completed: progress.completedFrames)
+        if !usingNativePipeline {
+            saveCheckpoint(completed: progress.completedFrames)
+        }
         let elapsed = max(0.001, Date().timeIntervalSince(started))
-        framesPerSecond = Double(progress.completedFrames) / elapsed
+        framesPerSecond = Double(max(0, progress.completedFrames - sessionStartFrames)) / elapsed
         let remaining = max(0, plan.frameCount - progress.completedFrames)
         estimatedRemainingSeconds = framesPerSecond > 0 ? Double(remaining) / framesPerSecond : nil
         let eta = estimatedRemainingSeconds.map { "剩余约 \(Int($0.rounded(.up)))秒" } ?? ""
@@ -300,6 +424,9 @@ final class TourVideoExporter: ObservableObject {
             stage: "渲染演示视频 · \(progress.currentSceneTitle)",
             progress: progress.fraction,
             detail: "\(progress.completedFrames)/\(plan.frameCount)帧 \(eta)")
+        ContinuedProcessingCoordinator.shared.updateProgress(
+            completed: progress.completedFrames, total: plan.frameCount,
+            stage: "\(progress.currentSceneTitle) \(progress.completedFrames)/\(plan.frameCount)帧")
     }
 
     /// JS 差分区域 "x,y,w,h,base64png" 应用到持久仪表缓冲。
@@ -330,7 +457,7 @@ final class TourVideoExporter: ObservableObject {
         return lastDashboard
     }
 
-    private func makeBuffer(plan: TourVideoPlan, dashboard: CGImage, caption: String?) -> CVPixelBuffer? {
+    func makeBuffer(adaptor: AVAssetWriterInputPixelBufferAdaptor?, dashboard: CGImage, caption: String?, includeCaptions: Bool) -> CVPixelBuffer? {
         var buffer: CVPixelBuffer?
         if let pool = adaptor?.pixelBufferPool,
            CVPixelBufferPoolCreatePixelBuffer(kCFAllocatorDefault, pool, &buffer) != kCVReturnSuccess {
@@ -357,7 +484,7 @@ final class TourVideoExporter: ObservableObject {
         context.interpolationQuality = .none
         let rect = CGRect(x: 0, y: 0, width: TourVideoPlan.width, height: TourVideoPlan.height)
         context.draw(dashboard, in: rect)
-        if let caption, plan.includeCaptions, let overlay = captionOverlay(caption) {
+        if let caption, includeCaptions, let overlay = captionOverlay(caption) {
             context.draw(overlay, in: rect)
         }
         return pixelBuffer
@@ -411,7 +538,12 @@ final class TourVideoExporter: ObservableObject {
         }
     }
 
-    private func finishCancelled() {
+    func finishCancelled() {
+        TourExportCheckpointStore.deleteAll()
+        checkpointSummary = nil
+        checkpointDiskBytes = 0
+        isCheckpointPaused = false
+        usingNativePipeline = false
         clearCheckpoint()
         restoreIdleTimer()
         writer?.cancelWriting()
@@ -425,7 +557,8 @@ final class TourVideoExporter: ObservableObject {
             success: false, detail: "导出已取消", cancelled: true)
     }
 
-    private func fail(_ message: String) {
+    func fail(_ message: String) {
+        usingNativePipeline = false
         clearCheckpoint()
         restoreIdleTimer()
         BackgroundContinuationManager.shared.deliverNotificationIfBackgrounded(
@@ -457,6 +590,488 @@ final class TourVideoExporter: ObservableObject {
         tempURL = nil
     }
 }
+
+
+// MARK: - Native segmented export (build72)
+
+extension TourVideoExporter {
+    enum NativeExportError: Error {
+        case fallback(String)
+        case paused
+        case cancelled
+        case failed(String)
+    }
+
+    struct NativeContext {
+        var renderer: NativeTourRenderer
+        var checkpoint: TourExportCheckpoint
+        var jobs: [TourExportFrameJob]
+        var plan: TourVideoPlan
+        var directory: URL
+    }
+
+    /// Run work off the main actor without Sendable constraints on the
+    /// renderer / CGImage payloads (they are confined to one queue).
+    func runDetached<T>(_ work: @escaping () throws -> T) async throws -> T {
+        try await withCheckedThrowingContinuation { continuation in
+            DispatchQueue.global(qos: .userInitiated).async {
+                do { continuation.resume(returning: try work()) }
+                catch { continuation.resume(throwing: error) }
+            }
+        }
+    }
+
+    func runNativeExport(themeData: Data,
+                         themeTitle: String,
+                         includeCaptions: Bool,
+                         fps: Int,
+                         startAtScene: PreviewTourScene?,
+                         maxFrames: Int?,
+                         baseState: ThemeSimulatorState?,
+                         presetName: String?) async -> Bool {
+        do {
+            let context = try await prepareNative(themeData: themeData,
+                                                  themeTitle: themeTitle,
+                                                  includeCaptions: includeCaptions,
+                                                  fps: fps,
+                                                  startAtScene: startAtScene,
+                                                  maxFrames: maxFrames,
+                                                  baseState: baseState,
+                                                  presetName: presetName)
+            return await runNativeContext(context, allowFallback: true,
+                                          fallback: { [weak self] in
+                self?.exportLegacy(themeData: themeData, themeTitle: themeTitle,
+                                   includeCaptions: includeCaptions, fps: fps,
+                                   startAtScene: startAtScene, maxFrames: maxFrames,
+                                   baseState: baseState)
+            })
+        } catch NativeExportError.cancelled {
+            finishCancelled()
+            return false
+        } catch {
+            // Native load/prepare failed before any segment: legacy fallback.
+            if cancelled { finishCancelled(); return false }
+            TourExportCheckpointStore.deleteAll()
+            checkpointSummary = nil
+            checkpointDiskBytes = 0
+            exportLegacy(themeData: themeData, themeTitle: themeTitle,
+                         includeCaptions: includeCaptions, fps: fps,
+                         startAtScene: startAtScene, maxFrames: maxFrames,
+                         baseState: baseState)
+            // Legacy path reports its own completion via Live Activity.
+            return true
+        }
+    }
+
+    func runNativeResume() async -> Bool {
+        guard let loaded = TourExportCheckpointStore.loadLatest() else {
+            fail("找不到可续导的检查点，请重新导出")
+            return false
+        }
+        let checkpoint = loaded.checkpoint
+        let plan: TourVideoPlan
+        if !checkpoint.sceneDurations.isEmpty {
+            plan = TourVideoPlan(sceneDurations: checkpoint.sceneDurations,
+                                 sceneTitles: checkpoint.sceneTitles,
+                                 fps: checkpoint.fps,
+                                 includeCaptions: checkpoint.includeCaptions)
+        } else {
+            plan = TourVideoPlan(sceneDurations: [Double(checkpoint.totalFrames) / Double(max(1, checkpoint.fps))],
+                                 sceneTitles: [checkpoint.themeTitle],
+                                 fps: checkpoint.fps,
+                                 includeCaptions: checkpoint.includeCaptions)
+        }
+        progress = TourExportProgress(plan: plan, completedFrames: checkpoint.completedFrames)
+        sessionStartFrames = checkpoint.completedFrames
+        checkpointSummary = checkpoint
+        checkpointDiskBytes = TourExportCheckpointStore.diskBytes(in: loaded.directory)
+        FlashLiveActivityController.shared.update(
+            stage: "从断点续导", progress: progress?.fraction ?? 0,
+            detail: "\(checkpoint.completedFrames)/\(checkpoint.totalFrames)帧")
+        let renderer = NativeTourRenderer()
+        do {
+            _ = try await runDetached {
+                try renderer.load(themeData: loaded.themeData, title: checkpoint.themeTitle)
+            }
+        } catch {
+            finishNativeFailure("续导时主题加载失败：\(error.localizedDescription)。检查点已保留，可重试或删除后重新导出。")
+            return false
+        }
+        let context = NativeContext(renderer: renderer, checkpoint: checkpoint,
+                                    jobs: loaded.jobs, plan: plan,
+                                    directory: loaded.directory)
+        return await runNativeContext(context, allowFallback: false, fallback: {})
+    }
+
+    private func prepareNative(themeData: Data,
+                               themeTitle: String,
+                               includeCaptions: Bool,
+                               fps: Int,
+                               startAtScene: PreviewTourScene?,
+                               maxFrames: Int?,
+                               baseState: ThemeSimulatorState?,
+                               presetName: String?) async throws -> NativeContext {
+        let renderer = NativeTourRenderer()
+        let info = try await runDetached {
+            try renderer.load(themeData: themeData, title: themeTitle)
+        }
+        if cancelled { throw NativeExportError.cancelled }
+        var base = baseState ?? ThemeSimulatorState.cockpitDefault
+        base.applyDockLayout(info.dockLayout)
+        let plan = TourVideoPlan(steps: PreviewTour.buildSteps(baseState: base),
+                                 fps: fps, includeCaptions: includeCaptions)
+        let totalFrames = maxFrames.map { min(plan.frameCount, max(1, $0)) } ?? plan.frameCount
+        var tour = PreviewTour(baseState: base)
+        if let scene = startAtScene { tour.start(at: scene) } else { tour.start() }
+        var jobs: [TourExportFrameJob] = []
+        jobs.reserveCapacity(totalFrames)
+        for frame in 0..<totalFrames {
+            let snapshot = tour.tick(dt: plan.frameInterval)
+                ?? tour.currentState ?? ThemeSimulatorState.cockpitDefault
+            let (telemetry, options) = ThemeSimulatorBridge.encodeState(snapshot)
+            jobs.append(TourExportFrameJob(frame: frame, telemetryJSON: telemetry,
+                                           optionsJSON: options,
+                                           caption: plan.caption(forFrame: frame)))
+        }
+        let checkpoint = TourExportCheckpoint(
+            themeTitle: themeTitle, themeFileName: "theme.ntm",
+            themeByteCount: themeData.count, jobsFileName: "jobs.json",
+            fps: fps, includeCaptions: includeCaptions, presetName: presetName,
+            totalFrames: totalFrames, segmentFrames: max(30, fps * 5),
+            sceneDurations: plan.sceneDurations, sceneTitles: plan.sceneTitles,
+            usedNativePipeline: true)
+        let directory = try TourExportCheckpointStore.create(
+            checkpoint: checkpoint, jobs: jobs, themeData: themeData)
+        progress = TourExportProgress(plan: plan)
+        sessionStartFrames = 0
+        checkpointSummary = checkpoint
+        checkpointDiskBytes = TourExportCheckpointStore.diskBytes(in: directory)
+        return NativeContext(renderer: renderer, checkpoint: checkpoint,
+                             jobs: jobs, plan: plan, directory: directory)
+    }
+
+    private func runNativeContext(_ initial: NativeContext,
+                                  allowFallback: Bool,
+                                  fallback: @escaping () -> Void) async -> Bool {
+        var context = initial
+        do {
+            let output = try await renderSegments(&context)
+            finishNativeSuccess(url: output)
+            return true
+        } catch NativeExportError.cancelled {
+            finishCancelled()
+            return false
+        } catch NativeExportError.paused {
+            finishNativePaused(checkpoint: context.checkpoint, directory: context.directory)
+            return false
+        } catch NativeExportError.fallback(let message) {
+            if allowFallback && context.checkpoint.completedFrames == 0 && !cancelled {
+                TourExportCheckpointStore.deleteAll()
+                checkpointSummary = nil
+                checkpointDiskBytes = 0
+                fallback()
+                return true
+            }
+            finishNativeFailure(message)
+            return false
+        } catch {
+            if cancelled { finishCancelled(); return false }
+            if pauseRequested {
+                finishNativePaused(checkpoint: context.checkpoint, directory: context.directory)
+                return false
+            }
+            finishNativeFailure(FriendlyError.message(for: error, context: "导出演示视频"))
+            return false
+        }
+    }
+
+    private func renderSegments(_ context: inout NativeContext) async throws -> URL {
+        let plan = context.plan
+        let renderer = context.renderer
+        let completed = context.checkpoint.completedFrames
+        do {
+            try await runDetached {
+                try renderer.resetCapture()
+                if completed > 0 {
+                    try renderer.fastForward(
+                        jobs: Array(context.jobs.prefix(completed)),
+                        dt: plan.frameInterval)
+                }
+            }
+        } catch {
+            throw context.checkpoint.completedFrames == 0
+                ? NativeExportError.fallback(error.localizedDescription)
+                : NativeExportError.failed("断点状态恢复失败：\(error.localizedDescription)。检查点已保留。")
+        }
+        while let range = context.checkpoint.nextSegmentRange() {
+            if cancelled { throw NativeExportError.cancelled }
+            if pauseRequested { throw NativeExportError.paused }
+            let segment = try await writeSegment(context: context, range: range)
+            context.checkpoint.commit(segment)
+            do {
+                try TourExportCheckpointStore.save(context.checkpoint, in: context.directory)
+            } catch {
+                throw NativeExportError.failed("检查点保存失败：\(error.localizedDescription)。请确认存储空间充足后从断点续导。")
+            }
+            checkpointSummary = context.checkpoint
+            checkpointDiskBytes = TourExportCheckpointStore.diskBytes(in: context.directory)
+            progress?.setCompletedFrames(context.checkpoint.completedFrames)
+            updateSpeedAndIsland(plan: plan)
+        }
+        FlashLiveActivityController.shared.update(
+            stage: "合并视频分段", progress: 0.99, detail: "正在封装 MP4")
+        ContinuedProcessingCoordinator.shared.updateProgress(
+            completed: context.checkpoint.totalFrames,
+            total: context.checkpoint.totalFrames, stage: "合并视频分段")
+        return try await mergeSegments(context: context)
+    }
+
+    private func writeSegment(context: NativeContext,
+                              range: Range<Int>) async throws -> TourExportCheckpoint.Segment {
+        let plan = context.plan
+        let fileName = TourExportCheckpointStore.segmentFileName(startFrame: range.lowerBound)
+        let finalURL = context.directory.appendingPathComponent(fileName)
+        let partialURL = context.directory.appendingPathComponent(fileName + ".partial.mp4")
+        try? FileManager.default.removeItem(at: partialURL)
+        let writer: AVAssetWriter
+        let input: AVAssetWriterInput
+        let adaptor: AVAssetWriterInputPixelBufferAdaptor
+        do {
+            (writer, input, adaptor) = try makeSegmentWriter(url: partialURL, plan: plan)
+        } catch {
+            throw context.checkpoint.completedFrames == 0
+                ? NativeExportError.fallback(error.localizedDescription)
+                : NativeExportError.failed(error.localizedDescription)
+        }
+        var appended = 0
+        do {
+            var cursor = range.lowerBound
+            while cursor < range.upperBound {
+                if cancelled { throw NativeExportError.cancelled }
+                if pauseRequested { throw NativeExportError.paused }
+                let batchEnd = min(cursor + Self.batchSize, range.upperBound)
+                let batch = Array(context.jobs[cursor..<batchEnd])
+                let renderer = context.renderer
+                let images: [CGImage]
+                do {
+                    images = try await runDetached {
+                        try renderer.renderBatch(jobs: batch, dt: plan.frameInterval)
+                    }
+                } catch {
+                    throw context.checkpoint.completedFrames == 0 && appended == 0
+                        ? NativeExportError.fallback(error.localizedDescription)
+                        : NativeExportError.failed("第 \(cursor) 帧起原生渲染失败：\(error.localizedDescription)。检查点已保留，可从断点续导。")
+                }
+                for (offset, image) in images.enumerated() {
+                    if cancelled { throw NativeExportError.cancelled }
+                    if pauseRequested { throw NativeExportError.paused }
+                    let job = batch[offset]
+                    guard let buffer = makeBuffer(adaptor: adaptor, dashboard: image,
+                                                  caption: job.caption,
+                                                  includeCaptions: plan.includeCaptions) else {
+                        throw NativeExportError.failed("第 \(job.frame) 帧像素缓冲创建失败")
+                    }
+                    while !input.isReadyForMoreMediaData {
+                        if cancelled { throw NativeExportError.cancelled }
+                        if pauseRequested { throw NativeExportError.paused }
+                        if writer.status == .failed || writer.status == .cancelled {
+                            throw NativeExportError.failed(
+                                writer.error.map { FriendlyError.message(for: $0, context: "导出演示视频") }
+                                    ?? "演示视频导出失败：请确认存储空间充足后从断点续导")
+                        }
+                        try? await Task.sleep(nanoseconds: 2_000_000)
+                    }
+                    let localFrame = job.frame - range.lowerBound
+                    let time = CMTime(value: CMTimeValue(localFrame),
+                                      timescale: CMTimeScale(plan.fps))
+                    guard adaptor.append(buffer, withPresentationTime: time) else {
+                        throw NativeExportError.failed(
+                            writer.error.map { FriendlyError.message(for: $0, context: "导出演示视频") }
+                                ?? "演示视频导出失败：请确认存储空间充足后从断点续导")
+                    }
+                    appended += 1
+                }
+                cursor = batchEnd
+                progress?.setCompletedFrames(cursor)
+                updateSpeedAndIsland(plan: plan)
+            }
+        } catch {
+            writer.cancelWriting()
+            try? FileManager.default.removeItem(at: partialURL)
+            throw error
+        }
+        input.markAsFinished()
+        await withCheckedContinuation { continuation in
+            writer.finishWriting { continuation.resume() }
+        }
+        guard writer.status == .completed else {
+            try? FileManager.default.removeItem(at: partialURL)
+            throw NativeExportError.failed(
+                writer.error.map { FriendlyError.message(for: $0, context: "导出演示视频") }
+                    ?? "演示视频分段封装失败：请确认存储空间充足后从断点续导")
+        }
+        try? FileManager.default.removeItem(at: finalURL)
+        do {
+            try FileManager.default.moveItem(at: partialURL, to: finalURL)
+        } catch {
+            throw NativeExportError.failed("分段落盘失败：\(error.localizedDescription)")
+        }
+        let bytes = (try? FileManager.default.attributesOfItem(atPath: finalURL.path)[.size] as? Int) ?? 0
+        return TourExportCheckpoint.Segment(fileName: fileName,
+                                            startFrame: range.lowerBound,
+                                            frameCount: range.count,
+                                            byteCount: bytes)
+    }
+
+    private func makeSegmentWriter(url: URL, plan: TourVideoPlan) throws
+        -> (AVAssetWriter, AVAssetWriterInput, AVAssetWriterInputPixelBufferAdaptor) {
+        let writer = try AVAssetWriter(outputURL: url, fileType: .mp4)
+        let settings: [String: Any] = [
+            AVVideoCodecKey: AVVideoCodecType.h264,
+            AVVideoWidthKey: TourVideoPlan.width,
+            AVVideoHeightKey: TourVideoPlan.height,
+            AVVideoCompressionPropertiesKey: [
+                AVVideoAverageBitRateKey: plan.fps >= 60 ? 5_000_000 : 3_500_000,
+                AVVideoMaxKeyFrameIntervalKey: plan.fps * 2,
+                AVVideoExpectedSourceFrameRateKey: plan.fps,
+                AVVideoAllowFrameReorderingKey: true,
+                AVVideoProfileLevelKey: AVVideoProfileLevelH264HighAutoLevel
+            ]
+        ]
+        let input = AVAssetWriterInput(mediaType: .video, outputSettings: settings)
+        input.expectsMediaDataInRealTime = false
+        let attributes: [String: Any] = [
+            kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
+            kCVPixelBufferWidthKey as String: TourVideoPlan.width,
+            kCVPixelBufferHeightKey as String: TourVideoPlan.height
+        ]
+        let adaptor = AVAssetWriterInputPixelBufferAdaptor(
+            assetWriterInput: input, sourcePixelBufferAttributes: attributes)
+        guard writer.canAdd(input) else {
+            throw NativeExportError.failed("演示视频导出失败：请确认存储空间充足后重新导出")
+        }
+        writer.add(input)
+        guard writer.startWriting() else {
+            throw NativeExportError.failed(
+                writer.error.map { FriendlyError.message(for: $0, context: "导出演示视频") }
+                    ?? "演示视频导出失败：请确认存储空间充足后重新导出")
+        }
+        writer.startSession(atSourceTime: .zero)
+        return (writer, input, adaptor)
+    }
+
+    private func mergeSegments(context: NativeContext) async throws -> URL {
+        let safeTitle = context.checkpoint.themeTitle
+            .replacingOccurrences(of: "/", with: "_")
+            .replacingOccurrences(of: ":", with: "_")
+        let output = FileManager.default.temporaryDirectory
+            .appendingPathComponent("MiOSFlasher-Tour-\(safeTitle)-\(UUID().uuidString).mp4")
+        try? FileManager.default.removeItem(at: output)
+        let segments = context.checkpoint.segments.sorted { $0.startFrame < $1.startFrame }
+        guard !segments.isEmpty else {
+            throw NativeExportError.failed("没有可合并的视频分段")
+        }
+        if segments.count == 1 {
+            try FileManager.default.copyItem(
+                at: context.directory.appendingPathComponent(segments[0].fileName),
+                to: output)
+            tempURL = output
+            return output
+        }
+        let composition = AVMutableComposition()
+        guard let track = composition.addMutableTrack(
+            withMediaType: .video, preferredTrackID: kCMPersistentTrackID_Invalid) else {
+            throw NativeExportError.failed("视频合并轨道创建失败")
+        }
+        var cursor = CMTime.zero
+        for segment in segments {
+            let asset = AVURLAsset(url: context.directory.appendingPathComponent(segment.fileName))
+            let tracks = try await asset.loadTracks(withMediaType: .video)
+            guard let source = tracks.first else {
+                throw NativeExportError.failed("视频分段 \(segment.fileName) 无视频轨道")
+            }
+            let frameDuration = CMTime(value: CMTimeValue(segment.frameCount),
+                                       timescale: CMTimeScale(context.plan.fps))
+            let assetDuration = asset.duration
+            let duration = assetDuration.isValid && assetDuration.seconds > 0
+                ? min(frameDuration, assetDuration) : frameDuration
+            do {
+                try track.insertTimeRange(CMTimeRange(start: .zero, duration: duration),
+                                          of: source, at: cursor)
+            } catch {
+                throw NativeExportError.failed("视频分段合并失败：\(error.localizedDescription)。检查点已保留，可重试续导完成合并。")
+            }
+            cursor = cursor + frameDuration
+        }
+        guard let session = AVAssetExportSession(
+            asset: composition, presetName: AVAssetExportPresetPassthrough) else {
+            throw NativeExportError.failed("视频合并会话创建失败")
+        }
+        session.outputURL = output
+        session.outputFileType = .mp4
+        session.shouldOptimizeForNetworkUse = false
+        await withCheckedContinuation { continuation in
+            session.exportAsynchronously { continuation.resume() }
+        }
+        guard session.status == .completed else {
+            throw NativeExportError.failed(
+                session.error.map { FriendlyError.message(for: $0, context: "合并演示视频") }
+                    ?? "视频分段合并失败。检查点已保留，可重试续导完成合并。")
+        }
+        tempURL = output
+        return output
+    }
+
+    func finishNativeSuccess(url: URL) {
+        outputURL = url
+        isExporting = false
+        isCheckpointPaused = false
+        usingNativePipeline = false
+        TourExportCheckpointStore.deleteAll()
+        checkpointSummary = nil
+        checkpointDiskBytes = 0
+        clearCheckpoint()
+        restoreIdleTimer()
+        BackgroundContinuationManager.shared.deliverNotificationIfBackgrounded(
+            title: "演示视频导出完成",
+            body: "视频已生成，回到 MIOS Flasher 可保存到相册或分享。")
+        FlashLiveActivityController.shared.finish(
+            success: true, detail: url.lastPathComponent)
+    }
+
+    func finishNativePaused(checkpoint: TourExportCheckpoint, directory: URL) {
+        isExporting = false
+        isCheckpointPaused = true
+        usingNativePipeline = false
+        pauseRequested = false
+        checkpointSummary = checkpoint
+        checkpointDiskBytes = TourExportCheckpointStore.diskBytes(in: directory)
+        progress?.setCompletedFrames(checkpoint.completedFrames)
+        restoreIdleTimer()
+        BackgroundContinuationManager.shared.scheduleProcessingTask()
+        BackgroundContinuationManager.shared.deliverNotificationIfBackgrounded(
+            title: "演示视频导出已暂停",
+            body: "已完成 \(checkpoint.completedFrames)/\(checkpoint.totalFrames) 帧并保存检查点。回到 MIOS Flasher 可从断点续导，系统也可能在后台唤醒继续。")
+        FlashLiveActivityController.shared.finish(
+            success: false,
+            detail: "已暂停 \(checkpoint.completedFrames)/\(checkpoint.totalFrames)帧，可续导")
+    }
+
+    func finishNativeFailure(_ message: String) {
+        isExporting = false
+        usingNativePipeline = false
+        refreshCheckpointSummary()
+        let hint = checkpointSummary.map {
+            " 已保留检查点（\($0.completedFrames)/\($0.totalFrames) 帧），可从断点续导。"
+        } ?? ""
+        errorMessage = message + hint
+        restoreIdleTimer()
+        BackgroundContinuationManager.shared.deliverNotificationIfBackgrounded(
+            title: "演示视频导出失败", body: message)
+        FlashLiveActivityController.shared.finish(success: false, detail: message)
+    }
+}
+
 
 #if DEBUG
 /// DEBUG 读回验证：环境变量 `MIOS_TOUR_EXPORT_PROBE=30|60|both` 时，用真实 TourVideoExporter（WKWebView VM 固定步进 + AVAssetWriter）…

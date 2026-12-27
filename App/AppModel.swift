@@ -107,6 +107,12 @@ final class AppModel: ObservableObject {
     // MARK: Operation coordination
     @Published private(set) var operation: OperationState = .idle
 
+    // MARK: Interrupted-operation recovery (build72 journal)
+    @Published var recoveryJournal: OperationJournal?
+    @Published var recoveryDecision: OperationRecoveryDecision?
+    @Published var recoveryMessage: String?
+    @Published var recoveryChecking = false
+
     // MARK: Flash interruption guard (F1)
     /// Active guard state while firmware flash / theme upload is running.
     @Published private(set) var flashGuardActive: FlashGuard.Operation?
@@ -367,6 +373,7 @@ final class AppModel: ObservableObject {
         BackgroundContinuationManager.shared.onLog = { [weak self] message in
             self?.log(message)
         }
+        loadOperationRecoveryOnLaunch()
         log("miosflasher iOS v\(AppModel.appVersion) 初始化完成")
         if AppModel.bundledAssetsManifest == nil {
             log("[WARN] 未找到 assets.json：内置固件/主题视为未内置，请重新生成工程或本地导入")
@@ -598,6 +605,7 @@ final class AppModel: ObservableObject {
     func handleScenePhaseChange(isActive: Bool, isBackground: Bool = false) {
         if isActive {
             BackgroundContinuationManager.shared.noteReturnedToForeground()
+            reconcileOperationRecoveryIfNeeded()
             guard flashGuard.isInBackground else { return }
             let status = flashGuard.noteReturnedToForeground()
             applyGuardSideEffects()
@@ -843,6 +851,7 @@ final class AppModel: ObservableObject {
     private func handleIdentity(_ identity: VehicleIdentity) {
         self.identity = identity
         busy = false
+        reconcileOperationRecoveryIfNeeded()
         rememberVehicle(identity.serial)
         if let saved = keyStore.load(identifier: identity.serial), identity.savedKeyOnVehicle {
             log("检测到本机已保存密钥，尝试自动认证...")
@@ -926,6 +935,7 @@ final class AppModel: ObservableObject {
                 self.log("DIS (0x01) reg 0x1A = 0x\(AppModel.hex4(dis)) (\(NinebotVersion.format(dis)))")
             }
             self.endOperation(.connecting)
+            self.reconcileOperationRecoveryIfNeeded()
             if self.pendingPostFlashVerify {
                 self.evaluatePostFlashVerify()
             }
@@ -1622,6 +1632,10 @@ final class AppModel: ObservableObject {
             self.log(validated.info.isForced
                 ? "强制刷入准备完成: \(validated.label) | \(validated.inspection.totalBytes) B | MD5 \(Hex.encode(Array(validated.info.md5[0..<6])))"
                 : "固件校验通过: \(validated.label) | \(validated.inspection.versionLabel) | \(validated.inspection.totalBytes) B | MD5 \(Hex.encode(Array(validated.info.md5[0..<6])))")
+            // Write-ahead journal before the first dashboard command; it
+            // never bypasses the guard/confirmations above.
+            self.beginFirmwareJournal(validated: validated, choice: choice,
+                                      host: host, port: port)
             self.flashStage = "状态: 正在连接车机 \(host):\(port) ..."
 
             let outcome = await Task.detached(priority: .userInitiated) { () -> FlashOutcome in
@@ -1644,7 +1658,9 @@ final class AppModel: ObservableObject {
                             let retransmitTag = progress.isRetransmitting ? " | 重传中" : ""
                             self.flashStats = "进度: \(progress.percent)% (\(progress.packetIndex)/\(progress.totalPackets)) | 速率: \(speed) KB/s | 剩余: \(String(format: "%.1f", rate)) s\(retransmitTag)"
                         }
-                    }, isCancelled: { token.isCancelled })
+                    }, isCancelled: { token.isCancelled }, eventHandler: { event in
+                        self.handleFirmwareEvent(event)
+                    })
                     link.close()
                     return FlashOutcome(label: validated.label, error: nil)
                 } catch {
@@ -1660,11 +1676,14 @@ final class AppModel: ObservableObject {
                 self.flashProgress = 1
                 self.flashStage = "状态: 刷机指令完成，等待仪表写入并重启（30-60 秒）"
                 self.log("刷机完成: \(label)")
+                self.finishJournalSuccess()
                 self.finishFlashGuardSuccess(.firmwareFlash, detail: label)
                 self.startPostFlashCooldown()
                 self.pipelineHandleFlashSuccess()
             } else {
+                self.finishJournalFailure(outcome.error ?? "未知错误")
                 self.finishFlashFailure(outcome.error ?? "未知错误")
+                self.reconcileOperationRecoveryIfNeeded()
             }
         }
     }

@@ -97,6 +97,20 @@ public final class MthClient {
 
     public typealias ProgressHandler = (_ offset: Int, _ total: Int, _ message: String) -> Void
 
+    /// Structured write-ahead events for operation journaling (build72).
+    /// Events fire *before* the matching dashboard command is sent, except
+    /// `beginAssigned` / `committed`, which report the dashboard's answer.
+    public enum UploadEvent: Equatable, Sendable {
+        case switchingToBuiltin
+        case uploading
+        case beginAssigned(slot: Int)
+        case committing(slot: Int)
+        case committed(slot: Int)
+        case activating(slot: Int)
+        case verifying
+    }
+    public typealias UploadEventHandler = (UploadEvent) -> Void
+
     private var channel: RpcChannel
     private var reqSeq: UInt32
 
@@ -264,7 +278,8 @@ public final class MthClient {
     public func upload(_ package: NtmPackage,
                        data: [UInt8],
                        autoActivate: Bool,
-                       progress: ProgressHandler? = nil) throws -> Int {
+                       progress: ProgressHandler? = nil,
+                       eventHandler: UploadEventHandler? = nil) throws -> Int {
         let helloInfo = try hello()
         guard helloInfo.abiVersion == 1 else {
             throw NinebotError.transport("车机 NTM ABI 版本不兼容: \(helloInfo.abiVersion)")
@@ -283,6 +298,7 @@ public final class MthClient {
             var crcRetries = 0
 
             func begin() throws -> Int {
+                eventHandler?(.uploading)
                 let response = try rpc(.begin,
                                        slot: autoActivate ? 1 : 0,
                                        offset: 0,
@@ -293,6 +309,7 @@ public final class MthClient {
                 guard assigned >= 0 && assigned < MthClient.maxSlots else {
                     throw NinebotError.transport("车机分配槽位异常: slot=\(assigned)")
                 }
+                eventHandler?(.beginAssigned(slot: assigned))
                 return assigned
             }
 
@@ -351,6 +368,7 @@ public final class MthClient {
                 }
 
                 progress?(package.totalBytes, package.totalBytes, "写入 Flash 并执行整包 CRC32 校验...")
+                eventHandler?(.committing(slot: slot))
                 _ = try? hello()
                 let commitResponse: [UInt8]
                 do {
@@ -372,6 +390,7 @@ public final class MthClient {
                     // 链路在 COMMIT 期间断开：槽位可能已写入 Flash，不能再发 ABORT。
                     switch recoverCommit(slot: slot, package: package, autoActivate: autoActivate, progress: progress) {
                     case .written:
+                        eventHandler?(.committed(slot: slot))
                         return slot
                     case .writtenPendingActivate:
                         throw MthCommitOutcomeError(slot: slot, outcome: .writtenPendingActivate)
@@ -392,7 +411,9 @@ public final class MthClient {
                 guard installed == slot else {
                     throw NinebotError.transport("车机提交槽位不一致 (期望=\(slot), installed=\(installed), active=\(active))")
                 }
+                eventHandler?(.committed(slot: slot))
                 if autoActivate && active != slot {
+                    eventHandler?(.activating(slot: slot))
                     do {
                         _ = try selectWithRecovery(slot: slot, expectedCrc: package.fullCrc32)
                     } catch {
