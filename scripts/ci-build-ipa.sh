@@ -9,6 +9,7 @@ xcodebuild -version; swift --version
 python3 .github/scripts/upstream_assets.py fetch --manifest assets.json \
   --assets-dir App/Resources \
   --fixtures-dir Packages/MiOSFlasherCore/Tests/MiOSFlasherCoreTests/Fixtures
+if command -v node >/dev/null 2>&1; then node scripts/test-native-gfx-colors.js; fi
 command -v xcodegen >/dev/null 2>&1 || brew install xcodegen
 xcodegen --version
 ( cd Packages/MiOSFlasherCore && swift test --parallel 2>&1 | tee /tmp/swift-test.log

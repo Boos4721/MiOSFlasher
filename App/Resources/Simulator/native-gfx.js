@@ -70,8 +70,12 @@
   function r2(v) { return Math.round(Number(v) * 100) / 100; }
   function packCol(col) {
     if (!col) return -1;
-    return ((Math.round(col[0]) & 255) << 24) | ((Math.round(col[1]) & 255) << 16) |
-           ((Math.round(col[2]) & 255) << 8) | (Math.round(col[3]) & 255);
+    // >>> 0: keep the packed RGBA unsigned. Without it, any color with
+    // r >= 128 overflows JS's signed 32-bit bitwise ops to a negative
+    // number, which the Swift replay treats as "no color" and skips the
+    // op entirely (build72 demo exports lost most white/orange elements).
+    return (((Math.round(col[0]) & 255) << 24) | ((Math.round(col[1]) & 255) << 16) |
+           ((Math.round(col[2]) & 255) << 8) | (Math.round(col[3]) & 255)) >>> 0;
   }
   function flatPts(pts) {
     var out = new Array(pts.length * 2);

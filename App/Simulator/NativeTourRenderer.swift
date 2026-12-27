@@ -321,11 +321,15 @@ final class NativeTourRenderer {
         return value.intValue
     }
 
-    /// Packed RGBA from native-gfx.js; -1 means no color.
+    /// Packed RGBA from native-gfx.js; -1 means no color. Colors are
+    /// packed unsigned (r >= 128 sets the top bit), so reinterpret any
+    /// other negative value as its UInt32 bit pattern instead of
+    /// dropping the op.
     private func color(_ args: [Any], _ index: Int) -> (r: Int, g: Int, b: Int, a: Int)? {
         guard index < args.count, let value = args[index] as? NSNumber else { return nil }
-        let packed = value.int64Value
-        guard packed >= 0 else { return nil }
+        let raw = value.int64Value
+        guard raw != -1 else { return nil }
+        let packed = raw >= 0 ? raw : Int64(UInt32(bitPattern: Int32(truncatingIfNeeded: raw)))
         return (Int((packed >> 24) & 255), Int((packed >> 16) & 255),
                 Int((packed >> 8) & 255), Int(packed & 255))
     }
@@ -650,11 +654,15 @@ final class NativeTourRenderer {
         case 2: originX = -textSize.width
         default: originX = 0
         }
+        // The dashboard context already has a y-down (UIKit-style) base
+        // transform, and NSString drawing accounts for that itself.
+        // Adding another scaleBy(1, -1) here flipped glyphs vertically
+        // (build72 exports showed upside-down dynamic text), so draw
+        // directly in y-down user space, vertically centered on y
+        // (CanvasGfx textBaseline = 'middle').
         ctx.saveGState()
-        ctx.translateBy(x: x, y: y)
-        ctx.scaleBy(x: 1, y: -1)
         UIGraphicsPushContext(ctx)
-        nsText.draw(at: CGPoint(x: originX, y: -textSize.height / 2),
+        nsText.draw(at: CGPoint(x: x + originX, y: y - textSize.height / 2),
                     withAttributes: attributes)
         UIGraphicsPopContext()
         ctx.restoreGState()
