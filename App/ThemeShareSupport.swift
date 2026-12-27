@@ -122,7 +122,7 @@ extension AppModel {
             return .failure(ShareImportFailure(message: FriendlyError.message(for: error, context: "下载分享主题")))
         }
         guard result.status == 200 || result.status == 0 else {
-            return .failure(ShareImportFailure(message: "服务异常（HTTP \(result.status)）"))
+            return .failure(ShareImportFailure(message: FriendlyError.httpMessage(status: result.status, context: "下载分享主题")))
         }
         if result.contentLength > Int64(ThemeShareDownloadPolicy.maxBytes) {
             return .failure(ShareImportFailure(message: ThemeShareDownloadError.tooLarge(Int(result.contentLength)).message))

@@ -238,13 +238,13 @@ final class NWChannel {
     static func errnoDescription(_ code: Int32) -> String {
         let text = String(cString: strerror(code))
         switch code {
-        case EHOSTUNREACH: return "EHOSTUNREACH(\(code)) 无路由到主机"
-        case ENETUNREACH: return "ENETUNREACH(\(code)) 网络不可达"
-        case ENETDOWN: return "ENETDOWN(\(code)) 网络接口不可用"
-        case ECONNREFUSED: return "ECONNREFUSED(\(code)) 车机拒绝连接（端口未监听）"
-        case ETIMEDOUT: return "ETIMEDOUT(\(code)) 车机未应答"
-        case EPERM: return "EPERM(\(code)) 系统策略拒绝（检查本地网络权限）"
-        default: return "\(text) (errno=\(code))"
+        case EHOSTUNREACH: return "找不到去车机的路：确认已连上车机热点后重试（EHOSTUNREACH \(code)）"
+        case ENETUNREACH: return "网络不可达：确认已连上车机热点后重试（ENETUNREACH \(code)）"
+        case ENETDOWN: return "网络接口不可用：开关一次 Wi-Fi 后重试（ENETDOWN \(code)）"
+        case ECONNREFUSED: return "车机拒绝连接：仪表可能还没准备好，等几秒重试（ECONNREFUSED \(code)）"
+        case ETIMEDOUT: return "车机未应答：靠近车辆、确认热点稳定后重试（ETIMEDOUT \(code)）"
+        case EPERM: return "系统拒绝了本地网络访问：请在系统设置里允许本 App 的本地网络权限（EPERM \(code)）"
+        default: return "网络通道出错：\(text)（errno=\(code)），重试一次；反复失败请导出日志"
         }
     }
 

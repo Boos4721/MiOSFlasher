@@ -58,7 +58,7 @@ private final class FirmwareDownloadDelegate: NSObject, URLSessionDownloadDelega
         do {
             let data = try Data(contentsOf: location)
             if let statusCode, statusCode != 200 {
-                continuation?.resume(throwing: NinebotError.validation("HTTP \(statusCode)"))
+                continuation?.resume(throwing: NinebotError.validation(FriendlyError.httpMessage(status: statusCode, context: "下载固件")))
             } else {
                 continuation?.resume(returning: data)
             }

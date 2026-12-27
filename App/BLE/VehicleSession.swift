@@ -318,7 +318,7 @@ final class VehicleSession: NSObject, CBCentralManagerDelegate, CBPeripheralDele
             self.onLog?("[ERR] \(ConnectRecoveryPolicy.timeoutMessage(attempt: attempt))，已取消等待")
             self.handleConnectFailure(.connectTimeout,
                                       error: NinebotError.timeout(ConnectRecoveryPolicy.timeoutMessage(attempt: attempt)),
-                                      disconnectedReason: "GATT 连接超时，请靠近仪表后重试")
+                                      disconnectedReason: "蓝牙连接超时：请靠近车辆、确认车辆开机后重试")
         }
         connectWatchdog = watchdog
         queue.asyncAfter(deadline: .now() + ConnectRecoveryPolicy.timeout(forAttempt: attempt), execute: watchdog)
@@ -399,7 +399,7 @@ final class VehicleSession: NSObject, CBCentralManagerDelegate, CBPeripheralDele
         rediscoveryWork?.cancel()
         rediscoveryWork = nil
         stopInternalScanIfNeeded()
-        onStatus?("GATT 已连接，正在发现服务...")
+        onStatus?("蓝牙已连接，正在识别车辆服务...")
         maxWriteLength = Swift.max(20, peripheral.maximumWriteValueLength(for: .withoutResponse))
         onLog?("GATT connected, maxWrite=\(maxWriteLength)")
         discoveryAttempts = 0
@@ -952,10 +952,10 @@ extension VehicleSession {
         let message = error.map { FriendlyError.message(for: $0, context: "蓝牙连接") } ?? "蓝牙连接失败：原因不明，请靠近车辆重试"
         if connectRequest != nil {
             handleConnectFailure(.connectFailed,
-                                 error: NinebotError.transport("GATT 连接失败: \(message)"),
-                                 disconnectedReason: "GATT 连接失败: \(message)")
+                                 error: NinebotError.transport(message),
+                                 disconnectedReason: message)
         } else {
-            fail("GATT 连接失败: \(message)")
+            fail(message)
         }
     }
 
@@ -995,7 +995,7 @@ extension VehicleSession {
         }
         disarmDiscoveryWatchdog()
         guard let services = peripheral.services else {
-            fail("未发现任何 GATT 服务")
+            fail("没找到车辆的蓝牙服务：可能选错了设备，或车辆未开机。请靠近车辆重新扫描连接")
             return
         }
         var target: CBService?
@@ -1009,7 +1009,7 @@ extension VehicleSession {
             rxUUID = VehicleSession.rxNinebot
         }
         guard let service = target else {
-            fail("未发现 Ninebot BLE 服务，可能选错了蓝牙设备")
+            fail("没找到九号车辆的蓝牙服务：可能选错了蓝牙设备，请重新扫描选择你的车辆")
             return
         }
         tx = service.characteristics?.first { $0.uuid == txUUID }
@@ -1040,7 +1040,7 @@ extension VehicleSession {
         tx = service.characteristics?.first { $0.uuid == txUUID }
         rx = service.characteristics?.first { $0.uuid == rxUUID }
         guard tx != nil, rx != nil else {
-            fail("Ninebot GATT 读写特征不完整")
+            fail("车辆蓝牙通道不完整：可能选错了设备。请重新扫描并连接你的车辆")
             return
         }
         enableNotifications(peripheral)

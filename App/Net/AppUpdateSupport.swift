@@ -626,7 +626,7 @@ enum AppUpdateDownloader {
                 try Task.checkCancellation()
                 guard (task.response as? HTTPURLResponse)?.statusCode == 200 else {
                     let code = (task.response as? HTTPURLResponse)?.statusCode.description ?? "未知"
-                    throw AppUpdateDownloadError.failed("下载服务器返回 HTTP \(code)")
+                    throw AppUpdateDownloadError.failed(FriendlyError.httpMessage(status: Int(code) ?? 0, context: "下载更新"))
                 }
                 guard chunk.count <= limit - data.count else {
                     throw AppUpdateDownloadError.failed("下载文件超出预期大小")
@@ -641,12 +641,12 @@ enum AppUpdateDownloader {
             }
             try Task.checkCancellation()
             guard let http = task.response as? HTTPURLResponse else {
-                throw AppUpdateDownloadError.failed("下载服务器无响应")
+                throw AppUpdateDownloadError.failed("下载更新失败：服务器没有回应。检查网络后重试。")
             }
             guard http.statusCode == 200 else {
-                throw AppUpdateDownloadError.failed("下载服务器返回 HTTP \(http.statusCode)")
+                throw AppUpdateDownloadError.failed(FriendlyError.httpMessage(status: http.statusCode, context: "下载更新"))
             }
-            guard !data.isEmpty else { throw AppUpdateDownloadError.failed("下载内容为空") }
+            guard !data.isEmpty else { throw AppUpdateDownloadError.failed("下载更新失败：下载到的内容是空的。稍后重试或换条下载线路。") }
             if let expectedSize, data.count != expectedSize {
                 throw AppUpdateDownloadError.failed("下载文件大小不符（\(data.count) / \(expectedSize) 字节）")
             }

@@ -616,7 +616,7 @@ final class MarketRacingDownloader: NSObject, URLSessionDownloadDelegate, @unche
         let url = candidates[index]
         let status = (downloadTask.response as? HTTPURLResponse)?.statusCode ?? 0
         guard status == 200 || status == 0 else {
-            record(index: index, valid: false, outcome: nil, reason: "服务异常（HTTP \(status)）")
+            record(index: index, valid: false, outcome: nil, reason: FriendlyError.httpMessage(status: status, context: "下载市场主题"))
             return
         }
         guard let data = try? Data(contentsOf: location) else {
