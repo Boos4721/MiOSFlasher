@@ -8,7 +8,7 @@
 [![Theme Market](https://img.shields.io/badge/theme%20market-online-orange)](https://market.kto.cc.cd/market/index.json)
 [![Web Editor](https://img.shields.io/badge/web%20editor-online-2ea44f)](https://ntm-theme-editor.boos6.workers.dev/)
 
-给九号 TFT 仪表车主用的 iOS 工具：一键刷固件、换 NTM 主题、逛社区主题市场、刷前模拟器预览、只读看车况。当前正式版 **1.7.0 build72**，内置上游 v1.7.0 固件与主题，最低 iOS 15。
+给九号 TFT 仪表车主用的 iOS 工具：一键刷固件、换 NTM 主题、逛社区主题市场、刷前模拟器预览、只读看车况。当前正式版 **1.7.0 build73**，内置上游 v1.7.0 固件与主题，最低 iOS 15。
 
 **[⬇️ 下载最新 IPA](https://github.com/Boos4721/MiOSFlasher/releases/latest)** · [主题市场](https://market.kto.cc.cd/market/index.json) · [网页主题编辑器](https://ntm-theme-editor.boos6.workers.dev/)
 
@@ -38,7 +38,7 @@
 
 **模拟器与演示视频**
 - 真字节码离线模拟器：刷前预览驾驶、Boost、换挡、倒车、充电、来电、导航、夜间等场景，可调车速/档位/电量/天气/昼夜，支持 A/B 双主题对比与主题体检；30fps 渲染优化发热。
-- 演示视频导出 854×480 H.264 MP4（30/60 fps、可烧字幕），分段检查点续导。build72 导出画面有缺陷，修复版 build73 待发布。
+- 演示视频导出 854×480 H.264 MP4（30/60 fps、可烧字幕），分段检查点续导；build73 已修复 build72 原生导出丢色与动态文字翻转。
 
 **车况与后台**
 - 只读车况：版本、电量/电压、速度/档位/里程、灯光与历史曲线；读不到不补假值，未连接显示上次缓存。
