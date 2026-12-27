@@ -789,13 +789,13 @@ extension TourVideoExporter {
         let plan = context.plan
         let renderer = context.renderer
         let completed = context.checkpoint.completedFrames
+        let completedJobs = Array(context.jobs.prefix(completed))
         do {
             try await runDetached {
                 try renderer.resetCapture()
                 if completed > 0 {
-                    try renderer.fastForward(
-                        jobs: Array(context.jobs.prefix(completed)),
-                        dt: plan.frameInterval)
+                    try renderer.fastForward(jobs: completedJobs,
+                                             dt: plan.frameInterval)
                 }
             }
         } catch {
