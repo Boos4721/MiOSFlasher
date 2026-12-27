@@ -158,7 +158,7 @@ extension AppModel {
             }
             let fm = FileManager.default
             guard let docs = fm.urls(for: .documentDirectory, in: .userDomainMask).first else {
-                return .failure("无法定位 App Documents 目录")
+                return .failure("导入主题失败：找不到本机存储位置。请确认存储空间充足后重试")
             }
             var existing = Set(themeFileURLs().map { $0.lastPathComponent })
             var destName = ThemeFileNaming.uniqueImportFileName(original: originalName,

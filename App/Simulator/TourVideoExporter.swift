@@ -129,12 +129,12 @@ final class TourVideoExporter: ObservableObject {
             let adaptor = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: input,
                                                                sourcePixelBufferAttributes: attributes)
             guard writer.canAdd(input) else {
-                fail("无法添加视频轨道")
+                fail("演示视频导出失败：请确认存储空间充足、不要切到后台后重新导出")
                 return
             }
             writer.add(input)
             guard writer.startWriting() else {
-                fail(writer.error?.localizedDescription ?? "无法开始写入视频")
+                fail(writer.error.map { FriendlyError.message(for: $0, context: "导出演示视频") } ?? "演示视频导出失败：请确认存储空间充足后重新导出")
                 return
             }
             writer.startSession(atSourceTime: .zero)
@@ -158,7 +158,7 @@ final class TourVideoExporter: ObservableObject {
                 }
             }
         } catch {
-            fail(error.localizedDescription)
+            fail(FriendlyError.message(for: error, context: "导出演示视频"))
         }
     }
 
@@ -216,12 +216,12 @@ final class TourVideoExporter: ObservableObject {
                 while !(writerInput?.isReadyForMoreMediaData ?? false) {
                     if cancelled { finishCancelled(); return }
                     if let writer, writer.status == .failed || writer.status == .cancelled {
-                        fail(writer.error?.localizedDescription ?? "视频写入失败"); return
+                        fail(writer.error.map { FriendlyError.message(for: $0, context: "导出演示视频") } ?? "演示视频导出失败：请确认存储空间充足后重新导出"); return
                     }
                     try? await Task.sleep(nanoseconds: 2_000_000)
                 }
                 guard adaptor?.append(buffer, withPresentationTime: plan.presentationTime(forFrame: job.frame)) == true else {
-                    fail(writer?.error?.localizedDescription ?? "写入帧失败"); return
+                    fail(writer?.error.map { FriendlyError.message(for: $0, context: "导出演示视频") } ?? "演示视频导出失败：请确认存储空间充足后重新导出"); return
                 }
                 progress?.advanceFrame()
             }
@@ -342,7 +342,7 @@ final class TourVideoExporter: ObservableObject {
                     self.writerInput = nil
                     self.adaptor = nil
                 } else {
-                    self.fail(writer.error?.localizedDescription ?? "导出失败")
+                    self.fail(writer.error.map { FriendlyError.message(for: $0, context: "导出演示视频") } ?? "演示视频导出失败：请确认存储空间充足后重新导出")
                 }
             }
         }

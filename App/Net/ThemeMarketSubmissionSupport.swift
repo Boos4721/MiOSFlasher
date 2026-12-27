@@ -104,7 +104,7 @@ extension AppModel {
         let bases = CommunityMarketConfig.baseURLs(config: remoteConfig)
         guard !bases.isEmpty else {
             return .failure(FailureMessage(
-                message: "投稿服务地址尚未配置：请在投稿页「高级设置」填写 Worker 地址后重试。"))
+                message: "投稿服务地址尚未配置：请在投稿页「高级设置」填写投稿服务地址后重试。"))
         }
         guard remoteConfig.market.submitEnabled else {
             return .failure(FailureMessage(message: "社区投稿暂时关闭，请稍后再试。"))
@@ -173,8 +173,8 @@ extension AppModel {
             let message = "已提交，稍后出现在市场\(statusText)"
                 + (parsed.manageToken == nil ? ""
                    : tokenSaved
-                     ? "。ownerToken 已存入本机钥匙串（只返回一次，请勿丢失）"
-                     : "。警告：ownerToken 写钥匙串失败，请在高级设置里手动保存：\(parsed.manageToken ?? "")")
+                     ? "。管理令牌已存入本机钥匙串（只返回一次，请勿丢失）"
+                     : "。警告：管理令牌没能自动保存，请立即复制保存、不要截图分享：\(parsed.manageToken ?? "")")
             log("主题市场投稿成功: \(submission.name)\(statusText)")
             marketNotice = message
             refreshThemeMarketIndex(force: true)

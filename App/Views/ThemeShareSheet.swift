@@ -480,14 +480,14 @@ struct ThemeShareSheet: View {
         guard let url = URL(string: rawURL),
               url.scheme?.lowercased() == "https",
               let host = url.host, !host.isEmpty else {
-            pasteError = "仅支持 https:// 直链（拒绝 http / 其他 scheme）"
+            pasteError = "链接格式不对：请粘贴以 https:// 开头的主题直链"
             return
         }
         var normalizedSHA: String?
         let rawSHA = pasteSHAText.trimmingCharacters(in: .whitespacesAndNewlines)
         if !rawSHA.isEmpty {
             guard let normalized = ThemeShareDigest.normalize(rawSHA) else {
-                pasteError = "SHA-256 需为 64 位十六进制（可带 sha256: 前缀）"
+                pasteError = "校验码格式不对：请粘贴完整的 64 位校验码，或留空"
                 return
             }
             normalizedSHA = normalized
@@ -498,7 +498,7 @@ struct ThemeShareSheet: View {
         let mirror = JsDelivrMirror.convert(url)
         guard let link = ThemeShareLink.make(url: url, sha256: normalizedSHA, name: name,
                                              altURLs: mirror.map { [$0] } ?? []) else {
-            pasteError = "无法生成分享深链，请检查直链与 SHA-256"
+            pasteError = "没能生成分享链接：请检查直链和校验码是否完整"
             return
         }
         pasteCard = ThemeShareCardModel(themeName: name,
@@ -881,7 +881,7 @@ struct QRScannerView: UIViewControllerRepresentable {
             ])
             guard AVCaptureDevice.default(for: .video) != nil else {
                 let label = UILabel()
-                label.text = "相机不可用或被拒绝访问"
+                label.text = "相机打不开：请到系统设置允许本 App 使用相机，或改用相册选图扫码"
                 label.textColor = .white
                 label.textAlignment = .center
                 label.translatesAutoresizingMaskIntoConstraints = false

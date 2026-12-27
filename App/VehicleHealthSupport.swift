@@ -57,7 +57,7 @@ extension AppModel {
                 proceedPreFlashHealthCheck()
             case .failure(let failure):
                 flashFailed = true
-                flashStage = "固件包校验失败: \(failure.message)"
+                flashStage = FriendlyError.message(forRaw: failure.message, context: "校验固件包")
                 log("[ERR] 固件包校验失败: \(failure.message)")
             }
         }

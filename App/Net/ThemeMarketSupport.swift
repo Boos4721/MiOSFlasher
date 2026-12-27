@@ -352,7 +352,7 @@ extension AppModel {
             let outcome: Result<ThemeFileEntry, MarketFetchFailure> = await Task.detached(priority: .userInitiated) {
                 let fm = FileManager.default
                 guard let docs = fm.urls(for: .documentDirectory, in: .userDomainMask).first else {
-                    return .failure(MarketFetchFailure(message: "无法定位 Documents 目录"))
+                    return .failure(MarketFetchFailure(message: "保存市场主题失败：找不到本机存储位置。请确认存储空间充足后重试"))
                 }
                 var existing = existingNames
                 var name = ThemeFileNaming.uniqueImportFileName(original: entry.fileName,

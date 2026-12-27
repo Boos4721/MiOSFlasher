@@ -473,7 +473,7 @@ final class VehicleSession: NSObject, CBCentralManagerDelegate, CBPeripheralDele
             throw NinebotError.transport("车辆未保存 BLE 密钥，请先点击「临时配对」")
         }
         try await onQueue {
-            guard let encryption = self.encryption else { throw NinebotError.transport("加密通道未初始化") }
+            guard let encryption = self.encryption else { throw NinebotError.transport("还没和车辆建立安全连接：请先在刷机页连接车辆并完成配对，再重试") }
             self.onStatus?("正在使用本机已存密钥认证...")
             try encryption.establish(password16: key, auth16: identity.authParameter)
             self.counter = 2
@@ -487,7 +487,7 @@ final class VehicleSession: NSObject, CBCentralManagerDelegate, CBPeripheralDele
         let pairingKey = Array(secret[0..<16])
 
         try await onQueue {
-            guard let encryption = self.encryption else { throw NinebotError.transport("加密通道未初始化") }
+            guard let encryption = self.encryption else { throw NinebotError.transport("还没和车辆建立安全连接：请先在刷机页连接车辆并完成配对，再重试") }
             self.counter = 2
             self.highestReceived = -1
             if identity.savedKeyOnVehicle {
@@ -514,7 +514,7 @@ final class VehicleSession: NSObject, CBCentralManagerDelegate, CBPeripheralDele
         }
 
         try await onQueue {
-            guard let encryption = self.encryption else { throw NinebotError.transport("加密通道未初始化") }
+            guard let encryption = self.encryption else { throw NinebotError.transport("还没和车辆建立安全连接：请先在刷机页连接车辆并完成配对，再重试") }
             try encryption.establishPairing(auth16: identity.authParameter)
             self.highestReceived = -1
         }
@@ -538,7 +538,7 @@ final class VehicleSession: NSObject, CBCentralManagerDelegate, CBPeripheralDele
         let key = pairingKey
         secret.removeAll()
         try await onQueue {
-            guard let encryption = self.encryption else { throw NinebotError.transport("加密通道未初始化") }
+            guard let encryption = self.encryption else { throw NinebotError.transport("还没和车辆建立安全连接：请先在刷机页连接车辆并完成配对，再重试") }
             try encryption.establish(password16: key, auth16: identity.authParameter)
             self.highestReceived = -1
         }
@@ -682,18 +682,18 @@ final class VehicleSession: NSObject, CBCentralManagerDelegate, CBPeripheralDele
     private func nextCounter() throws -> Int {
         let value = counter
         counter += 1
-        if value > 65535 { throw NinebotError.crypto("Encryption2 counter exhausted") }
+        if value > 65535 { throw NinebotError.crypto("与车辆的安全连接已过期：请断开后重新连接车辆再试") }
         return value
     }
 
     private func sendInitial(_ plain: [UInt8]) throws {
-        guard let encryption = encryption else { throw NinebotError.transport("加密通道未初始化") }
+        guard let encryption = encryption else { throw NinebotError.transport("还没和车辆建立安全连接：请先在刷机页连接车辆并完成配对，再重试") }
         onLog?("[TX] 初始帧 plain=\(Hex.encode(plain))")
         try sendWire(try encryption.encryptInitial(plain))
     }
 
     private func sendEncryptedRequest(_ plain: [UInt8]) throws {
-        guard let encryption = encryption else { throw NinebotError.transport("加密通道未初始化") }
+        guard let encryption = encryption else { throw NinebotError.transport("还没和车辆建立安全连接：请先在刷机页连接车辆并完成配对，再重试") }
         let counterValue = try nextCounter()
         onLog?("[TX] counter=\(counterValue) plain=\(Hex.encode(plain))")
         try sendWire(try encryption.encryptFrame(counter: counterValue, plainFrame: plain))

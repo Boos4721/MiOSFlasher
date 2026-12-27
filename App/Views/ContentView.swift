@@ -110,7 +110,7 @@ struct ContentView: View {
                  ? AntiResaleNotice.resolved(remote: model.remoteAnnouncement)
                  : model.remoteConfig.announcement.message)
         }
-        .alert("导入结果",
+        .alert("提示",
                isPresented: Binding(get: { model.notice != nil },
                                     set: { if !$0 { model.notice = nil } })) {
             Button("好") { model.notice = nil }
@@ -149,7 +149,9 @@ struct ContentView: View {
             switch url.pathExtension.lowercased() {
             case "ntm": model.pickThemeFile(url: url)
             case "bin": model.pickFirmwareFile(url: url)
-            default: model.log("[ERR] 不支持的文件类型: \(url.lastPathComponent)")
+            default:
+                model.log("[ERR] 不支持的文件类型: \(url.lastPathComponent)")
+                model.notice = "这个文件类型不支持：请选择 .bin 固件或 .ntm 主题文件。"
             }
         }
         .fullScreenCover(item: $model.simulatorRequest) { request in

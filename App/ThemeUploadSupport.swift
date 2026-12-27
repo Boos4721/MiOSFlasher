@@ -265,9 +265,9 @@ extension AppModel {
                 self.catalog = catalog
                 if catalog.activeSlot != outcome.slot || !outcome.matched {
                     self.themeFailed = true
-                    self.themeStage = "上传后目录核验不一致 (激活 #\(catalog.activeSlot), 期望 #\(outcome.slot))"
+                    self.themeStage = "主题已上传，但还没确认启用成功：请刷新目录查看当前主题，必要时手动切换"
                     self.finishFlashGuardFailure(.themeUpload,
-                                                 reason: "上传后目录核验不一致 (激活 #\(catalog.activeSlot), 期望 #\(outcome.slot))")
+                                                 reason: "主题已上传，但还没确认启用成功：请刷新目录查看当前主题，必要时手动切换")
                 } else {
                     self.themeFailed = false
                     self.themeStage = "主题切换成功: \(outcome.label) -> 槽位 #\(outcome.slot)"
@@ -314,7 +314,7 @@ extension AppModel {
                 self.themeFailed = result.activeSlot != slot
                 self.themeStage = result.activeSlot == slot
                     ? "主题切换成功: 槽位 #\(slot)"
-                    : "切换未生效: 当前激活 #\(result.activeSlot)"
+                    : "切换还没生效：请刷新目录确认当前主题，必要时再切换一次"
                 self.log("切换槽位 #\(slot) -> 激活 #\(result.activeSlot)")
                 self.refreshCatalog()
             case .failure(let failure):
@@ -361,7 +361,7 @@ extension AppModel {
                 self.themeFailed = !switched
                 self.themeStage = switched
                     ? "主题切换成功: 已切回内置主题"
-                    : "切换未生效: 当前激活 #\(result.activeSlot)"
+                    : "切换还没生效：请刷新目录确认当前主题，必要时再切换一次"
                 let activeLabel = switched ? "内置" : "#\(result.activeSlot)"
                 self.log("切回内置主题 -> 激活 \(activeLabel)")
                 self.refreshCatalog()

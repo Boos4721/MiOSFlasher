@@ -36,7 +36,7 @@ enum PhotoLibrarySaver {
                 if success {
                     continuation.resume()
                 } else {
-                    continuation.resume(throwing: PhotoLibrarySaveError.failed(error?.localizedDescription ?? "未知错误"))
+                    continuation.resume(throwing: PhotoLibrarySaveError.failed(error.map { FriendlyError.message(for: $0, context: "保存到相册") } ?? "没能保存到相册：请确认已允许本 App 添加照片、存储空间充足后重试"))
                 }
             })
         }
@@ -54,7 +54,7 @@ enum PhotoLibrarySaver {
                 if success {
                     continuation.resume()
                 } else {
-                    continuation.resume(throwing: PhotoLibrarySaveError.failed(error?.localizedDescription ?? "未知错误"))
+                    continuation.resume(throwing: PhotoLibrarySaveError.failed(error.map { FriendlyError.message(for: $0, context: "保存到相册") } ?? "没能保存到相册：请确认已允许本 App 添加照片、存储空间充足后重试"))
                 }
             })
         }

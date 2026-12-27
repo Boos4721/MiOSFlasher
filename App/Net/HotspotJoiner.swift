@@ -226,7 +226,7 @@ final class HotspotJoiner: @unchecked Sendable {
                 let wifiAddr = NetworkInfo.wifiIPv4Address()
                 let sameSubnet = wifiAddr.map { HotspotJoinClassifier.sameSubnet($0, host) } ?? false
                 if let addr = wifiAddr, sameSubnet {
-                    self.emit("Wi-Fi 已关联，手机地址 \(addr)，正在用 BSD Socket 实测 \(host):\(port)...")
+                    self.emit("Wi-Fi 已关联，正在确认车辆是否响应...")
                     self.completeOnMain { [weak self] in self?.onAssociated?(addr) }
                     let result = await self.probeAsync(host: host, port: port, timeout: 4.0)
                     if Task.isCancelled { return }
@@ -235,19 +235,19 @@ final class HotspotJoiner: @unchecked Sendable {
                         self.completeOnMain { [weak self] in
                             self?.pollTask = nil
                             completion(.connected(address: addr,
-                                                  message: "已加入车机热点 \(ssid)，手机地址 \(addr)，BSD TCP \(host):\(port) 可达"))
+                                                  message: "已加入车机热点 \(ssid)，车辆响应正常"))
                         }
                     case .unreachable(let reason):
                         self.completeOnMain { [weak self] in
                             self?.pollTask = nil
                             completion(.portUnreachable(address: addr,
-                                                        message: "Wi-Fi 已连接（\(addr)），但 BSD TCP \(host):\(port) 不可达：\(reason)。无需重新加入热点；若显示端口拒绝，说明车机 OTA 服务未监听，请重新上电仪表。"))
+                                                        message: "已连上车机 Wi-Fi，但车辆没有响应：\(reason)。无需重新加入热点；请确认仪表已上电，稍等几秒重试，仍不行请重新上电仪表。"))
                         }
                     }
                     return
                 }
                 if attempt % 3 == 0 {
-                    let detail = wifiAddr.map { "Wi-Fi 地址 \($0)，与车机 \(host) 不同网段" } ?? "Wi-Fi 还没有地址（未关联或 DHCP 未完成）"
+                    let detail = wifiAddr.map { _ in "手机连的不是车机热点" } ?? "Wi-Fi 还没连上车机热点"
                     self.emit("等待中（\(attempt) 秒）：\(detail)")
                 }
                 do {
@@ -299,7 +299,7 @@ final class HotspotJoiner: @unchecked Sendable {
                         self.completeOnMain { [weak self] in
                             self?.pollTask = nil
                             completion(.connected(address: addr,
-                                                  message: "已检测到手动加入车机热点 \(ssid)，手机地址 \(addr)，BSD TCP \(host):\(port) 可达"))
+                                                  message: "已检测到手动加入车机热点 \(ssid)，车辆响应正常"))
                         }
                         return
                     case .unreachable(let reason):
@@ -309,7 +309,7 @@ final class HotspotJoiner: @unchecked Sendable {
                         }
                     }
                 } else if attempt % 5 == 0 {
-                    let detail = wifiAddr.map { "当前 Wi-Fi 地址 \($0)，与车机 \(host) 不同网段" } ?? "尚未检测到车机 Wi-Fi 地址"
+                    let detail = wifiAddr.map { _ in "手机连的不是车机热点" } ?? "尚未检测到车机 Wi-Fi 连接"
                     self.emit("等待手动连接（\(attempt) 秒）：\(detail)")
                 }
                 do {
@@ -343,7 +343,7 @@ final class HotspotJoiner: @unchecked Sendable {
         case .applied: return "已加入"
         case .entitlementUnavailable: return "缺少热点配置权限"
         case .timeout: return "等待超时"
-        case .wrongSubnet: return "Wi-Fi 不同网段"
+        case .wrongSubnet: return "连的不是车机热点"
         case .userDenied: return "用户取消"
         case .noWifiAddress: return "无 Wi-Fi 地址"
         case .portUnreachable: return "TCP 端口不可达"
@@ -376,7 +376,7 @@ final class HotspotJoiner: @unchecked Sendable {
                     let rtt = Int(Date().timeIntervalSince(started) * 1000)
                     DispatchQueue.main.async { [weak self] in
                         guard let self, !self.cancelled else { return }
-                        self.onProgress?("BSD TCP 连接成功，耗时 \(rtt) ms")
+                        self.onProgress?("车辆响应正常（耗时 \(rtt) ms）")
                     }
                     continuation.resume(returning: .reachable)
                 } catch {

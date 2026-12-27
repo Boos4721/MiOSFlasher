@@ -1083,7 +1083,7 @@ final class AppModel: ObservableObject {
                         self.wifiStatus = self.hotspotStatusText(.parametersRead, detail: "已读取参数，但 SSID 为空或 IP/端口无效，无法自动连接热点；请检查后点「加入热点」")
                         self.log("[WARN] 已读取参数，但 SSID 为空或 IP/端口无效，跳过自动连接热点")
                     } else if self.operation != .wifi {
-                        let reason = self.conflictReason(for: .wifi) ?? "操作互斥锁被占用"
+                        let reason = self.conflictReason(for: .wifi) ?? "正在进行其他操作，请等它完成后再试"
                         self.wifiStatus = self.hotspotStatusText(.parametersRead, detail: "自动连接热点已跳过：\(reason)")
                         self.log("[WARN] 自动连接热点已跳过：\(reason)")
                     } else {
@@ -1285,7 +1285,7 @@ final class AppModel: ObservableObject {
                 self.log("TCP \(host):\(port) 已连通，延迟 \(rtt) ms")
             } else {
                 let message = outcome.error ?? "未知错误"
-                self.wifiStatus = "TCP 未连通 (\(message))"
+                self.wifiStatus = "已连上车机 Wi-Fi，但车辆没有响应：\(message)"
                 self.log("[ERR] \(message)")
             }
         }
@@ -1377,11 +1377,11 @@ final class AppModel: ObservableObject {
         }
         let data = [UInt8](try Data(contentsOf: url))
         guard data.count == asset.expectedSize else {
-            throw NinebotError.validation("文件大小不匹配: \(data.count) != \(asset.expectedSize)")
+            throw NinebotError.validation("固件包校验没通过：文件大小不对，可能下载不完整。已停止刷机，请重新下载固件包再校验")
         }
         let sha = Hex.encode(SHA256Hash.hash(data))
         guard sha.caseInsensitiveCompare(asset.expectedSha256) == .orderedSame else {
-            throw NinebotError.validation("SHA-256 校验失败: \(sha)")
+            throw NinebotError.validation("固件包校验没通过：文件内容与官方不一致，可能已损坏。已停止刷机，请重新下载固件包再校验")
         }
         return data
     }
@@ -1512,7 +1512,7 @@ final class AppModel: ObservableObject {
                 self.flashFailed = true
                 self.flashProgress = 0
                 self.flashStats = "进度: 失败 | 速率: - | 剩余: -"
-                self.flashStage = "固件包校验失败: \(failure.message)"
+                self.flashStage = FriendlyError.message(forRaw: failure.message, context: "校验固件包")
                 self.log("[ERR] 固件包校验失败: \(failure.message)")
             }
         }
@@ -1605,7 +1605,7 @@ final class AppModel: ObservableObject {
             // build49：非标准头未经二次确认一律拒绝（回滚包为标准头不受影响）。
             if !validated.info.isForced, !validated.info.isStandardFirmwareVersion,
                self.confirmedNonstandardCacheKey != validated.cacheKey {
-                self.finishFlashFailure("非 2.5.15 固件头（fwVer=\(validated.info.firmwareVersionHex)，版本 \(validated.inspection.versionLabel)）未经强警告二次确认，已拒绝刷机")
+                self.finishFlashFailure("这个固件包的版本不是预期的 2.5.15，已停止刷机。如确认要刷，请先完成强警告二次确认；不确定请换回官方/回滚包")
                 return
             }
             if !validated.info.isForced, !validated.info.isStandardFirmwareVersion {
@@ -1715,7 +1715,7 @@ final class AppModel: ObservableObject {
     private func evaluatePostFlashVerify() {
         guard pendingPostFlashVerify else { return }
         guard let tft = tftVersionRaw else {
-            postFlashVerifyResult = "暂未读到 TFT 版本寄存器；请确认仪表已重启并重新连接蓝牙后再核对"
+            postFlashVerifyResult = "还没读到仪表版本：请确认仪表已重启完成，重新连接蓝牙后再核对"
             pipelineHandlePostFlashResult(postFlashVerifyResult ?? "")
             return
         }
@@ -2045,7 +2045,7 @@ final class AppModel: ObservableObject {
                 return
             }
             guard operation == .idle, beginOperation(.connecting) else {
-                pipelineFail("当前无法开始自动登录（操作互斥锁被占用）")
+                pipelineFail("正在进行其他操作，一键刷机没能继续：请等当前操作完成后再重试")
                 return
             }
             pipelineStatus = "一键刷机: ② 使用本机已保存密钥自动登录 \(identity.serial)..."
@@ -2203,7 +2203,7 @@ final class AppModel: ObservableObject {
                 guard self.pipelineAwaitConfirmation(target) else { return }
                 self.pipelineStatus = "一键刷机: ⑥ 刷前确认 — 请核对 SN / IP / 固件版本后点击「确认开始刷机」"
             case .failure(let failure):
-                self.pipelineFail("固件包校验失败: \(failure.message)")
+                self.pipelineFail(FriendlyError.message(forRaw: failure.message, context: "校验固件包"))
             }
         }
     }

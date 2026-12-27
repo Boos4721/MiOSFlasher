@@ -53,7 +53,7 @@ final class NWChannel {
         var result: UnsafeMutablePointer<addrinfo>?
         let gai = getaddrinfo(host, String(port), &hints, &result)
         guard gai == 0, let first = result else {
-            throw Failure.notReady("\(host):\(port) — BSD getaddrinfo: \(String(cString: gai_strerror(gai)))")
+            throw Failure.notReady("找不到车辆地址：请确认已加入车机热点后重试")
         }
         defer { freeaddrinfo(first) }
 
@@ -89,7 +89,7 @@ final class NWChannel {
                     var socketError: Int32 = 0
                     var length = socklen_t(MemoryLayout<Int32>.size)
                     guard getsockopt(fd, SOL_SOCKET, SO_ERROR, &socketError, &length) == 0 else {
-                        throw Failure.underlying("getsockopt: \(NWChannel.errnoDescription(errno))")
+                        throw Failure.underlying(NWChannel.errnoDescription(errno))
                     }
                     if socketError == 0 {
                         adopt(fd)
@@ -105,7 +105,7 @@ final class NWChannel {
             Darwin.close(fd)
             if Date() >= deadline { break }
         }
-        throw Failure.notReady("\(host):\(port) — BSD Socket: \(lastError)")
+        throw Failure.notReady(lastError)
     }
 
     private func adopt(_ fd: Int32) {
@@ -153,7 +153,7 @@ final class NWChannel {
                 try wait(fd: fd, events: Int16(POLLOUT), deadline: deadline)
                 continue
             }
-            throw Failure.underlying("send: \(NWChannel.errnoDescription(code))")
+            throw Failure.underlying(NWChannel.errnoDescription(code))
         }
     }
 
@@ -213,14 +213,14 @@ final class NWChannel {
                 }
                 continue
             }
-            throw Failure.underlying("recv: \(NWChannel.errnoDescription(code))")
+            throw Failure.underlying(NWChannel.errnoDescription(code))
         }
     }
 
     private func wait(fd: Int32, events: Int16, deadline: Date) throws {
         while true {
             let remaining = deadline.timeIntervalSinceNow
-            if remaining <= 0 { throw Failure.timeout("BSD Socket 等待超时") }
+            if remaining <= 0 { throw Failure.timeout("车辆没有及时响应：请确认已加入车机热点、车辆通电后重试") }
             var descriptor = pollfd(fd: fd, events: events, revents: 0)
             let milliseconds = Int32(min(remaining * 1000, Double(Int32.max)).rounded(.up))
             let rc = poll(&descriptor, 1, milliseconds)
@@ -229,9 +229,9 @@ final class NWChannel {
                 if descriptor.revents & (events | Int16(POLLERR | POLLHUP)) != 0 { return }
                 continue
             }
-            if rc == 0 { throw Failure.timeout("BSD Socket 等待超时") }
+            if rc == 0 { throw Failure.timeout("车辆没有及时响应：请确认已加入车机热点、车辆通电后重试") }
             if errno == EINTR { continue }
-            throw Failure.underlying("poll: \(NWChannel.errnoDescription(errno))")
+            throw Failure.underlying(NWChannel.errnoDescription(errno))
         }
     }
 

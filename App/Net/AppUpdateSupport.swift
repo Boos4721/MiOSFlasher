@@ -169,7 +169,7 @@ extension AppModel {
             appUpdateDownload = .ready
         }
         guard let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first else {
-            appUpdateDownload = .failed("无法定位 Documents 目录")
+            appUpdateDownload = .failed("保存更新包失败：找不到本机存储位置。请确认存储空间充足后重试")
             log("[ERR] \(Self.appUpdateTag) 无法定位 Documents 目录")
             return
         }

@@ -52,6 +52,7 @@ extension AppModel {
             return url
         } catch {
             log("[ERR] 导出日志失败: \(error.localizedDescription)")
+            notice = FriendlyError.message(for: error, context: "导出日志")
             return nil
         }
     }

@@ -162,7 +162,7 @@ extension AppModel {
             let outcome: Result<ThemeFileEntry, ShareImportFailure> = await Task.detached(priority: .userInitiated) {
                 let fm = FileManager.default
                 guard let docs = fm.urls(for: .documentDirectory, in: .userDomainMask).first else {
-                    return .failure(ShareImportFailure(message: "无法定位 Documents 目录"))
+                    return .failure(ShareImportFailure(message: "保存分享主题失败：找不到本机存储位置。请确认存储空间充足后重试"))
                 }
                 let existing = existingNames
                 var name = ThemeFileNaming.uniqueImportFileName(original: approved.fileName,

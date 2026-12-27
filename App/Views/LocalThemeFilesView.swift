@@ -714,8 +714,8 @@ struct ThemeValidationDetailView: View {
     private var invalidDetail: some View {
         VStack(alignment: .leading, spacing: 14) {
             MessageBanner(tone: .error,
-                          message: entry.failureReason ?? "校验失败原因未知",
-                          title: "NTM1 无效")
+                          message: "文件可能已损坏或不是本仪表可用的主题包，无法刷入。请重新下载/导入完整的 .ntm 文件。",
+                          title: "这个主题包无效")
             InsetPanel {
                 VStack(alignment: .leading, spacing: 8) {
                     KeyValueRow(key: "文件大小", value: "\(entry.size) B · \(FileSizeText.format(entry.size))")

@@ -306,7 +306,7 @@ struct ThemeMarketSubmitView: View {
                 withAnimation(Motion.standard) { showAdvanced.toggle() }
             } label: {
                 HStack(spacing: 6) {
-                    Text("高级设置（投稿服务地址 / ownerToken）")
+                    Text("高级设置（投稿服务地址 / 管理令牌）")
                         .font(.caption.weight(.semibold))
                         .lineLimit(1)
                         .minimumScaleFactor(0.8)
@@ -325,10 +325,10 @@ struct ThemeMarketSubmitView: View {
             }
             .accessibilityLabel("高级设置")
             if showAdvanced {
-                field("Worker 地址", text: $workerURLText,
+                field("投稿服务地址", text: $workerURLText,
                       placeholder: "留空用内置投稿服务地址")
                 VStack(alignment: .leading, spacing: 3) {
-                    Text("ownerToken（保存在本机钥匙串）")
+                    Text("管理令牌（保存在本机钥匙串）")
                         .font(.caption.weight(.semibold))
                         .foregroundColor(Palette.textSecondary)
                     SecureField("投稿返回或管理员给的令牌，可留空",
@@ -341,7 +341,7 @@ struct ThemeMarketSubmitView: View {
                         .overlay(RoundedRectangle(cornerRadius: Layout.innerRadius,
                                                   style: .continuous)
                             .stroke(Palette.border, lineWidth: 1))
-                        .accessibilityLabel("ownerToken")
+                        .accessibilityLabel("管理令牌")
                 }
                 AppButton(title: "保存高级设置", icon: "checkmark",
                           tone: .secondary, compact: true) {
@@ -350,16 +350,16 @@ struct ThemeMarketSubmitView: View {
                     if !trimmed.isEmpty,
                        CommunityMarketEndpoint.normalizedBaseURL(trimmed) == nil {
                         resultMessage = nil
-                        errorMessage = "Worker 地址无效（须为 https 地址），未保存"
+                        errorMessage = "投稿服务地址无效：请填写以 https:// 开头的地址，未保存"
                         return
                     }
                     CommunityMarketConfig.storedBaseURLString = workerURLText
                     let saved = CommunityMarketTokenStore.save(manageTokenText, slug: slug)
-                    errorMessage = saved ? nil : "ownerToken 写钥匙串失败，未保存"
+                    errorMessage = saved ? nil : "管理令牌没能保存到本机，未保存：请重试"
                     resultMessage = saved ? "已保存，投稿服务地址生效" : nil
                 }
             } else if !CommunityMarketConfig.isConfigured {
-                Text("投稿服务地址被清空且内置地址不可用时，可在高级设置里手动填写 Worker 地址。")
+                Text("投稿服务地址被清空且内置地址不可用时，可在高级设置里手动填写投稿服务地址。")
                     .font(.caption2)
                     .foregroundColor(Palette.amber)
                     .fixedSize(horizontal: false, vertical: true)
@@ -422,7 +422,7 @@ struct ThemeMarketSubmitView: View {
             return "投稿时将同步改写包内 slug「\(packageSlug)」→「\(slug)」，本地文件不变"
         }
         if !CommunityMarketConfig.isConfigured {
-            return "投稿服务地址未配置，展开高级设置填写 Worker 地址"
+            return "投稿服务地址未配置，展开高级设置填写投稿服务地址"
         }
         return nil
     }
@@ -535,7 +535,7 @@ struct ThemeMarketSubmitView: View {
         let trimmedWorker = workerURLText.trimmingCharacters(in: .whitespacesAndNewlines)
         if !trimmedWorker.isEmpty,
            CommunityMarketEndpoint.normalizedBaseURL(trimmedWorker) == nil {
-            errorMessage = "Worker 地址无效（须为 https 地址），已取消投稿"
+            errorMessage = "投稿服务地址无效：请填写以 https:// 开头的地址，已取消投稿"
             return
         }
         CommunityMarketConfig.storedBaseURLString = workerURLText
@@ -570,7 +570,7 @@ struct ThemeMarketSubmitView: View {
     private func batchSubmit() {
         let trimmedWorker = workerURLText.trimmingCharacters(in: .whitespacesAndNewlines)
         if !trimmedWorker.isEmpty, CommunityMarketEndpoint.normalizedBaseURL(trimmedWorker) == nil {
-            errorMessage = "Worker 地址无效（须为 https 地址），已取消投稿"; return
+            errorMessage = "投稿服务地址无效：请填写以 https:// 开头的地址，已取消投稿"; return
         }
         CommunityMarketConfig.storedBaseURLString = workerURLText
         submitting = true; errorMessage = nil; resultMessage = nil

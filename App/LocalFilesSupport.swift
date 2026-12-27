@@ -87,7 +87,7 @@ extension AppModel {
             let failure: FailureMessage? = await Task.detached(priority: .userInitiated) {
                 let fm = FileManager.default
                 guard let docs = fm.urls(for: .documentDirectory, in: .userDomainMask).first else {
-                    return FailureMessage(message: "找不到 App Documents 目录")
+                    return FailureMessage(message: "找不到本机文件目录：请重启 App 后重试")
                 }
                 let target = file.url.standardizedFileURL
                 let root = docs.standardizedFileURL.path + "/"
@@ -134,7 +134,7 @@ extension AppModel {
         }
         let base = newBaseName.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !base.isEmpty, !base.contains("/"), !base.contains("\\"), base != ".", base != ".." else {
-            notice = "文件名不合法"
+            notice = "文件名不能包含 / 或 \\，也不能是空的，请改个名字"
             return
         }
         let ext = file.url.pathExtension
@@ -145,7 +145,7 @@ extension AppModel {
             let failure: FailureMessage? = await Task.detached(priority: .userInitiated) {
                 let fm = FileManager.default
                 guard let docs = fm.urls(for: .documentDirectory, in: .userDomainMask).first else {
-                    return FailureMessage(message: "找不到 App Documents 目录")
+                    return FailureMessage(message: "找不到本机文件目录：请重启 App 后重试")
                 }
                 let root = docs.standardizedFileURL.path + "/"
                 guard file.url.standardizedFileURL.path.hasPrefix(root),
