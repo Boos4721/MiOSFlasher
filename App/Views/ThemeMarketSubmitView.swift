@@ -101,12 +101,20 @@ struct ThemeMarketSubmitView: View {
                             MessageBanner(tone: .error, message: errorMessage)
                                 .operationExpand(active: true)
                         }
-                        submitButton
                         guideLink
                     }
                     .padding(Layout.screenPadding)
+                    .padding(.bottom, 8)
                 }
                 .appScrollDismissKeyboard()
+                .safeAreaInset(edge: .bottom, spacing: 0) {
+                    submitButton
+                        .padding(.horizontal, Layout.screenPadding)
+                        .padding(.top, 10)
+                        .padding(.bottom, 10)
+                        .background(Palette.bg.opacity(0.97))
+                        .overlay(alignment: .top) { DualToneRule(opacity: 0.28) }
+                }
             }
             .navigationTitle("提交我的主题")
             .navigationBarTitleDisplayMode(.inline)
@@ -144,7 +152,11 @@ struct ThemeMarketSubmitView: View {
                     Text("已选 \(batchEntries.count)/\(validLocalThemes.count) 个")
                         .font(.caption2).foregroundColor(Palette.textSecondary)
                     Spacer(minLength: 0)
-                    Button("全选") { selectedPaths = Set(validLocalThemes.map(\.path)) }
+                    Button("全选") {
+                        withAnimation(.spring(response: 0.36, dampingFraction: 0.82)) {
+                            selectedPaths = Set(validLocalThemes.map(\.path))
+                        }
+                    }
                         .font(.caption.weight(.semibold))
                     Button("清空") {
                         selectedPaths.removeAll()
@@ -163,6 +175,9 @@ struct ThemeMarketSubmitView: View {
                         Image(systemName: selectedPaths.contains(entry.path)
                               ? "checkmark.circle.fill" : "circle")
                             .foregroundColor(Palette.toneB)
+                            .scaleEffect(selectedPaths.contains(entry.path) ? 1.12 : 1)
+                            .animation(.spring(response: 0.32, dampingFraction: 0.70),
+                                       value: selectedPaths.contains(entry.path))
                         VStack(alignment: .leading, spacing: 1) {
                             Text(entry.displayName)
                                 .font(.subheadline.weight(.semibold))
@@ -183,7 +198,8 @@ struct ThemeMarketSubmitView: View {
                     .overlay(RoundedRectangle(cornerRadius: Layout.innerRadius,
                                               style: .continuous)
                         .stroke(selectedPaths.contains(entry.path)
-                                ? Palette.toneB : Palette.border, lineWidth: 1))
+                                ? Palette.toneB : Palette.border,
+                                lineWidth: selectedPaths.contains(entry.path) ? 1.5 : 1))
                 }
                 .buttonStyle(PressableButtonStyle())
                 .accessibilityLabel("选择主题 \(entry.displayName) 投稿")
@@ -284,11 +300,10 @@ struct ThemeMarketSubmitView: View {
     private var advancedSection: some View {
         VStack(alignment: .leading, spacing: 8) {
             Button {
-                withAnimation(.easeInOut(duration: 0.2)) { showAdvanced.toggle() }
+                withAnimation(.spring(response: 0.40, dampingFraction: 0.84)) { showAdvanced.toggle() }
             } label: {
                 HStack(spacing: 4) {
-                    Image(systemName: showAdvanced ? "chevron.down" : "chevron.right")
-                        .font(.caption2.weight(.semibold))
+                    DisclosureChevron(expanded: showAdvanced)
                     Text("高级设置（投稿服务地址 / ownerToken）")
                         .font(.caption.weight(.semibold))
                     Spacer()

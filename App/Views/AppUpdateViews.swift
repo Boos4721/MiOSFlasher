@@ -534,11 +534,10 @@ struct AppUpdateCard: View {
                 .accessibilityLabel("自动检查更新")
             }
             Button {
-                withAnimation(.easeOut(duration: 0.18)) { showSettings.toggle() }
+                withAnimation(.spring(response: 0.40, dampingFraction: 0.84)) { showSettings.toggle() }
             } label: {
                 HStack(spacing: 6) {
-                    Image(systemName: showSettings ? "chevron.down" : "chevron.right")
-                        .font(.caption.weight(.semibold))
+                    DisclosureChevron(expanded: showSettings)
                     Text("下载线路与检查来源")
                         .font(.footnote.weight(.semibold))
                     Spacer(minLength: 0)
@@ -554,6 +553,7 @@ struct AppUpdateCard: View {
             .accessibilityLabel("下载线路与检查来源，当前 \(model.appUpdateRoute.title)")
             if showSettings {
                 settingsPanel
+                    .operationExpand(active: showSettings)
             }
         }
         .accessibilityIdentifier("update-settings-card")

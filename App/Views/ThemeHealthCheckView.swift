@@ -215,12 +215,10 @@ struct ThemeHealthCheckView: View {
     private var passedSection: some View {
         VStack(alignment: .leading, spacing: 8) {
             Button {
-                withAnimation(.easeOut(duration: 0.15)) { showPassed.toggle() }
+                withAnimation(.spring(response: 0.40, dampingFraction: 0.84)) { showPassed.toggle() }
             } label: {
                 HStack(spacing: 6) {
-                    Image(systemName: showPassed ? "chevron.down" : "chevron.right")
-                        .font(.caption.weight(.semibold))
-                        .foregroundColor(Palette.textSecondary)
+                    DisclosureChevron(expanded: showPassed)
                     Text("通过项（\(checker.report?.passed ?? 0)）")
                         .font(.footnote.weight(.semibold))
                         .foregroundColor(Palette.text)

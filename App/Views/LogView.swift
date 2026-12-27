@@ -16,26 +16,56 @@ enum LogSection: String, CaseIterable, Identifiable {
     var title: String { self == .logs ? "运行日志" : "关于与更新" }
 }
 
+private enum LogFilter: String, CaseIterable {
+    case all = "全部"
+    case error = "错误"
+    case warn = "警告"
+
+    func matches(_ text: String) -> Bool {
+        switch self {
+        case .all: return true
+        case .error: return text.contains("[ERR]")
+        case .warn: return text.contains("[WARN]")
+        }
+    }
+}
+
 struct LogScreen: View {
     @EnvironmentObject private var model: AppModel
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var exportItem: LogExportItem?
     @State private var section: LogSection = UIDemo.initialLogSection
     @State private var copiedAll = false
     @State private var confirmClear = false
+    @State private var logFilter: LogFilter = .all
+
+    private var filteredLogs: [LogEntry] {
+        model.logs.filter { logFilter.matches($0.text) }
+    }
 
     var body: some View {
         ZStack {
             Palette.bg.ignoresSafeArea()
             VStack(spacing: 12) {
                 sectionPicker
-                switch section {
-                case .logs:
-                    header
-                    logPanel
-                    footer
-                case .about:
-                    aboutContent
+                Group {
+                    switch section {
+                    case .logs:
+                        VStack(spacing: 12) {
+                            header
+                            filterBar
+                            logPanel
+                            footer
+                        }
+                    case .about:
+                        aboutContent
+                    }
                 }
+                .transition(reduceMotion ? .opacity
+                            : .opacity.combined(with: .move(edge: .trailing)))
+                .animation(reduceMotion ? .easeOut(duration: 0.18)
+                           : .spring(response: 0.40, dampingFraction: 0.86),
+                           value: section)
             }
             .padding(.horizontal, Layout.screenPadding)
             .padding(.top, 12)
@@ -91,6 +121,45 @@ struct LogScreen: View {
         }
     }
 
+    private var filterBar: some View {
+        HStack(spacing: 8) {
+            ForEach(LogFilter.allCases, id: \.self) { item in
+                let count = model.logs.filter { item.matches($0.text) }.count
+                let selected = logFilter == item
+                Button {
+                    Haptics.selection()
+                    withAnimation(reduceMotion ? .easeOut(duration: 0.15)
+                                  : .spring(response: 0.36, dampingFraction: 0.82)) {
+                        logFilter = item
+                    }
+                } label: {
+                    Text("\(item.rawValue) \(count)")
+                        .font(.caption.weight(.semibold))
+                        .foregroundColor(selected ? Palette.onFill
+                                         : (item == .error ? Palette.red
+                                            : (item == .warn ? Palette.amber : Palette.textSecondary)))
+                        .padding(.horizontal, 12)
+                        .frame(minHeight: 32)
+                        .background(Capsule().fill(selected
+                            ? (item == .error ? Palette.red
+                               : (item == .warn ? Palette.amber : Palette.toneB))
+                            : Palette.surface))
+                        .overlay(Capsule().stroke(selected ? Color.clear : Palette.border, lineWidth: 1))
+                        .contentShape(Capsule())
+                }
+                .buttonStyle(PressableButtonStyle())
+                .accessibilityLabel("筛选\(item.rawValue)日志，共\(count)条")
+                .accessibilityAddTraits(selected ? .isSelected : [])
+            }
+            Spacer(minLength: 0)
+            if logFilter != .all {
+                Text("复制/导出仍为全部")
+                    .font(.caption2)
+                    .foregroundColor(Palette.muted)
+            }
+        }
+    }
+
     private var headerTitle: some View {
         HStack(alignment: .center, spacing: 8) {
             DualToneMark(height: 24)
@@ -141,13 +210,37 @@ struct LogScreen: View {
         ScrollViewReader { proxy in
             ScrollView {
                 if model.logs.isEmpty {
-                    Text("暂无日志")
-                        .font(.footnote)
-                        .foregroundColor(Palette.muted)
-                        .frame(maxWidth: .infinity, alignment: .center)
-                        .padding(.top, 24)
+                    VStack(spacing: 8) {
+                        Image(systemName: "doc.text.magnifyingglass")
+                            .font(.title3)
+                            .foregroundColor(Palette.toneB)
+                        Text("暂无日志")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundColor(Palette.text)
+                        Text("连接、刷机与主题操作后，记录会实时出现在这里。")
+                            .font(.caption)
+                            .foregroundColor(Palette.textSecondary)
+                            .multilineTextAlignment(.center)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .center)
+                    .padding(.top, 36)
+                    .padding(.horizontal, 16)
+                } else if filteredLogs.isEmpty {
+                    VStack(spacing: 8) {
+                        Image(systemName: "checkmark.circle")
+                            .font(.title3)
+                            .foregroundColor(Palette.green)
+                        Text("没有\(logFilter.rawValue)日志")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundColor(Palette.text)
+                        Text("切回「全部」可查看完整记录。")
+                            .font(.caption)
+                            .foregroundColor(Palette.textSecondary)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .center)
+                    .padding(.top, 36)
                 } else {
-                    LogRowsView(logs: model.logs).equatable()
+                    LogRowsView(logs: filteredLogs).equatable()
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -156,7 +249,7 @@ struct LogScreen: View {
             .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(Palette.border, lineWidth: 1))
             .onAppear { scrollToLatest(proxy) }
             .onReceive(model.$logs) { logs in
-                guard let last = logs.last else { return }
+                guard let last = logs.filter({ logFilter.matches($0.text) }).last else { return }
                 withAnimation(.easeOut(duration: 0.15)) {
                     proxy.scrollTo(last.id, anchor: .bottom)
                 }
@@ -179,7 +272,7 @@ struct LogScreen: View {
     }
 
     private func scrollToLatest(_ proxy: ScrollViewProxy) {
-        guard let last = model.logs.last else { return }
+        guard let last = filteredLogs.last else { return }
         withAnimation(.easeOut(duration: 0.15)) {
             proxy.scrollTo(last.id, anchor: .bottom)
         }

@@ -57,16 +57,30 @@ struct ThemeMarketView: View {
             ZStack {
                 Palette.bg.ignoresSafeArea()
                 ScrollView {
-                    VStack(spacing: 12) {
+                    LazyVStack(spacing: 12, pinnedViews: [.sectionHeaders]) {
                         heroCard
-                        searchBar
-                        filterBar
-                        banners
-                        content
+                            .padding(.horizontal, Layout.screenPadding)
+                        VStack(spacing: 8) { banners }
+                            .padding(.horizontal, Layout.screenPadding)
+                        Section {
+                            content
+                                .padding(.horizontal, Layout.screenPadding)
+                        } header: {
+                            VStack(spacing: 8) {
+                                searchBar
+                                filterBar
+                            }
+                            .padding(.horizontal, Layout.screenPadding)
+                            .padding(.top, 8)
+                            .padding(.bottom, 8)
+                            .background(Palette.bg.opacity(0.96))
+                            .overlay(alignment: .bottom) { DualToneRule(opacity: 0.28) }
+                        }
                     }
-                    .padding(.horizontal, Layout.screenPadding)
                     .padding(.top, 12)
                     .padding(.bottom, 24)
+                    .animation(.spring(response: 0.40, dampingFraction: 0.84),
+                               value: model.marketLoading)
                 }
                 .appScrollDismissKeyboard()
                 .refreshable {
@@ -196,7 +210,8 @@ struct ThemeMarketView: View {
             Menu {
                 ForEach(MarketSort.allCases, id: \.self) { item in
                     Button {
-                        sort = item
+                        Haptics.selection()
+                        withAnimation(.spring(response: 0.38, dampingFraction: 0.82)) { sort = item }
                     } label: {
                         if sort == item {
                             Label(item.rawValue, systemImage: "checkmark")
@@ -225,7 +240,7 @@ struct ThemeMarketView: View {
         let selected = filter == item
         return Button {
             Haptics.selection()
-            withAnimation(.easeInOut(duration: 0.2)) { filter = item }
+            withAnimation(.spring(response: 0.38, dampingFraction: 0.82)) { filter = item }
         } label: {
             Text("\(item.rawValue) \(count(for: item))")
                 .font(.caption.weight(.semibold))
@@ -255,15 +270,18 @@ struct ThemeMarketView: View {
         if model.marketOffline {
             MessageBanner(tone: .warning,
                           message: "当前离线或刷新失败，显示的是缓存索引\(fetchedAtSuffix)。联网后下拉刷新。")
+                .operationExpand(active: model.marketOffline)
         }
         if let notice = model.marketNotice {
             MessageBanner(tone: .success, message: notice)
+                .operationExpand(active: model.marketNotice != nil)
         }
         if !model.remoteConfig.market.notice.isEmpty {
             MessageBanner(tone: .info, message: model.remoteConfig.market.notice)
         }
         if let error = model.marketError {
             MessageBanner(tone: .error, message: error)
+                .operationExpand(active: model.marketError != nil)
         }
     }
 
@@ -313,7 +331,7 @@ struct ThemeMarketView: View {
                                     onOpen: { selectedEntry = entry })
                 }
             }
-            .animation(.easeInOut(duration: 0.22), value: displayedEntries.map(\.id))
+            .animation(.spring(response: 0.42, dampingFraction: 0.86), value: displayedEntries.map(\.id))
         }
     }
 
@@ -450,12 +468,15 @@ private struct ThemeMarketDetailView: View {
                                     MarketBadge(text: "已导入", tone: Palette.green)
                                 }
                             }
-                            HStack(spacing: 6) {
-                                MarketMetaChip(icon: "person.crop.circle", text: entry.author)
-                                MarketMetaChip(icon: "tag", text: "v\(entry.version)")
-                                MarketMetaChip(icon: "cpu", text: "固件 \(entry.firmware)")
-                                MarketMetaChip(icon: "internaldrive", text: entry.sizeLabel)
-                                MarketMetaChip(icon: "doc.text", text: entry.license)
+                            ScrollView(.horizontal, showsIndicators: false) {
+                                HStack(spacing: 6) {
+                                    MarketMetaChip(icon: "person.crop.circle", text: entry.author)
+                                    MarketMetaChip(icon: "tag", text: "v\(entry.version)")
+                                    MarketMetaChip(icon: "cpu", text: "固件 \(entry.firmware)")
+                                    MarketMetaChip(icon: "internaldrive", text: entry.sizeLabel)
+                                    MarketMetaChip(icon: "doc.text", text: entry.license)
+                                }
+                                .padding(.vertical, 1)
                             }
                         }
                         if !entry.description.isEmpty {
@@ -467,9 +488,11 @@ private struct ThemeMarketDetailView: View {
 
                         if let notice = model.marketNotice {
                             MessageBanner(tone: .success, message: notice)
+                                .operationExpand(active: model.marketNotice != nil)
                         }
                         if let error = model.marketError {
                             MessageBanner(tone: .error, message: error)
+                                .operationExpand(active: model.marketError != nil)
                         }
 
                         VStack(spacing: 9) {
@@ -500,6 +523,7 @@ private struct ThemeMarketDetailView: View {
                             .padding(12)
                             .background(RoundedRectangle(cornerRadius: Layout.innerRadius, style: .continuous).fill(Palette.surface))
                             .overlay(RoundedRectangle(cornerRadius: Layout.innerRadius, style: .continuous).stroke(Palette.border, lineWidth: 1))
+                            .operationExpand(active: downloading)
                         }
 
                         Text("下载后先校验 SHA-256 / CRC32 / NTM 包结构，校验不过不会导入。一键刷入会先做只读车辆体检，确认后才上传启用。")
@@ -572,7 +596,7 @@ private struct ThemeMarketDetailView: View {
             .frame(maxWidth: .infinity)
             .padding(.vertical, 14)
             .background(RoundedRectangle(cornerRadius: Layout.innerRadius, style: .continuous)
-                .fill(LinearGradient(colors: [Palette.toneB, Palette.toneB.opacity(0.8)],
+                .fill(LinearGradient(colors: [Palette.toneA, Palette.toneB],
                                      startPoint: .leading, endPoint: .trailing)))
             .shadow(color: Palette.toneB.opacity(disabled ? 0 : 0.35), radius: 10, x: 0, y: 4)
         }

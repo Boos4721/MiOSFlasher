@@ -2661,13 +2661,13 @@ final class AppModel: ObservableObject {
         let unique = urls.filter { seen.insert($0.standardizedFileURL.path).inserted }
         guard !unique.isEmpty else { return }
         if unique.count == 1, let first = unique.first { pickThemeFile(url: first); return }
-        batchThemeOperation = "批量导入 0/\(unique.count)"
+        batchThemeOperation = "导入 .ntm 文件 0/\(unique.count)"
         Task {
             defer { self.batchThemeOperation = nil }
             var ok: [String] = []
             var bad: [String] = []
             for (index, url) in unique.enumerated() {
-                self.batchThemeOperation = "批量导入 \(index + 1)/\(unique.count)：\(url.lastPathComponent)"
+                self.batchThemeOperation = "导入 .ntm 文件 \(index + 1)/\(unique.count)：\(url.lastPathComponent)"
                 if url.hasDirectoryPath { bad.append("\(url.lastPathComponent)：是文件夹"); continue }
                 guard url.pathExtension.lowercased() == "ntm" else {
                     bad.append("\(url.lastPathComponent)：不是 .ntm 主题包"); continue
@@ -2691,10 +2691,10 @@ final class AppModel: ObservableObject {
                 }
             }
             self.refreshLocalThemeFiles()
-            let detail = "批量导入完成：成功 \(ok.count) 个"
+            let detail = "导入完成：成功 \(ok.count) 个"
                 + (bad.isEmpty ? "" : "，失败 \(bad.count) 个（\(bad.joined(separator: "；"))）")
             self.log(detail)
-            self.notice = self.batchSummary("批量导入完成：成功 \(ok.count) 个", failures: bad)
+            self.notice = self.batchSummary("导入完成：成功 \(ok.count) 个", failures: bad)
         }
     }
 

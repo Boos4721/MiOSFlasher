@@ -352,6 +352,27 @@ private struct OperationPopInModifier: ViewModifier {
     }
 }
 
+/// 统一展开箭头：折叠态明确可点，展开时旋转；减弱动态效果时不旋转动画。
+struct DisclosureChevron: View {
+    let expanded: Bool
+    var tint: Color = Palette.toneB
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        Image(systemName: "chevron.down")
+            .font(.caption.weight(.bold))
+            .foregroundColor(tint)
+            .rotationEffect(.degrees(expanded ? 180 : 0))
+            .frame(width: 26, height: 26)
+            .background(Circle().fill(tint.opacity(expanded ? 0.20 : 0.12)))
+            .overlay(Circle().stroke(tint.opacity(0.32), lineWidth: 1))
+            .animation(reduceMotion ? .easeOut(duration: 0.15)
+                       : .spring(response: 0.36, dampingFraction: 0.82),
+                       value: expanded)
+            .accessibilityHidden(true)
+    }
+}
+
 /// 分组吸顶标题：计数与所属操作贴在标题行，滚动时由 LazyVStack pinnedViews 固定。
 struct StickySectionHeader<Trailing: View>: View {
     let title: String

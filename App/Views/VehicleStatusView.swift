@@ -16,14 +16,17 @@ struct VehicleStatusView: View {
                     header
                     if let error = model.vehicleStatusError {
                         MessageBanner(tone: .warning, message: error)
+                            .operationExpand(active: model.vehicleStatusError != nil)
                     }
                     if model.vehicleStatusRefreshing && model.vehicleStatusSnapshot == nil {
                         LoadingStateCard(title: "正在只读刷新车况…",
                                          message: "读取版本、BLE 信号与已验证寄存器（不写入任何寄存器）。")
                     } else if let snapshot = model.vehicleStatusSnapshot {
                         summaryCard(snapshot)
-                        ForEach(snapshot.sections) { section in
+                            .cardEntrance(index: 0)
+                        ForEach(Array(snapshot.sections.enumerated()), id: \.element.id) { index, section in
                             sectionCard(section).id(section.id)
+                                .cardEntrance(index: index + 1)
                         }
                         if snapshot.history.count >= 2 {
                             historyCard(snapshot).id("history")

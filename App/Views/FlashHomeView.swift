@@ -16,6 +16,8 @@ struct FlashHomeView: View {
                     VStack(spacing: Layout.sectionSpacing) {
                         FlashGuardBanner()
                             .id("flash-guard")
+                            .operationExpand(active: model.flashGuardBannerText != nil
+                                             || model.flashGuardResumeMessage != nil)
                         FlashPipelineCard()
                             .cardEntrance(index: 0)
                             .id("pipeline")
@@ -253,10 +255,10 @@ struct FlashPipelineCard: View {
                                 .font(.system(.caption, design: .monospaced).weight(.bold))
                                 .foregroundColor(progressBadgeColor)
                         }
-                        Image(systemName: "chevron.down")
-                            .font(.caption.weight(.semibold))
-                            .foregroundColor(Palette.muted)
-                            .rotationEffect(.degrees(progressExpanded ? 180 : 0))
+                        Text(progressExpanded ? "收起" : "展开")
+                            .font(.caption2.weight(.semibold))
+                            .foregroundColor(Palette.toneB)
+                        DisclosureChevron(expanded: progressExpanded)
                     }
                     .contentShape(Rectangle())
                 }
@@ -480,6 +482,7 @@ struct ConnectionCard: View {
 
             if !filtered.isEmpty {
                 VStack(spacing: 8) {
+                    // 设备出现/消失时平滑增减，不整卡跳变。
                     ForEach(filtered.prefix(14)) { device in
                         DeviceRow(device: device,
                                   isMine: VehicleMemory.matches(advertisedName: device.name,
@@ -503,12 +506,14 @@ struct ConnectionCard: View {
                 .padding(12)
                 .background(RoundedRectangle(cornerRadius: Layout.innerRadius, style: .continuous).fill(Palette.surfaceInset))
                 .overlay(RoundedRectangle(cornerRadius: Layout.innerRadius, style: .continuous).stroke(Palette.border, lineWidth: 1))
+                .operationExpand(active: model.scanning)
             }
 
             rememberedVehiclePanel
 
             if let identity = model.identity {
                 InsetPanel {
+                    // 识别到车辆后展开详情
                     VStack(alignment: .leading, spacing: 8) {
                         KeyValueRow(key: "车辆 SN", value: identity.serial, copyable: true)
                         KeyValueRow(key: "车型", value: identity.modelName ?? "九号车型")
@@ -540,6 +545,7 @@ struct ConnectionCard: View {
 
             if let reason = model.disconnectBlockReason {
                 MessageBanner(tone: .warning, message: reason)
+                    .operationExpand(active: model.disconnectBlockReason != nil)
             }
 
             AppButton(title: "清除本机配对密钥", icon: "trash", tone: .danger,
@@ -870,10 +876,12 @@ struct WifiCard: View {
 
             if let reason = model.wifiConflictReason {
                 MessageBanner(tone: .warning, message: reason)
+                    .operationExpand(active: model.wifiConflictReason != nil)
             }
 
             if model.hotspotStage != .idle {
                 HotspotStageProgressView(stage: model.hotspotStage)
+                    .operationExpand(active: model.hotspotStage != .idle)
             }
 
             if let info = model.wifiInfo {
@@ -1037,8 +1045,10 @@ struct WifiCard: View {
         let status = model.wifiStatus
         if status.contains("已就绪") || status.contains("可刷机/可传主题") {
             MessageBanner(tone: .success, message: status)
+                .operationExpand(active: true)
         } else if status.contains("自动连接未成功") {
             MessageBanner(tone: .warning, message: status)
+                .operationExpand(active: true)
         } else if status.contains("失败") || status.contains("未连通") || status.contains("没有 Wi-Fi 地址") || status.contains("不可用") || status.contains("超时") || status.contains("跳过") {
             MessageBanner(tone: .error, message: status,
                           guidance: "下一步：确认仪表已上电并广播热点；自动加入失败时可点「打开 Wi-Fi 设置」手动连接，或复制密码后在系统 Wi-Fi 中连接。")
@@ -1142,7 +1152,7 @@ struct OtaCard: View {
             InsetPanel {
                 VStack(alignment: .leading, spacing: 6) {
                     Button {
-                        withAnimation(.easeInOut(duration: 0.25)) {
+                        withAnimation(.spring(response: 0.42, dampingFraction: 0.84)) {
                             firmwareVersionsExpanded.toggle()
                         }
                     } label: {
@@ -1157,10 +1167,8 @@ struct OtaCard: View {
                             Text(firmwareVersionsExpanded ? "收起" : "展开")
                                 .font(.caption.weight(.semibold))
                                 .foregroundColor(Palette.toneA)
-                            Image(systemName: "chevron.down")
-                                .font(.caption.weight(.bold))
-                                .foregroundColor(Palette.toneA)
-                                .rotationEffect(.degrees(firmwareVersionsExpanded ? 180 : 0))
+                            DisclosureChevron(expanded: firmwareVersionsExpanded,
+                                              tint: Palette.toneA)
                         }
                         .contentShape(Rectangle())
                     }
@@ -1344,6 +1352,7 @@ struct OtaCard: View {
                     }
                 case .failed(_, let message):
                     MessageBanner(tone: .error, message: "下载失败：\(message)。可重试，或换个网络再试。")
+                        .operationExpand(active: true)
                 case .done:
                     Text("已载入为当前包。下一步：点上方「校验固件包」，确认无误后再开始刷机。")
                         .font(.caption2)

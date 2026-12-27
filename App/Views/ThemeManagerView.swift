@@ -254,7 +254,7 @@ struct ThemeManagerView: View {
                     .font(.footnote.weight(.semibold))
                     .foregroundColor(Palette.toneB)
                 VStack(alignment: .leading, spacing: 1) {
-                    Text(model.batchThemeOperation ?? "批量模式 · 已选 \(batchSelectedEntries.count) 个")
+                    Text(model.batchThemeOperation ?? "批量管理 · 已选 \(batchSelectedEntries.count) 个")
                         .font(.footnote.weight(.semibold))
                         .foregroundColor(Palette.text)
                         .lineLimit(1)
@@ -276,7 +276,7 @@ struct ThemeManagerView: View {
                         .frame(minWidth: 44, minHeight: 36)
                         .contentShape(Rectangle())
                         .buttonStyle(PressableButtonStyle())
-                        .accessibilityLabel("完成批量选择")
+                        .accessibilityLabel("完成批量管理")
                 }
             }
             if model.batchThemeOperation == nil {
@@ -544,8 +544,7 @@ struct ThemeManagerView: View {
                 }
 
                 Section {
-                    LocalThemeFilesToolbarCard(showThemePicker: $showThemePicker,
-                                               searchText: $localSearchText,
+                    LocalThemeFilesToolbarCard(searchText: $localSearchText,
                                                sortOrder: $localSortOrder)
                         .cardStackRow()
 
@@ -557,14 +556,8 @@ struct ThemeManagerView: View {
                     } else if model.localThemeFiles.isEmpty {
                         EmptyStateCard(icon: "doc.badge.plus",
                                        title: "还没有本机 .ntm 主题",
-                                       message: "点下方「选择本地 .ntm」从「文件」App 导入；也可以把 .ntm 通过 AirDrop 或「文件」App 放入「我的 iPhone → MIOS Flasher」（含 Inbox），再点刷新。导入后会立即显示在这里并给出校验结果。",
-                                       tint: Palette.toneB,
-                                       actionTitle: "选择本地 .ntm",
-                                       actionIcon: "square.and.arrow.down",
-                                       action: {
-                                           model.log("正在打开系统文件选择器…")
-                                           showThemePicker = true
-                                       })
+                                       message: "点页面上方主题管理卡里的「导入 .ntm 文件」从「文件」App 导入（可多选）；也可以把 .ntm 通过 AirDrop 或「文件」App 放入「我的 iPhone → MIOS Flasher」（含 Inbox），再点刷新。导入后会立即显示在这里并给出校验结果。",
+                                       tint: Palette.toneB)
                             .cardStackRow()
                     } else if filteredLocalThemeFiles.isEmpty {
                         EmptyStateCard(icon: "magnifyingglass",
@@ -610,7 +603,7 @@ struct ThemeManagerView: View {
                                             }
                                         }
                                     }
-                                    .accessibilityLabel("批量选择 \(entry.fileName)")
+                                    .accessibilityLabel("批量管理选择 \(entry.fileName)")
                                     .accessibilityValue(batchSelectedPaths.contains(entry.path)
                                                         ? "已选" : "未选")
                                 Image(systemName: batchSelectedPaths.contains(entry.path)
@@ -638,7 +631,7 @@ struct ThemeManagerView: View {
                                 HStack(spacing: 4) {
                                     Image(systemName: batchSelecting ? "checkmark" : "checklist")
                                         .font(.caption2.weight(.bold))
-                                    Text(batchSelecting ? "完成" : "批量选择")
+                                    Text(batchSelecting ? "完成" : "批量管理")
                                         .font(.caption.weight(.bold))
                                 }
                                 .foregroundColor(Palette.toneB)
@@ -651,7 +644,7 @@ struct ThemeManagerView: View {
                             .buttonStyle(PressableButtonStyle())
                             .disabled(model.batchThemeOperation != nil)
                             .opacity(model.batchThemeOperation != nil ? 0.45 : 1)
-                            .accessibilityLabel(batchSelecting ? "完成批量选择" : "批量选择本机主题")
+                            .accessibilityLabel(batchSelecting ? "完成批量管理" : "批量管理本机主题，可多选删除")
                         }
                     }
                     .id("local-theme-files")
@@ -899,7 +892,7 @@ struct ThemeOverviewCard: View {
                               disabled: model.themeBusy || model.themeConflictReason != nil) {
                         model.refreshCatalog()
                     }
-                    AppButton(title: "批量导入 .ntm", icon: "square.and.arrow.down", tone: .neutral) {
+                    AppButton(title: "导入 .ntm 文件", icon: "square.and.arrow.down", tone: .neutral) {
                         model.log("正在打开系统文件选择器…")
                         showThemePicker = true
                     }
@@ -919,7 +912,7 @@ struct ThemeOverviewCard: View {
                               disabled: model.themeBusy || model.themeConflictReason != nil) {
                         model.refreshCatalog()
                     }
-                    AppButton(title: "批量导入 .ntm", icon: "square.and.arrow.down", tone: .neutral) {
+                    AppButton(title: "导入 .ntm 文件", icon: "square.and.arrow.down", tone: .neutral) {
                         model.log("正在打开系统文件选择器…")
                         showThemePicker = true
                     }
@@ -927,7 +920,7 @@ struct ThemeOverviewCard: View {
             } else {
                 // 未连接：离线可用的导入为主按钮；刷新置灰并写明原因，不让人猜。
                 AdaptiveActionRow {
-                    AppButton(title: "批量导入 .ntm", icon: "square.and.arrow.down",
+                    AppButton(title: "导入 .ntm 文件", icon: "square.and.arrow.down",
                               tone: .accent, filled: true) {
                         model.log("正在打开系统文件选择器…")
                         showThemePicker = true

@@ -20,7 +20,6 @@ enum ThemeFileDateText {
 
 struct LocalThemeFilesToolbarCard: View {
     @EnvironmentObject private var model: AppModel
-    @Binding var showThemePicker: Bool
     @Binding var searchText: String
     @Binding var sortOrder: ThemeFileSortOrder
 
@@ -64,10 +63,22 @@ struct LocalThemeFilesToolbarCard: View {
                 .accessibilityLabel("刷新本机主题文件列表")
             }
 
-            AppButton(title: "批量导入 .ntm 主题包（可多选）", icon: "square.and.arrow.down", tone: .accent, filled: true) {
-                model.log("正在打开系统文件选择器…")
-                showThemePicker = true
+            HStack(spacing: 7) {
+                Image(systemName: "square.and.arrow.down")
+                    .font(.caption.weight(.semibold))
+                    .foregroundColor(Palette.toneB)
+                Text("导入入口在页面上方「导入 .ntm 文件」（可多选）；这里负责搜索、排序与批量管理删除。")
+                    .font(.caption)
+                    .foregroundColor(Palette.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 0)
             }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 8)
+            .background(RoundedRectangle(cornerRadius: Layout.innerRadius, style: .continuous)
+                .fill(Palette.toneB.opacity(0.08)))
+            .overlay(RoundedRectangle(cornerRadius: Layout.innerRadius, style: .continuous)
+                .stroke(Palette.toneB.opacity(0.24), lineWidth: 1))
 
             if !model.localThemeFiles.isEmpty {
                 searchField

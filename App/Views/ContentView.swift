@@ -180,6 +180,8 @@ struct StatusHeaderView: View {
     @State private var expanded = false
     @State private var manuallyExpanded = false
     @State private var autoExpandGeneration = 0
+    @State private var lastAutoExpandAt: Date?
+    @State private var lastManualCollapseAt: Date?
     var onGoConnect: () -> Void = {}
 
     private var expandAnimation: Animation {
@@ -231,7 +233,7 @@ struct StatusHeaderView: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: expanded ? 9 : 0) {
+        VStack(alignment: .leading, spacing: expanded ? 10 : 0) {
             Group {
                 if dynamicTypeSize.isAccessibilitySize {
                     accessibleBody
@@ -239,18 +241,40 @@ struct StatusHeaderView: View {
                     compactBody
                 }
             }
-            if expanded && !dynamicTypeSize.isAccessibilitySize {
+            if expanded {
+                Divider()
+                    .overlay(Palette.border.opacity(0.7))
                 expandedDetail
                     .operationExpand(active: expanded)
             }
         }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 10)
+        .background(
+            RoundedRectangle(cornerRadius: Layout.cardRadius, style: .continuous)
+                .fill(Palette.surface)
+                .shadow(color: Palette.cardShadow, radius: expanded ? 12 : 7,
+                        x: 0, y: expanded ? 5 : 3)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: Layout.cardRadius, style: .continuous)
+                .stroke(expanded ? Palette.toneB.opacity(0.38) : Palette.border,
+                        lineWidth: 1)
+        )
         .padding(.horizontal, Layout.screenPadding)
-        .padding(.vertical, 9)
+        .padding(.top, 8)
+        .padding(.bottom, 6)
         .background(Palette.bg)
         .animation(expandAnimation, value: expanded)
-        .onChange(of: model.identity?.serial) { _ in autoExpandBriefly() }
-        .onChange(of: model.tftVersionRaw) { _ in autoExpandBriefly() }
-        .onChange(of: model.bluetoothReady) { _ in autoExpandBriefly() }
+        .onChange(of: model.identity?.serial) { serial in
+            if serial != nil { autoExpandBriefly() }
+        }
+        .onChange(of: model.tftVersionRaw) { raw in
+            if raw != nil { autoExpandBriefly() }
+        }
+        .onChange(of: model.bluetoothReady) { ready in
+            if ready { autoExpandBriefly() }
+        }
     }
 
     private func toggleExpanded() {
@@ -259,38 +283,42 @@ struct StatusHeaderView: View {
         withAnimation(expandAnimation) {
             expanded.toggle()
             manuallyExpanded = expanded
+            if !expanded { lastManualCollapseAt = Date() }
         }
     }
 
+    /// 只在有意义的状态到达时短暂展开：手动展开不自动收，手动收起后
+    /// 30 秒内不被自动展开打扰，连续状态变化 8 秒内只展开一次。
     private func autoExpandBriefly() {
         guard !manuallyExpanded else { return }
+        let now = Date()
+        if let collapsedAt = lastManualCollapseAt,
+           now.timeIntervalSince(collapsedAt) < 30 { return }
+        if let last = lastAutoExpandAt,
+           now.timeIntervalSince(last) < 8 { return }
+        lastAutoExpandAt = now
         autoExpandGeneration += 1
         let generation = autoExpandGeneration
         withAnimation(expandAnimation) { expanded = true }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 2.8) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2.4) {
             guard generation == autoExpandGeneration, !manuallyExpanded else { return }
             withAnimation(expandAnimation) { expanded = false }
         }
     }
 
-    /// 展开详情：连接提示、车辆、TFT 与版本完整保留，不因收紧顶栏而丢失。
+    /// 展开详情只补折叠态没有的信息，不重复车辆/TFT/版本，避免展开时高度跳变。
     private var expandedDetail: some View {
-        VStack(alignment: .leading, spacing: 7) {
+        VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .top, spacing: 8) {
                 Image(systemName: model.identity == nil ? "antenna.radiowaves.left.and.right" : "checkmark.circle.fill")
                     .font(.footnote.weight(.semibold))
                     .foregroundColor(tone)
                     .padding(.top, 1)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(vehicleText)
-                        .font(.footnote.weight(.medium))
-                        .foregroundColor(Palette.text)
-                        .fixedSize(horizontal: false, vertical: true)
-                    Text(detailHint)
-                        .font(.caption)
-                        .foregroundColor(Palette.textSecondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
+                    .accessibilityHidden(true)
+                Text(detailHint)
+                    .font(.caption)
+                    .foregroundColor(Palette.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 4)
                 if model.identity == nil {
                     Button {
@@ -314,31 +342,25 @@ struct StatusHeaderView: View {
                     .accessibilityLabel("前往刷机页连接车辆")
                 }
             }
-            HStack(spacing: 6) {
-                StatusBadge(text: tftText, icon: tftIcon, color: tftColor)
-                StatusBadge(text: "v\(AppModel.appVersion) · \(model.buildLabel)",
-                            icon: "app.badge", color: Palette.textSecondary)
-                Spacer(minLength: 0)
-                Text("MIOS Flasher · by Boos4721")
-                    .font(.caption2)
-                    .foregroundColor(Palette.muted)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.75)
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 6) {
+                    StatusBadge(text: model.bluetoothReady ? "蓝牙就绪" : "蓝牙未就绪",
+                                icon: "dot.radiowaves.left.and.right",
+                                color: model.bluetoothReady ? Palette.toneB : Palette.amber)
+                    StatusBadge(text: model.tftIP.isEmpty ? "Wi-Fi 未建立" : "Wi-Fi \(model.tftIP)",
+                                icon: "wifi",
+                                color: model.tftIP.isEmpty ? Palette.textSecondary : Palette.green)
+                    StatusBadge(text: "v\(AppModel.appVersion) · \(model.buildLabel)",
+                                icon: "app.badge", color: Palette.textSecondary)
+                    Text("MIOS Flasher · by Boos4721")
+                        .font(.caption2)
+                        .foregroundColor(Palette.muted)
+                        .lineLimit(1)
+                }
+                .padding(.vertical, 1)
             }
         }
-        .padding(11)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(
-            RoundedRectangle(cornerRadius: Layout.innerRadius, style: .continuous)
-                .fill(LinearGradient(colors: [Palette.toneA.opacity(0.10),
-                                              Palette.surface,
-                                              Palette.toneB.opacity(0.10)],
-                                     startPoint: .leading, endPoint: .trailing))
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: Layout.innerRadius, style: .continuous)
-                .stroke(Palette.border, lineWidth: 1)
-        )
     }
 
     private var detailHint: String {
@@ -362,19 +384,8 @@ struct StatusHeaderView: View {
                     statusIcon
                     titleBlock
                     Spacer(minLength: 4)
-                    VStack(alignment: .trailing, spacing: 3) {
-                        StatusBadge(text: tftText, icon: tftIcon, color: tftColor)
-                        Text("v\(AppModel.appVersion) · \(model.buildLabel)")
-                            .font(.caption2)
-                            .foregroundColor(Palette.muted)
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.85)
-                    }
-                    Image(systemName: "chevron.down")
-                        .font(.caption.weight(.bold))
-                        .foregroundColor(Palette.textSecondary)
-                        .rotationEffect(.degrees(expanded ? 180 : 0))
-                        .frame(width: 24, height: 36)
+                    StatusBadge(text: tftText, icon: tftIcon, color: tftColor)
+                    DisclosureChevron(expanded: expanded)
                 }
                 .contentShape(Rectangle())
             }
@@ -396,11 +407,26 @@ struct StatusHeaderView: View {
                 Spacer(minLength: 4)
                 AppearanceMenuButton()
             }
-            VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 8) {
                 StatusBadge(text: tftText, icon: tftIcon, color: tftColor)
-                buildLabel
+                Spacer(minLength: 4)
+                Button(action: toggleExpanded) {
+                    HStack(spacing: 4) {
+                        Text(expanded ? "收起详情" : "展开详情")
+                        Image(systemName: "chevron.down")
+                            .rotationEffect(.degrees(expanded ? 180 : 0))
+                    }
+                    .font(.caption.weight(.bold))
+                    .foregroundColor(Palette.toneB)
+                    .padding(.horizontal, 10)
+                    .frame(minHeight: 36)
+                    .background(Capsule().fill(Palette.toneB.opacity(0.12)))
+                    .overlay(Capsule().stroke(Palette.toneB.opacity(0.32), lineWidth: 1))
+                    .contentShape(Capsule())
+                }
+                .buttonStyle(PressableButtonStyle())
+                .accessibilityLabel(expanded ? "收起连接状态详情" : "展开连接状态详情")
             }
-            .accessibilityElement(children: .combine)
         }
     }
 
@@ -447,28 +473,14 @@ struct StatusHeaderView: View {
                 .font(.subheadline.weight(.semibold))
                 .animation(.easeOut(duration: 0.2), value: titleText)
                 .foregroundColor(Palette.text)
-                .lineLimit(dynamicTypeSize.isAccessibilitySize ? 3 : 2)
-                .fixedSize(horizontal: false, vertical: true)
+                .lineLimit(dynamicTypeSize.isAccessibilitySize ? 3 : 1)
+                .truncationMode(.tail)
             Text(vehicleText)
                 .font(.caption)
                 .foregroundColor(Palette.textSecondary)
-                .lineLimit(dynamicTypeSize.isAccessibilitySize ? 3 : 2)
-                .fixedSize(horizontal: false, vertical: true)
+                .lineLimit(dynamicTypeSize.isAccessibilitySize ? 3 : 1)
+                .truncationMode(.tail)
         }
     }
 
-    private var buildLabel: some View {
-        VStack(alignment: .trailing, spacing: 1) {
-            Text("v\(AppModel.appVersion) · \(model.buildLabel)")
-                .font(.caption2)
-                .foregroundColor(Palette.muted)
-                .lineLimit(1)
-                .minimumScaleFactor(0.85)
-            (Text("MIOS Flasher · by ").foregroundColor(Palette.muted.opacity(0.85))
-             + Text("Boos4721").foregroundColor(Palette.muted.opacity(0.85)))
-                .font(.caption2)
-                .lineLimit(1)
-                .minimumScaleFactor(0.7)
-        }
-    }
 }

@@ -16,6 +16,7 @@ struct DataFileManagerView: View {
                     breadcrumbBar
                     if let notice = model.dataFileNotice {
                         MessageBanner(tone: .success, message: notice)
+                            .operationExpand(active: model.dataFileNotice != nil)
                     }
                     if model.dataFileUnsupported {
                         MessageBanner(tone: .warning,
@@ -38,8 +39,9 @@ struct DataFileManagerView: View {
                                        actionDisabled: model.dataFileLoading,
                                        action: { model.refreshDataFiles() })
                     } else {
-                        ForEach(model.dataFileEntries) { entry in
+                        ForEach(Array(model.dataFileEntries.enumerated()), id: \.element.id) { index, entry in
                             entryRow(entry)
+                                .cardEntrance(index: min(index, 6))
                         }
                     }
                     Text("保护规则：/data 与 /data/mios 根目录、/data/mios 之外的系统路径、正在使用的主题槽位文件禁止删除；已安装槽位/配置文件/目录删除前会强警告。删除不可撤销。")
