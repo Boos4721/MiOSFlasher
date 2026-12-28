@@ -60,9 +60,10 @@ public enum FirmwareDownloadFormat {
 public enum FirmwareCatalog {
     public static let repository = "ampm801031-ux/ninebot-tft-miui-firmware"
     /// 随 App 内置的固件版本（assets.json upstream.release 同步维护）。
-    public static let bundledVersion = "1.7.0"
+    public static let bundledVersion = "1.7.1"
 
     public static let entries: [FirmwareCatalogEntry] = [
+        .init(tag: "v1.7.1", version: "1.7.1", assetName: "mios-tft_v1.7.1.bin", size: 4_165_157, releasedAt: "2026-12-28"),
         .init(tag: "v1.7.0", version: "1.7.0", assetName: "mios-tft_v1.7.0.bin", size: 4_156_779, releasedAt: "2026-12-26"),
         .init(tag: "v1.6.5", version: "1.6.5", assetName: "mios-tft_v1.6.5.bin", size: 4_165_222, releasedAt: "2026-12-23"),
         .init(tag: "v1.6.4", version: "1.6.4", assetName: "mios-tft_v1.6.4.bin", size: 4_164_709, releasedAt: "2026-12-23"),

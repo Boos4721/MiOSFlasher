@@ -4,11 +4,11 @@
 
 [![Latest Release](https://img.shields.io/github/v/release/Boos4721/MiOSFlasher?label=release)](https://github.com/Boos4721/MiOSFlasher/releases)
 ![Platform](https://img.shields.io/badge/platform-iOS%2015%2B-lightgrey)
-![Upstream](https://img.shields.io/badge/upstream%20firmware-v1.7.0-blue)
+![Upstream](https://img.shields.io/badge/upstream%20firmware-v1.7.1-blue)
 [![Theme Market](https://img.shields.io/badge/theme%20market-online-orange)](https://market.kto.cc.cd/market/index.json)
 [![Web Editor](https://img.shields.io/badge/web%20editor-online-2ea44f)](https://ntm-theme-editor.boos6.workers.dev/)
 
-给九号 TFT 仪表车主用的 iOS 工具：一键刷固件、换 NTM 主题、逛社区主题市场、刷前模拟器预览、只读看车况。当前正式版 **1.7.0 build73**，内置上游 v1.7.0 固件与主题，最低 iOS 15。
+给九号 TFT 仪表车主用的 iOS 工具：一键刷固件、换 NTM 主题、逛社区主题市场、刷前模拟器预览、只读看车况。当前正式版 **1.7.1 build76**，内置上游 v1.7.1 固件与主题，最低 iOS 15。
 
 **[⬇️ 下载最新 IPA](https://github.com/Boos4721/MiOSFlasher/releases/latest)** · [主题市场](https://market.kto.cc.cd/market/index.json) · [网页主题编辑器](https://ntm-theme-editor.boos6.workers.dev/)
 
@@ -33,6 +33,7 @@
 - 主题市场打开自动刷新，双列网格、长按放大预览；R2 主存储 + 边缘缓存、多域名自动切换，弹窗/域名/投稿开关走热配置，改完不用发新 IPA。
 - 社区投稿 App 内一键提交，服务端校验后自动公开（slug 先到先得、可改 slug、简介可选、每 IP 每日上限 5 个）；批量管理支持批量导入/删除/投稿。PR 投稿见 [themes/README.md](themes/README.md)。
 - 一键启用主题：体检确认后自动切内置 → 上传 → 激活 → 验证。手动上传先切回内置或删旧槽位，重传不覆盖启用中的旧槽位。
+- v1.7.1：智能续航 v2、跳过开机动画、长按滚轮 1 秒快捷键；xiaomi_os/eva_system01 内置主题更新。
 - v1.7.0：自定义键独立短/长按、按键事件 `EXT292..296`、平均能耗 `EXT290/291`、SU7 Ultra 赛道测速；/data 容量清理与文件管理器。
 - 二维码分享与扫码导入，SHA-256 不匹配硬拒绝，绝不自动刷写。
 

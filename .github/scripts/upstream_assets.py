@@ -299,7 +299,15 @@ def cmd_release_notes(args: argparse.Namespace) -> None:
     print()
     print(f"## MiOSFlasher {version} (upstream {upstream['release']})")
     print()
-    if version == "1.7.0":
+    if version == "1.7.1":
+        print("同步上游 v1.7.1 固件与内置主题（build76），并包含 build74/75 隐藏 DIS 通用刷入：")
+        print()
+        print("- 智能续航 v2：电池安时锚定，长期稳态电耗与冬夏温降解耦，启用后全局接管内置 UI 与外置主题续航显示。")
+        print("- 新增「跳过开机动画」开关（掉电记忆）；新增长按滚轮 1 秒第 3 路快捷键与上电 1600ms 防误触。")
+        print("- 内置 xiaomi_os.ntm / eva_system01.ntm 更新，bmw_id8 / ktm_track_big 不变；无破坏性变更、无新增 EXT 寄存器，四主题无需重新打包。")
+        print("- ⚠️ 更新主题前先切回内置或删除旧槽位，重新上传不会覆盖正在启用的旧主题槽位。")
+        print()
+    elif version == "1.7.0":
         print("同步上游 v1.7.0 固件与内置主题（build68）：")
         print()
         print("- 车把自定义快捷键独立短按（<1s）/长按（≥1s）配置并掉电保存：长按默认开关 25 码限速模式，短按新增「切换仪表主题」与「主题自定义」；按键事件经 EXT292..296 开放给主题（确切子分配上游未公开，模拟器默认无事件、可注入）。")

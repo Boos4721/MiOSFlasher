@@ -1148,7 +1148,7 @@ class NtmVM {
       return (opts && v >= 0 && v < opts.length) ? opts[v] : '' + v;
     }
     if (src === DYN.SYS_SN) return 'DEMO-NTM-150';
-    if (src === DYN.SYS_FW_VER) return 'MiOS 1.7.0';
+    if (src === DYN.SYS_FW_VER) return 'MiOS 1.7.1';
     if (src === DYN.CAST_STATUS) return '待机 / 未投屏';
     if (src === DYN.CAST_DETAIL) return '请在手机九号出行 App 启动导航投屏';
     if (src === DYN.SYS_SUMMARY) {
