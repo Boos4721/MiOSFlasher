@@ -79,7 +79,7 @@ extension AppModel {
                 if failure.message.contains("不支持") || failure.message.contains("status=1")
                     || failure.message.contains("状态 1") {
                     self.smartRangeUnsupported = true
-                    self.smartRangeMessage = "当前车机固件暂不支持智能续航 v2 (0x40/0x41)，请先在卡片 3 刷入 v1.7.1 固件"
+                    self.smartRangeMessage = "当前车机固件暂不支持智能续航 v2 (0x40/0x41)，请先在卡片 3 刷入 v\(FirmwareCatalog.bundledVersion) 固件"
                 } else {
                     self.smartRangeMessage = "\(action)失败: \(failure.message)"
                 }

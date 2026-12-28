@@ -34,7 +34,7 @@ public final class MthClient {
         case fsStat = 48
         case fsList = 49
         case fsDelete = 50
-        // 智能续航 v2（上游 v1.7.1，16869）
+        // 智能续航 v2（16869）
         case rangeGet = 64
         case rangeSet = 65
     }
