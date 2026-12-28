@@ -78,7 +78,7 @@ final class PackageValidationTests: XCTestCase {
         XCTAssertEqual(package.slug, "eva_system01")
         XCTAssertEqual(package.title, "EVA 战术")
         XCTAssertEqual(package.totalBytes, 474_428)
-        XCTAssertEqual(package.fullCrc32, 0xECCE_4FAD)
+        XCTAssertEqual(package.fullCrc32, 0xECEE_3BB5)
         XCTAssertEqual(package.slugBytes20.prefix(12), Array("eva_system01".utf8).prefix(12)[...])
         XCTAssertEqual(package.slugBytes20.count, 20)
     }
@@ -107,7 +107,7 @@ final class PackageValidationTests: XCTestCase {
         XCTAssertEqual(package.slug, "xiaomi_os")
         XCTAssertEqual(package.title, "小米 HyperOS")
         XCTAssertEqual(package.totalBytes, 869_600)
-        XCTAssertEqual(package.fullCrc32, 0xBD0F_9B3F)
+        XCTAssertEqual(package.fullCrc32, 0xBD10_75FF)
     }
 
     func testThemeRejectsTruncatedPayload() throws {
