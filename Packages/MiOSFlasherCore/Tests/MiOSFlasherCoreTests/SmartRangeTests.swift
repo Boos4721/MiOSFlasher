@@ -1,9 +1,11 @@
 import XCTest
+import Foundation
 @testable import MiOSFlasherCore
 
 private final class SmartRangeChannel: RpcChannel {
     let label = "TCP 16869"
     let transport: RpcTransportKind = .tcp
+    func close() {}
     var requests: [(op: UInt8, slot: Int, offset: Int)] = []
 
     func exchange(_ packet: [UInt8], timeout: TimeInterval) throws -> [UInt8] {

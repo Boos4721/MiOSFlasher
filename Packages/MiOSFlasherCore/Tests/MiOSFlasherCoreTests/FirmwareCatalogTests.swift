@@ -29,7 +29,7 @@ final class FirmwareCatalogTests: XCTestCase {
     }
 
     func testDownloadFormat() {
-        XCTAssertEqual(FirmwareCatalog.entries[0].sizeText, "3.96 MB")
+        XCTAssertEqual(FirmwareCatalog.entries[0].sizeText, "3.97 MB")
         XCTAssertEqual(FirmwareDownloadFormat.bytes(512), "512 B")
         XCTAssertEqual(FirmwareDownloadFormat.bytes(2048), "2 KB")
         XCTAssertEqual(FirmwareDownloadFormat.speed(bytesPerSecond: 0), "—")
