@@ -104,7 +104,7 @@ final class FakeThemeServer {
             abortCount += 1
             staged = []
             return response(op: op, slot: slot, reqId: reqId, offset: 0, length: 0, crc: 0, body: [])
-        case .delete, .fsStat, .fsList, .fsDelete, .none:
+        case .delete, .fsStat, .fsList, .fsDelete, .rangeGet, .rangeSet, .none:
             return response(op: op, slot: slot, reqId: reqId, offset: 0, length: 0, crc: 0, body: [])
         }
     }
