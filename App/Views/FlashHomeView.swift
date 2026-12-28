@@ -30,6 +30,9 @@ struct FlashHomeView: View {
                         OtaCard(showFirmwarePicker: $showFirmwarePicker)
                             .cardEntrance(index: 3)
                             .id("ota")
+                        SmartRangeCard()
+                            .cardEntrance(index: 4)
+                            .id("smart-range")
                         Color.clear
                             .frame(height: 1)
                             .id("flash-end")
@@ -1634,5 +1637,85 @@ struct ForceFlashDisclaimerView: View {
             .navigationBarTitleDisplayMode(.inline)
         }
         .navigationViewStyle(.stack)
+    }
+}
+
+
+// MARK: - Card 4: 智能续航 v2 (build76, 16869 0x40/0x41)
+
+struct SmartRangeCard: View {
+    @EnvironmentObject private var model: AppModel
+    @State private var confirmReset = false
+    @State private var confirmDisable = false
+    @State private var confirmChange = false
+
+    private var busy: Bool { model.smartRangeBusy || model.themeBusy || model.flashing }
+
+    var body: some View {
+        SectionCard(step: "4",
+                    icon: "battery.100percent",
+                    title: "智能续航 v2",
+                    subtitle: "电池安时锚定 · 长期稳态电耗与冬夏温降解耦 · 16869",
+                    tint: Palette.toneB) {
+            Text("填写电池额定容量（10.0 ~ 250.0 Ah，如 57 或 140）保存后，内置 UI 与全部 .ntm 主题自动切换为智能续航；单次骑行内仅随里程平稳递减不乱跳，跨骑行持续学习真实电耗与低温可用安时。")
+                .font(.caption)
+                .foregroundColor(Palette.textSecondary)
+                .fixedSize(horizontal: false, vertical: true)
+
+            HStack(spacing: 8) {
+                TextField("电池容量 Ah", text: $model.smartRangeAhInput)
+                    .keyboardType(.decimalPad)
+                    .textFieldStyle(.roundedBorder)
+                    .disabled(busy)
+                    .accessibilityLabel("电池额定容量，安时")
+                Text("Ah").font(.footnote.weight(.semibold)).foregroundColor(Palette.muted)
+            }
+
+            AdaptiveActionRow {
+                AppButton(title: "查询学习状态", icon: "arrow.clockwise", tone: .secondary,
+                          disabled: busy || model.tftIP.isEmpty) { model.querySmartRange() }
+                AppButton(title: "写入容量并启用", icon: "checkmark.circle", tone: .accent, filled: true,
+                          disabled: busy || model.tftIP.isEmpty || model.smartRangeInputDah == nil) {
+                    if let cur = model.smartRangeStatus, cur.capacityDah >= 100,
+                       let dah = model.smartRangeInputDah, dah != cur.capacityDah {
+                        confirmChange = true
+                    } else {
+                        model.saveSmartRange()
+                    }
+                }
+            }
+            AdaptiveActionRow {
+                AppButton(title: "重置学习数据", icon: "arrow.counterclockwise", tone: .neutral,
+                          disabled: busy || model.tftIP.isEmpty) { confirmReset = true }
+                AppButton(title: "恢复原厂续航", icon: "arrow.uturn.backward", tone: .danger,
+                          disabled: busy || model.tftIP.isEmpty) { confirmDisable = true }
+            }
+
+            InsetPanel {
+                Text(model.smartRangeMessage)
+                    .font(.caption)
+                    .foregroundColor(model.smartRangeUnsupported ? Palette.amber : Palette.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
+        .confirmationDialog("修改电池容量？", isPresented: $confirmChange, titleVisibility: .visible) {
+            Button("重置并启用", role: .destructive) { model.saveSmartRange() }
+            Button("取消", role: .cancel) {}
+        } message: {
+            Text("修改容量将自动重置旧学习记录并按新容量重新收敛，确定继续吗？")
+        }
+        .confirmationDialog("重置智能续航学习数据？", isPresented: $confirmReset, titleVisibility: .visible) {
+            Button("确定重置", role: .destructive) { model.resetSmartRange() }
+            Button("取消", role: .cancel) {}
+        } message: {
+            Text("重置后将恢复初始先验电耗（460.0 mAh/km）重新学习。")
+        }
+        .confirmationDialog("恢复车机原厂续航？", isPresented: $confirmDisable, titleVisibility: .visible) {
+            Button("恢复原厂", role: .destructive) { model.disableSmartRange() }
+            Button("取消", role: .cancel) {}
+        } message: {
+            Text("确定关闭智能续航并恢复车机原厂续航显示吗？")
+        }
     }
 }

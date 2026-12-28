@@ -77,6 +77,12 @@ final class AppModel: ObservableObject {
 
     // MARK: Themes
     @Published var catalog: MthClient.Catalog?
+    /// 智能续航 v2（build76，16869 0x40/0x41）。
+    @Published var smartRangeStatus: MthClient.SmartRangeStatus?
+    @Published var smartRangeBusy = false
+    @Published var smartRangeUnsupported = false
+    @Published var smartRangeMessage = "智能续航状态: 未查询（连接车机热点后点「查询学习状态」）"
+    @Published var smartRangeAhInput = UserDefaults.standard.string(forKey: "last_smart_range_ah") ?? ""
     /// /data 分区容量（FS_STAT）；旧固件不支持时为 nil 且 dataStatUnsupported=true。
     @Published var dataStat: MthClient.FsStat?
     @Published var dataStatUnsupported = false

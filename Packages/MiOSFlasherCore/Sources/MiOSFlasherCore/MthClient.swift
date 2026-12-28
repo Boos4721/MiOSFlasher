@@ -34,6 +34,9 @@ public final class MthClient {
         case fsStat = 48
         case fsList = 49
         case fsDelete = 50
+        // 智能续航 v2（上游 v1.7.1，16869）
+        case rangeGet = 64
+        case rangeSet = 65
     }
 
     /// FS_DELETE 删除系统路径的令牌（slot 字段）；普通 /data/mios 路径传 0。
@@ -88,6 +91,32 @@ public final class MthClient {
             self.name = name; self.path = path; self.size = size
             self.isDirectory = isDirectory; self.tag = tag
         }
+    }
+
+    /// 智能续航 v2 状态（0x40 查询 / 0x41 配置应答，payload 32 B）。
+    public struct SmartRangeStatus: Sendable, Equatable {
+        public let capacityDah: Int
+        public let state: Int
+        public let flags: Int
+        public let qEff01mAh: Int
+        public let cEffDah: Int
+        public let fullRangeDkm: Int
+        public let dispRangeDkm: Int
+        public let targetRangeDkm: Int
+        public let stockRangeDkm: Int
+        public let learnedMaturityDkm: Int
+        public let ambientTempC: Int
+        public let lifetimeKm: UInt32
+        public let liveVoltCv: Int
+        public let reservePctX4: Int
+        public let coldWeightPct: Int
+        public let seq: UInt32
+        public var isEnabled: Bool { capacityDah >= 100 && state > 0 }
+        public var isProxyPv: Bool { flags & 1 != 0 }
+        public var isTempValid: Bool { flags & 2 != 0 && ambientTempC > -1000 }
+        public var isLiveVoltOk: Bool { flags & 4 != 0 }
+        public var isLiveCurrOk: Bool { flags & 8 != 0 }
+        public var isCharging: Bool { flags & 16 != 0 }
     }
 
     public struct SelectResult: Sendable {
@@ -651,6 +680,40 @@ public final class MthClient {
                                slot: allowSystemDanger ? MthClient.fsDeleteSystemToken : 0,
                                payload: Array(path.utf8) + [0])
         return response.count >= 16 ? Int(response.u32le(at: 12)) : 0
+    }
+
+    // MARK: - 智能续航 v2 (0x40/0x41)
+
+    /// 查询智能续航状态；旧固件不支持时抛 MthStatusError。
+    public func smartRangeStatus() throws -> SmartRangeStatus {
+        try MthClient.parseSmartRange(try rpc(.rangeGet, slot: 0))
+    }
+
+    /// 写入容量（deci-Ah，0=关闭恢复原厂，100...2500=10.0...250.0 Ah）；
+    /// reset=true 时重置学习记录。slot 字段为重置标志，offset 为容量。
+    public func configureSmartRange(capacityDah: Int, reset: Bool) throws -> SmartRangeStatus {
+        guard capacityDah == 0 || (100...2500).contains(capacityDah) else {
+            throw NinebotError.validation("电池容量需在 10.0 ~ 250.0 Ah 之间（0 为关闭）")
+        }
+        return try MthClient.parseSmartRange(
+            try rpc(.rangeSet, slot: reset ? 1 : 0, offset: capacityDah))
+    }
+
+    public static func parseSmartRange(_ response: [UInt8]) throws -> SmartRangeStatus {
+        let payloadLength = response.count >= 20 ? Int(response.i32le(at: 16)) : 0
+        guard payloadLength >= 32, response.count >= 56 else {
+            throw NinebotError.transport("智能续航状态返回长度异常 (\(response.count) B)")
+        }
+        func u16(_ off: Int) -> Int { Int(response[24 + off]) | (Int(response[25 + off]) << 8) }
+        func i16(_ off: Int) -> Int { let v = u16(off); return v >= 0x8000 ? v - 0x10000 : v }
+        return SmartRangeStatus(
+            capacityDah: u16(0), state: Int(response[26]), flags: Int(response[27]),
+            qEff01mAh: u16(4), cEffDah: u16(6), fullRangeDkm: u16(8),
+            dispRangeDkm: u16(10), targetRangeDkm: u16(12), stockRangeDkm: u16(14),
+            learnedMaturityDkm: u16(16), ambientTempC: i16(18),
+            lifetimeKm: response.u32le(at: 44), liveVoltCv: u16(24),
+            reservePctX4: Int(response[50]), coldWeightPct: Int(response[51]),
+            seq: response.u32le(at: 52))
     }
 
     public func sendAbort(slot: Int) {
