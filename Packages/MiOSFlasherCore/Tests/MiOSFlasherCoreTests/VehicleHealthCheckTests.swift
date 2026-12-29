@@ -80,7 +80,7 @@ final class VehicleHealthCheckTests: XCTestCase {
         let report = VehicleHealthEvaluator.evaluate(input)
         XCTAssertEqual(item(report, .tftVersion).status, .unverified)
         XCTAssertFalse(report.isBlocked)
-        XCTAssertEqual(report.verdict, .warning(["TFT 固件版本：未验证：未读到 TFT 版本寄存器"]))
+        XCTAssertEqual(report.verdict, .warning(["TFT 固件版本：未验证：未读到有效的 TFT 版本寄存器"]))
         XCTAssertTrue(report.requiresExplicitConfirmation)
     }
 
