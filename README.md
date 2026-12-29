@@ -8,7 +8,7 @@
 [![Theme Market](https://img.shields.io/badge/theme%20market-online-orange)](https://market.kto.cc.cd/market/index.json)
 [![Web Editor](https://img.shields.io/badge/web%20editor-online-2ea44f)](https://ntm-theme-editor.boos6.workers.dev/)
 
-给九号 TFT 仪表车主用的 iOS 工具：一键刷固件、换 NTM 主题、逛社区主题市场、刷前模拟器预览、只读看车况。当前正式版 **1.7.1 build81**，内置上游 v1.7.1 固件与主题，最低 iOS 15。build81 含跨版本刷机（低版本升级 2.5.15 与高版本强制降级均强警告加二次确认，A/B 分区自动写非激活分区）与刷机勾选「不保留主题数据」（默认不勾，勾选后刷前删除 /data/mios 下全部 .ntm 并逐个复查、没删净中止刷机）；跨版本、A/B 分区与删主题真车路径仍待验证。（build83 为预览包：继续修复 iOS 17 以下拖滚动条长滑动残影闪动，旧系统刷机页回 VStack 无回收、卡阴影降档、SectionCard 合成隔离，iOS 17+ 视觉不变；未正式发布，待 iOS 16 真机复测。build77 号保留给暂停中的 TFT 原生校验轨道，本版不含该校验补丁。）
+给九号 TFT 仪表车主用的 iOS 工具：一键刷固件、换 NTM 主题、逛社区主题市场、刷前模拟器预览、只读看车况。当前正式版 **1.7.1 build81**，内置上游 v1.7.1 固件与主题，最低 iOS 15。build81 含跨版本刷机（低版本升级 2.5.15 与高版本强制降级均强警告加二次确认，A/B 分区自动写非激活分区）与刷机勾选「不保留主题数据」（默认不勾，勾选后刷前删除 /data/mios 下全部 .ntm 并逐个复查、没删净中止刷机）；跨版本、A/B 分区与删主题真车路径仍待验证。（build82 为预览包（同号重发，含 sidebar 长滑动修复）：继续修复 iOS 17 以下拖滚动条长滑动残影闪动，旧系统刷机页回 VStack 无回收、卡阴影降档、SectionCard 合成隔离，iOS 17+ 视觉不变；未正式发布，待 iOS 16 真机复测。build77 号保留给暂停中的 TFT 原生校验轨道，本版不含该校验补丁。）
 
 **[⬇️ 下载最新 IPA](https://github.com/Boos4721/MiOSFlasher/releases/latest)** · [主题市场](https://market.kto.cc.cd/market/index.json) · [网页主题编辑器](https://ntm-theme-editor.boos6.workers.dev/)
 
