@@ -269,54 +269,27 @@ public enum VehicleHealthEvaluator {
                                        targetFirmwareVersionRaw: Int32?,
                                        targetIsForced: Bool,
                                        activePartition: TftPartition?) -> VehicleHealthItem {
-        guard let raw else {
+        // 未读到版本：体检口径为未验证不硬阻止（刷机硬门槛仍会拒绝未知版本）。
+        guard TftVersionCheck.validCurrentRaw(raw) != nil else {
             return VehicleHealthItem(kind: .tftVersion,
                                      status: .unverified,
-                                     detail: "未验证：未读到 TFT 版本寄存器")
+                                     detail: "未验证：未读到有效的 TFT 版本寄存器")
         }
-        let formatted = "\(NinebotVersion.format(raw)) (0x\(hex4(raw)))"
-        let partitionLine = TftPartitionPolicy.displayLine(active: activePartition)
-        // 主题启用不放行跨版本：主题依赖 2.5.15 寄存器，先刷固件到 2.5.15 再启用主题。
-        if purpose == .themeEnable {
-            if raw == NinebotVersion.tft215Raw {
-                return VehicleHealthItem(kind: .tftVersion, status: .ok, detail: formatted)
-            }
-            return VehicleHealthItem(kind: .tftVersion,
-                                     status: .abnormal,
-                                     detail: "检测到 \(formatted)，主题依赖 2.5.15 (0x025F) 寄存器，请先刷固件升级/降级到 2.5.15 再启用主题",
-                                     hardBlock: true)
-        }
-        // 强制包维持既有口径：仅当前 2.5.15。
-        if targetIsForced {
-            if raw == NinebotVersion.tft215Raw {
-                return VehicleHealthItem(kind: .tftVersion, status: .ok,
-                                         detail: "\(formatted)；\(partitionLine)")
-            }
-            return VehicleHealthItem(kind: .tftVersion,
-                                     status: .abnormal,
-                                     detail: "检测到 \(formatted)，强制刷入仅 2.5.15 (0x025F) 可继续",
-                                     hardBlock: true)
-        }
-        guard let target = targetFirmwareVersionRaw,
-              let change = TftVersionChange.between(currentRaw: raw, targetFirmwareVersion: target) else {
-            if raw == NinebotVersion.tft215Raw {
-                return VehicleHealthItem(kind: .tftVersion, status: .ok,
-                                         detail: "\(formatted)；\(partitionLine)")
-            }
-            return VehicleHealthItem(kind: .tftVersion,
-                                     status: .abnormal,
-                                     detail: "检测到 \(formatted)，未取得目标固件包版本，无法判断升级/降级",
-                                     hardBlock: true)
-        }
-        switch change {
-        case .equal:
-            return VehicleHealthItem(kind: .tftVersion, status: .ok,
-                                     detail: "\(formatted)；\(partitionLine)")
-        case .upgrade, .downgrade:
-            let warning = change.strongWarning(currentRaw: raw, targetFirmwareVersion: target) ?? ""
-            return VehicleHealthItem(kind: .tftVersion,
-                                     status: .warning,
-                                     detail: "\(warning)\(TftPartitionPolicy.warningSuffix)")
+        let decision = TftVersionCheck.evaluate(
+            currentRaw: raw,
+            targetFirmwareVersion: targetFirmwareVersionRaw,
+            isForced: targetIsForced,
+            activePartition: activePartition,
+            scene: purpose == .themeEnable ? .themeEnable : .firmwareFlash)
+        switch decision.verdict {
+        case .ok:
+            return VehicleHealthItem(kind: .tftVersion, status: .ok, detail: decision.detail)
+        case .upgradeStrongWarning, .downgradeStrongWarning:
+            return VehicleHealthItem(kind: .tftVersion, status: .warning,
+                                     detail: "\(decision.detail)（\(decision.basis)）")
+        case .blocked:
+            return VehicleHealthItem(kind: .tftVersion, status: .abnormal,
+                                     detail: decision.detail, hardBlock: true)
         }
     }
 

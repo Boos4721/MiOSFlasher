@@ -77,11 +77,11 @@ public struct FlashPipelineTarget: Equatable, Sendable {
 
     /// 跨版本（升级/强制降级）强警告（build80）；同版本/强制包为 nil。
     public var crossVersionWarning: String? {
-        guard !isForced,
-              let change = TftVersionChange.between(currentRaw: tftVersionRaw,
-                                                    targetFirmwareVersion: firmwareVersionRaw)
-        else { return nil }
-        return change.strongWarning(currentRaw: tftVersionRaw, targetFirmwareVersion: firmwareVersionRaw).map { $0 + TftPartitionPolicy.warningSuffix }
+        let decision = TftVersionCheck.evaluate(currentRaw: tftVersionRaw,
+                                                targetFirmwareVersion: firmwareVersionRaw,
+                                                isForced: isForced,
+                                                scene: .firmwareFlash)
+        return decision.requiresSecondConfirmation ? decision.detail : nil
     }
 }
 
@@ -127,32 +127,22 @@ public enum FlashPipelinePolicy {
 
     /// 早期阶段（目标包未校验）只拦未知当前版本；跨版本判定等目标包版本已知后在 tftGateError 做。
     public static func tftKnownGateError(versionRaw: Int?) -> String? {
-        guard versionRaw != nil else {
-            return "未读取到 TFT 版本寄存器，无法确认当前版本，已拒绝刷机"
+        guard TftVersionCheck.validCurrentRaw(versionRaw) != nil else {
+            return "未读取到有效的 TFT 版本寄存器，无法确认当前版本，已拒绝刷机"
         }
         return nil
     }
 
-    /// TFT 版本硬门槛（build80）：当前版本未知拒绝；强制包维持既有口径（仅 2.5.15）；
-    /// 目标包版本已知时，低版本升级与高版本强制降级均放行到强警告+二次确认（体检勾选/确认面板），不在此静默拦截。
+    /// TFT 版本硬门槛：单一判定 TftVersionCheck。升级/强制降级放行到强警告+二次确认，不在此拦截；
+    /// 未知当前版本、未知目标（当前非 2.5.15）、强制包非 2.5.15 阻止。
     public static func tftGateError(versionRaw: Int?,
                                     targetFirmwareVersionRaw: Int32?,
                                     isForced: Bool = false) -> String? {
-        guard let raw = versionRaw else {
-            return "未读取到 TFT 版本寄存器，无法确认当前版本，已拒绝刷机"
-        }
-        if isForced {
-            guard raw == NinebotVersion.tft215Raw else {
-                return "检测到 TFT 版本 \(NinebotVersion.format(raw))，强制刷入仅 2.5.15 (0x025F) 可继续，已拒绝"
-            }
-            return nil
-        }
-        guard let target = targetFirmwareVersionRaw,
-              TftVersionChange.between(currentRaw: raw, targetFirmwareVersion: target) != nil else {
-            if raw == NinebotVersion.tft215Raw { return nil }
-            return "未取得目标固件包版本，无法判断升级/降级（当前 TFT \(NinebotVersion.format(raw))），已拒绝刷机"
-        }
-        return nil
+        let decision = TftVersionCheck.evaluate(currentRaw: versionRaw,
+                                                targetFirmwareVersion: targetFirmwareVersionRaw,
+                                                isForced: isForced,
+                                                scene: .firmwareFlash)
+        return decision.isBlocked ? "\(decision.detail)，已拒绝刷机（\(decision.basis)）" : nil
     }
 
     /// The explicit pre-flash confirmation must show a complete, valid target;flashing is never allowed with a missin…

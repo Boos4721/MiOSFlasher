@@ -275,3 +275,103 @@ public enum TftPartitionPolicy {
 
     public static let warningSuffix = "分区：A/B 均可刷，车机自动写入非激活分区并在重启后切换，刷写中不要断电。"
 }
+
+/// TFT 版本检查单一判定（build80 优化）：体检、刷机硬门槛、一键刷机确认面板共用，
+/// 消除三处重复口径。输入当前版本/目标包版本/分区/场景，输出正常/升级强警告/降级强警告/阻止及文案。
+public enum TftVersionScene: Equatable, Sendable {
+    case firmwareFlash
+    case themeEnable
+    public var label: String { self == .firmwareFlash ? "固件刷写" : "主题启用" }
+}
+
+public enum TftVersionVerdict: Equatable, Sendable {
+    case ok
+    case upgradeStrongWarning
+    case downgradeStrongWarning
+    case blocked
+}
+
+public struct TftVersionDecision: Equatable, Sendable {
+    public let verdict: TftVersionVerdict
+    public let detail: String
+    /// 判定依据（写入日志）：当前/目标/场景/分区。
+    public let basis: String
+    public var isBlocked: Bool { verdict == .blocked }
+    public var requiresSecondConfirmation: Bool {
+        verdict == .upgradeStrongWarning || verdict == .downgradeStrongWarning
+    }
+}
+
+public enum TftVersionCheck {
+    /// 当前版本寄存器容错：nil/负数/超出 nibble 范围/major 为 0 或异常大，一律未知，不误判为低版本。
+    public static func validCurrentRaw(_ raw: Int?) -> Int? {
+        guard let raw, raw > 0, raw <= 0xFFF else { return nil }
+        let major = NinebotVersion.components(raw: raw).major
+        guard (1...9).contains(major) else { return nil }
+        return raw
+    }
+
+    /// 目标包版本容错：强制包 -1、顶字节非零、major 为 0 或异常大，一律未知。
+    public static func validTargetVersion(_ firmwareVersion: Int32?) -> Int32? {
+        guard let firmwareVersion,
+              let c = NinebotVersion.packageComponents(firmwareVersion: firmwareVersion),
+              (1...9).contains(c.major) else { return nil }
+        return firmwareVersion
+    }
+
+    public static func evaluate(currentRaw: Int?,
+                                targetFirmwareVersion: Int32?,
+                                isForced: Bool = false,
+                                activePartition: TftPartition? = nil,
+                                scene: TftVersionScene) -> TftVersionDecision {
+        let partitionLine = TftPartitionPolicy.displayLine(active: activePartition)
+        let targetLabel = validTargetVersion(targetFirmwareVersion)
+            .map { NinebotVersion.formatPackage(firmwareVersion: $0) } ?? "未知"
+        func basis(current: String) -> String {
+            "判定依据：当前 \(current) / 目标 \(targetLabel) / 场景 \(scene.label) / \(partitionLine)"
+        }
+        guard let raw = validCurrentRaw(currentRaw) else {
+            return TftVersionDecision(verdict: .blocked,
+                                      detail: "未读取到有效的 TFT 版本寄存器，无法确认当前版本，已拒绝",
+                                      basis: basis(current: "未知"))
+        }
+        let formatted = "\(NinebotVersion.format(raw)) (0x\(String(format: "%04X", raw)))"
+        let b = basis(current: formatted)
+        // 主题启用不放行跨版本：主题依赖 2.5.15 寄存器。
+        if scene == .themeEnable {
+            if raw == NinebotVersion.tft215Raw {
+                return TftVersionDecision(verdict: .ok, detail: formatted, basis: b)
+            }
+            return TftVersionDecision(verdict: .blocked,
+                                      detail: "检测到 \(formatted)，主题依赖 2.5.15 (0x025F) 寄存器，请先刷固件升级/降级到 2.5.15 再启用主题",
+                                      basis: b)
+        }
+        // 强制包维持既有口径：仅当前 2.5.15。
+        if isForced {
+            if raw == NinebotVersion.tft215Raw {
+                return TftVersionDecision(verdict: .ok, detail: "\(formatted)；\(partitionLine)", basis: b)
+            }
+            return TftVersionDecision(verdict: .blocked,
+                                      detail: "检测到 \(formatted)，强制刷入仅 2.5.15 (0x025F) 可继续",
+                                      basis: b)
+        }
+        guard let target = validTargetVersion(targetFirmwareVersion),
+              let change = TftVersionChange.between(currentRaw: raw, targetFirmwareVersion: target) else {
+            if raw == NinebotVersion.tft215Raw {
+                return TftVersionDecision(verdict: .ok, detail: "\(formatted)；\(partitionLine)", basis: b)
+            }
+            return TftVersionDecision(verdict: .blocked,
+                                      detail: "检测到 \(formatted)，未取得目标固件包版本，无法判断升级/降级",
+                                      basis: b)
+        }
+        switch change {
+        case .equal:
+            return TftVersionDecision(verdict: .ok, detail: "\(formatted)；\(partitionLine)", basis: b)
+        case .upgrade, .downgrade:
+            let warning = (change.strongWarning(currentRaw: raw, targetFirmwareVersion: target) ?? "")
+                + TftPartitionPolicy.warningSuffix
+            return TftVersionDecision(verdict: change == .upgrade ? .upgradeStrongWarning : .downgradeStrongWarning,
+                                      detail: warning, basis: b)
+        }
+    }
+}

@@ -157,6 +157,39 @@ final class FlashPipelineTests: XCTestCase {
         XCTAssertNil(target().crossVersionWarning)
     }
 
+    func testTftVersionCheckMatrix() {
+        let t215 = FirmwareValidator.tft215FirmwareVersion
+        func verdict(_ current: Int?, _ target: Int32?, forced: Bool = false,
+                     partition: TftPartition? = nil, scene: TftVersionScene = .firmwareFlash) -> TftVersionDecision {
+            TftVersionCheck.evaluate(currentRaw: current, targetFirmwareVersion: target,
+                                     isForced: forced, activePartition: partition, scene: scene)
+        }
+        XCTAssertEqual(verdict(0x025F, t215).verdict, .ok)
+        XCTAssertEqual(verdict(0x025C, t215).verdict, .upgradeStrongWarning)
+        XCTAssertEqual(verdict(0x0270, t215).verdict, .downgradeStrongWarning)
+        XCTAssertEqual(verdict(0x025F, 0x00020700).verdict, .upgradeStrongWarning)
+        // 未知/异常值不误判低版本
+        for bad in [nil, 0, -1, 0x1000, 0x0FFF] as [Int?] {
+            XCTAssertEqual(verdict(bad, t215).verdict, .blocked, "current \(String(describing: bad))")
+        }
+        XCTAssertEqual(verdict(0x025C, nil).verdict, .blocked)
+        XCTAssertEqual(verdict(0x025C, -1).verdict, .blocked)
+        XCTAssertEqual(verdict(0x025F, nil).verdict, .ok)
+        // 强制包口径
+        XCTAssertEqual(verdict(0x025C, -1, forced: true).verdict, .blocked)
+        XCTAssertEqual(verdict(0x025F, -1, forced: true).verdict, .ok)
+        // 主题场景不放行跨版本
+        XCTAssertEqual(verdict(0x025C, t215, scene: .themeEnable).verdict, .blocked)
+        XCTAssertEqual(verdict(0x0270, t215, scene: .themeEnable).verdict, .blocked)
+        XCTAssertEqual(verdict(0x025F, nil, scene: .themeEnable).verdict, .ok)
+        // A/B 分区依据与文案
+        XCTAssertTrue(verdict(0x025C, t215, partition: .a).basis.contains("目标 B"))
+        XCTAssertTrue(verdict(0x0270, t215, partition: .b).basis.contains("目标 A"))
+        XCTAssertTrue(verdict(0x025C, t215).detail.contains("A/B"))
+        XCTAssertTrue(verdict(0x025C, t215).requiresSecondConfirmation)
+        XCTAssertTrue(verdict(0x0270, t215).requiresSecondConfirmation)
+    }
+
     func testPartitionPolicyBothActiveStates() {
         XCTAssertEqual(TftPartitionPolicy.targetPartition(active: .a), .b)
         XCTAssertEqual(TftPartitionPolicy.targetPartition(active: .b), .a)
