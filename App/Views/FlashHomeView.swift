@@ -437,6 +437,7 @@ struct ConnectionCard: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var confirmClearKeys = false
     @State private var confirmForgetMyCar = false
+    @State private var pairingHelpExpanded = false
     /// 「我的车」折叠选择：-1 未选过（按状态给默认），0 折叠，1 展开；手动切换后记住。
     @AppStorage("mios.myCarPanelExpanded") private var myCarExpandedChoice = -1
     @State private var myCarExpanded = false
@@ -458,6 +459,11 @@ struct ConnectionCard: View {
         return model.statusColor
     }
 
+    /// 已连接（含识别中/认证后）才出现断开入口，未连接不占位。
+    private var showsDisconnect: Bool {
+        model.identity != nil || model.busy
+    }
+
     var body: some View {
         SectionCard(step: "1",
                     icon: "dot.radiowaves.left.and.right",
@@ -477,22 +483,7 @@ struct ConnectionCard: View {
                 }
             }
 
-            HStack(alignment: .top, spacing: 8) {
-                Circle()
-                    .fill(statusTone)
-                    .frame(width: 8, height: 8)
-                    .padding(.top, 5)
-                    .accessibilityHidden(true)
-                Text(model.statusText)
-                    .font(.footnote.weight(.medium))
-                    .foregroundColor(Palette.text)
-                    .fixedSize(horizontal: false, vertical: true)
-                Spacer(minLength: 0)
-            }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 9)
-            .background(RoundedRectangle(cornerRadius: Layout.compactRadius, style: .continuous).fill(Palette.surfaceInset))
-            .overlay(RoundedRectangle(cornerRadius: Layout.compactRadius, style: .continuous).stroke(Palette.border, lineWidth: 1))
+            statusZone
 
             if !filtered.isEmpty {
                 VStack(spacing: 8) {
@@ -528,89 +519,9 @@ struct ConnectionCard: View {
                 .operationExpand(active: model.scanning)
             }
 
-            rememberedVehiclePanel
+            pairingPanel
 
-            if let identity = model.identity {
-                InsetPanel {
-                    // 识别到车辆后展开详情
-                    VStack(alignment: .leading, spacing: 8) {
-                        KeyValueRow(key: "车辆 SN", value: identity.serial, copyable: true)
-                        KeyValueRow(key: "车型", value: identity.modelName ?? "九号车型")
-                        KeyValueRow(key: "车辆密钥",
-                                    value: vehicleKeyValueText(identity),
-                                    valueColor: identity.savedKeyOnVehicle && model.hasLocalKeyForCurrentVehicle
-                                        ? Palette.green : Palette.amber)
-                    }
-                }
-                .operationExpand(active: model.identity != nil)
-            }
-
-            InsetPanel {
-                KeyValueRow(key: "本机密钥",
-                            value: model.savedKeyCount == 0 ? "钥匙串中暂无车辆密钥" : "钥匙串已保存 \(model.savedKeyCount) 把车辆密钥",
-                            valueColor: model.savedKeyCount == 0 ? Palette.muted : Palette.green)
-            }
-
-            pairingMethodPanel
-
-            AdaptiveActionRow {
-                AppButton(title: model.pairingActionInProgress == .savedKeyLogin ? "登录中..." : "使用本机密钥登录",
-                          icon: "key.fill",
-                          tone: .secondary, filled: true,
-                          disabled: !model.canLoginWithSavedKey || model.busy || model.operation != .idle) {
-                    model.loginWithSavedKey()
-                }
-                AppButton(title: model.pairingActionInProgress == .temporaryPairing ? "配对中..." : "临时配对",
-                          icon: "hand.tap",
-                          tone: .warning, filled: true,
-                          disabled: model.identity == nil || model.authenticated || model.busy || model.operation != .idle) {
-                    model.pair()
-                }
-            }
-
-            AppButton(title: "断开", icon: "xmark.circle", tone: .neutral,
-                      disabled: (model.identity == nil && !model.busy) || model.disconnectBlockReason != nil) {
-                model.disconnect()
-            }
-
-            if let reason = model.disconnectBlockReason {
-                MessageBanner(tone: .warning, message: reason)
-                    .operationExpand(active: model.disconnectBlockReason != nil)
-            }
-
-            AppButton(title: "清除本机配对密钥", icon: "trash", tone: .danger,
-                      disabled: model.savedKeyCount == 0) {
-                confirmClearKeys = true
-            }
-
-            Text(model.identity == nil
-                 ? "两种配对方式都需先扫描并连接车辆：握手读到车辆 SN 后才可用（要用车辆返回的 authParameter）。"
-                 : "「使用本机密钥登录」不按车把键、不换密钥；「临时配对」需在 60 秒内按一下车把按键确认，成功后新密钥写入本机钥匙串，下次连接自动登录。")
-                .font(.caption)
-                .foregroundColor(Palette.textSecondary)
-                .fixedSize(horizontal: false, vertical: true)
-
-            if model.authenticated {
-                InsetPanel {
-                    VStack(alignment: .leading, spacing: 8) {
-                        if let tft = model.tftVersionRaw {
-                            KeyValueRow(key: "TFT 版本", value: "\(NinebotVersion.format(tft)) (0x\(AppModel.hex4(tft)))")
-                        }
-                        if let dis = model.disVersionRaw {
-                            KeyValueRow(key: "DIS 版本", value: NinebotVersion.format(dis))
-                        }
-                        versionBanner
-                    }
-                }
-            }
-
-            AppButton(title: "查看只读车况", icon: "gauge", tone: .secondary) {
-                model.openVehicleStatus()
-            }
-            Text("只读车况页汇总连接、版本、电量、里程、档位与当前主题；只读取，不写入任何寄存器。")
-                .font(.caption)
-                .foregroundColor(Palette.textSecondary)
-                .fixedSize(horizontal: false, vertical: true)
+            vehicleStatusRow
 
             // build60：连接自查弱化为卡片底部小字链接，不再占按钮位；自查页本身（逐项原因 + 一键修复）不变。
             Button {
@@ -652,6 +563,80 @@ struct ConnectionCard: View {
         }
     }
 
+    // MARK: - 状态区（连接状态 + 我的车 + 密钥保存状态合并一处，不重复「未连接」）
+
+    private var statusZone: some View {
+        InsetPanel {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(alignment: .center, spacing: 8) {
+                    Circle()
+                        .fill(statusTone)
+                        .frame(width: 8, height: 8)
+                        .accessibilityHidden(true)
+                    Text(model.statusText)
+                        .font(.footnote.weight(.medium))
+                        .foregroundColor(Palette.text)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 4)
+                    if showsDisconnect {
+                        AppButton(title: "断开", icon: "xmark.circle", tone: .neutral,
+                                  compact: true, expand: false,
+                                  disabled: model.disconnectBlockReason != nil) {
+                            model.disconnect()
+                        }
+                        .transition(reduceMotion ? .opacity
+                                    : .opacity.combined(with: .move(edge: .trailing)))
+                    }
+                }
+                .animation(expandAnimation, value: showsDisconnect)
+
+                if let reason = model.disconnectBlockReason {
+                    MessageBanner(tone: .warning, message: reason)
+                        .operationExpand(active: model.disconnectBlockReason != nil)
+                }
+
+                Divider()
+
+                myCarSection
+
+                HStack(spacing: 6) {
+                    Image(systemName: "key.fill")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundColor(model.savedKeyCount == 0 ? Palette.muted : Palette.green)
+                    Text(model.savedKeyCount == 0
+                         ? "本机密钥 · 钥匙串暂无车辆密钥"
+                         : "本机密钥 · 钥匙串已保存 \(model.savedKeyCount) 把车辆密钥")
+                        .font(.caption)
+                        .foregroundColor(model.savedKeyCount == 0 ? Palette.textSecondary : Palette.green)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 0)
+                }
+
+                if let identity = model.identity {
+                    Divider()
+                    VStack(alignment: .leading, spacing: 8) {
+                        KeyValueRow(key: "车辆 SN", value: identity.serial, copyable: true)
+                        KeyValueRow(key: "车型", value: identity.modelName ?? "九号车型")
+                        KeyValueRow(key: "车辆密钥",
+                                    value: vehicleKeyValueText(identity),
+                                    valueColor: identity.savedKeyOnVehicle && model.hasLocalKeyForCurrentVehicle
+                                        ? Palette.green : Palette.amber)
+                        if model.authenticated {
+                            if let tft = model.tftVersionRaw {
+                                KeyValueRow(key: "TFT 版本", value: "\(NinebotVersion.format(tft)) (0x\(AppModel.hex4(tft)))")
+                            }
+                            if let dis = model.disVersionRaw {
+                                KeyValueRow(key: "DIS 版本", value: NinebotVersion.format(dis))
+                            }
+                            versionBanner
+                        }
+                    }
+                    .operationExpand(active: model.identity != nil)
+                }
+            }
+        }
+    }
+
     private func vehicleKeyValueText(_ identity: VehicleIdentity) -> String {
         if !identity.savedKeyOnVehicle { return "未保存 (需临时配对)" }
         return model.hasLocalKeyForCurrentVehicle
@@ -659,11 +644,42 @@ struct ConnectionCard: View {
             : "车辆已保存，本机无密钥 (需临时配对)"
     }
 
-    /// 配对方式选择（build78）：分段选择偏好 + 不可用原因就地说明。
-    /// 偏好为本机密钥登录时连接后自动登录（既有行为）；选临时配对则等手动点。
-    private var pairingMethodPanel: some View {
+    // MARK: - 配对（只保留一处选择：分段选方式 + 一个随选择变文案的主按钮）
+
+    private var pairingMainTitle: String {
+        switch model.pairingMethodPreference {
+        case .savedKeyLogin:
+            return model.pairingActionInProgress == .savedKeyLogin ? "登录中..." : "使用本机密钥登录"
+        case .temporaryPairing:
+            return model.pairingActionInProgress == .temporaryPairing ? "配对中..." : "临时配对"
+        }
+    }
+
+    private var pairingMainDisabled: Bool {
+        if model.busy || model.operation != .idle { return true }
+        switch model.pairingMethodPreference {
+        case .savedKeyLogin:
+            return !model.canLoginWithSavedKey
+        case .temporaryPairing:
+            return model.identity == nil || model.authenticated
+        }
+    }
+
+    /// 主按钮下方一行提示：未连接先扫描；已识别但本机密钥登录不可用时就地说明原因。
+    private var pairingHint: String? {
+        if model.authenticated { return nil }
+        if model.identity == nil {
+            return "先扫描并连接车辆，识别到 SN 后可用"
+        }
+        if model.pairingMethodPreference == .savedKeyLogin {
+            return model.savedKeyLoginUnavailableReason
+        }
+        return nil
+    }
+
+    private var pairingPanel: some View {
         InsetPanel {
-            VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: 10) {
                 HStack(spacing: 6) {
                     Text("配对方式")
                         .font(.footnote.weight(.semibold))
@@ -675,26 +691,109 @@ struct ConnectionCard: View {
                             .foregroundColor(Palette.toneB)
                     }
                 }
-                Picker("配对方式", selection: $model.pairingMethodPreference) {
-                    ForEach(PairingMethod.allCases, id: \.self) { method in
-                        Text(method.shortTitle).tag(method)
+
+                if model.authenticated {
+                    HStack(spacing: 6) {
+                        Image(systemName: "checkmark.seal.fill")
+                            .font(.footnote.weight(.semibold))
+                            .foregroundColor(Palette.green)
+                        Text("已认证连接 · Encryption2 就绪")
+                            .font(.footnote.weight(.medium))
+                            .foregroundColor(Palette.green)
+                        Spacer(minLength: 0)
+                    }
+                    .operationExpand(active: model.authenticated)
+                } else {
+                    Picker("配对方式", selection: $model.pairingMethodPreference) {
+                        ForEach(PairingMethod.allCases, id: \.self) { method in
+                            Text(method.shortTitle).tag(method)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                    .accessibilityIdentifier("pairing-method-picker")
+
+                    Text(model.pairingMethodPreference == .savedKeyLogin
+                         ? "连接后自动登录 · 不按车把键 · 不换密钥"
+                         : "连接后手动配对 · 60 秒内按车把键确认 · 换新密钥")
+                        .font(.caption)
+                        .foregroundColor(Palette.textSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .animation(Motion.fade, value: model.pairingMethodPreference)
+
+                    AppButton(title: pairingMainTitle,
+                              icon: model.pairingMethodPreference == .savedKeyLogin ? "key.fill" : "hand.tap",
+                              tone: model.pairingMethodPreference == .savedKeyLogin ? .secondary : .warning,
+                              filled: true,
+                              disabled: pairingMainDisabled,
+                              showsProgress: model.pairingActionInProgress != nil) {
+                        switch model.pairingMethodPreference {
+                        case .savedKeyLogin: model.loginWithSavedKey()
+                        case .temporaryPairing: model.pair()
+                        }
+                    }
+
+                    if let hint = pairingHint {
+                        HStack(alignment: .top, spacing: 5) {
+                            Image(systemName: "info.circle")
+                                .font(.caption2.weight(.semibold))
+                                .padding(.top, 1)
+                            Text(hint)
+                                .font(.caption)
+                                .fixedSize(horizontal: false, vertical: true)
+                            Spacer(minLength: 0)
+                        }
+                        .foregroundColor(Palette.amber)
+                        .operationExpand(active: pairingHint != nil)
                     }
                 }
-                .pickerStyle(.segmented)
-                .accessibilityIdentifier("pairing-method-picker")
-                Text(model.pairingMethodPreference == .savedKeyLogin
-                     ? "连接识别后自动用本机钥匙串密钥登录，不按车把键、不换密钥；自动登录失败也可手动点「使用本机密钥登录」重试。"
-                     : "连接识别后不自动登录，等你手动点「临时配对」按车把键确认（换新密钥）；也可随时改选本机密钥登录。")
-                    .font(.caption)
-                    .foregroundColor(Palette.textSecondary)
-                    .fixedSize(horizontal: false, vertical: true)
-                if model.identity != nil, !model.authenticated,
-                   let reason = model.savedKeyLoginUnavailableReason {
-                    Text(reason)
+
+                HStack(spacing: 12) {
+                    Button {
+                        Haptics.light()
+                        withAnimation(expandAnimation) { pairingHelpExpanded.toggle() }
+                    } label: {
+                        HStack(spacing: 3) {
+                            Text("配对说明")
+                                .font(.caption)
+                            DisclosureChevron(expanded: pairingHelpExpanded)
+                        }
+                        .foregroundColor(Palette.textSecondary)
+                        .padding(.vertical, 4)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(PressableButtonStyle())
+                    .accessibilityLabel(pairingHelpExpanded ? "收起配对说明" : "展开配对说明")
+
+                    Spacer(minLength: 4)
+
+                    // 清除密钥降级为次要危险小字入口，二次确认不变。
+                    if model.savedKeyCount > 0 {
+                        Button {
+                            Haptics.warning()
+                            confirmClearKeys = true
+                        } label: {
+                            HStack(spacing: 3) {
+                                Image(systemName: "trash")
+                                    .font(.caption2)
+                                Text("清除本机配对密钥")
+                                    .font(.caption)
+                            }
+                            .foregroundColor(Palette.red)
+                            .padding(.vertical, 4)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(PressableButtonStyle())
+                        .accessibilityLabel("清除本机配对密钥")
+                        .accessibilityHint("清除后需要重新临时配对")
+                    }
+                }
+
+                if pairingHelpExpanded {
+                    Text("「使用本机密钥登录」用钥匙串已存密钥直接认证，不按车把键、不换密钥，自动登录失败可手动重试；「临时配对」生成新密钥，需在 60 秒内按一下车把按键确认，成功后新密钥写入本机钥匙串，下次连接自动登录。两种方式都需先扫描并连接车辆，握手读到车辆 SN 后才可用。")
                         .font(.caption)
-                        .foregroundColor(Palette.amber)
+                        .foregroundColor(Palette.textSecondary)
                         .fixedSize(horizontal: false, vertical: true)
-                        .operationExpand(active: model.savedKeyLoginUnavailableReason != nil)
+                        .operationExpand(active: pairingHelpExpanded)
                 }
             }
         }
@@ -708,15 +807,58 @@ struct ConnectionCard: View {
             authenticated: model.authenticated)
     }
 
-    /// 「我的车」折叠摘要：连接状态 + SN 尾号 + 自动连接 + TFT（已认证时），折叠也不藏关键状态。
+    // MARK: - 只读车况次级行入口
+
+    private var vehicleStatusRow: some View {
+        Button {
+            Haptics.light()
+            model.openVehicleStatus()
+        } label: {
+            HStack(spacing: 10) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: Layout.microRadius, style: .continuous)
+                        .fill(Palette.toneB.opacity(0.14))
+                    Image(systemName: "gauge")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundColor(Palette.toneB)
+                }
+                .frame(width: 30, height: 30)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("查看只读车况")
+                        .font(.footnote.weight(.semibold))
+                        .foregroundColor(Palette.text)
+                    Text("连接、版本、电量、里程、档位与主题 · 只读不写入")
+                        .font(.caption2)
+                        .foregroundColor(Palette.textSecondary)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.85)
+                }
+                Spacer(minLength: 4)
+                Image(systemName: "chevron.right")
+                    .font(.caption.weight(.semibold))
+                    .foregroundColor(Palette.muted)
+            }
+            .padding(.horizontal, Layout.panelPadding)
+            .padding(.vertical, 10)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(RoundedRectangle(cornerRadius: Layout.innerRadius, style: .continuous).fill(Palette.surfaceInset))
+            .overlay(RoundedRectangle(cornerRadius: Layout.innerRadius, style: .continuous).stroke(Palette.border, lineWidth: 1))
+            .contentShape(RoundedRectangle(cornerRadius: Layout.innerRadius, style: .continuous))
+        }
+        .buttonStyle(PressableButtonStyle())
+        .accessibilityLabel("查看只读车况")
+        .accessibilityHint("汇总连接、版本、电量、里程、档位与当前主题，只读取不写入")
+    }
+
+    // MARK: - 我的车（状态区内一段，摘要不再重复连接状态）
+
     private var myCarSummary: String {
         guard let serial = model.rememberedVehicleSerial else {
             return "未记住 · 连接并识别车辆后自动记住"
         }
         let isCurrent = VehicleMemory.matches(advertisedName: model.identity?.serial,
                                               rememberedSerial: serial)
-        let connection = isCurrent ? (model.authenticated ? "已连接" : "已识别") : "未连接"
-        var parts = [connection, "SN …\(serial.suffix(4))",
+        var parts = ["SN …\(serial.suffix(4))",
                      model.autoConnectRememberedVehicle ? "自动连接已开" : "自动连接已关"]
         if isCurrent, model.authenticated, let tft = model.tftVersionRaw {
             parts.append("TFT \(NinebotVersion.format(tft))")
@@ -730,88 +872,86 @@ struct ConnectionCard: View {
         myCarExpandedChoice = myCarExpanded ? 1 : 0
     }
 
-    private var rememberedVehiclePanel: some View {
-        InsetPanel {
-            VStack(alignment: .leading, spacing: 9) {
-                Button(action: toggleMyCarExpanded) {
-                    HStack(spacing: 6) {
-                        Image(systemName: "pin.fill")
-                            .font(.caption.weight(.semibold))
-                            .foregroundColor(Palette.toneA)
-                        VStack(alignment: .leading, spacing: 2) {
-                            HStack(spacing: 6) {
-                                Text("我的车")
-                                    .font(.footnote.weight(.semibold))
-                                    .foregroundColor(Palette.text)
-                                if model.rememberedVehicleSerial != nil {
-                                    StatusBadge(text: "已记住", icon: "checkmark.circle.fill", color: Palette.toneA)
-                                } else {
-                                    StatusBadge(text: "未记住", color: Palette.muted)
-                                }
+    private var myCarSection: some View {
+        VStack(alignment: .leading, spacing: 9) {
+            Button(action: toggleMyCarExpanded) {
+                HStack(spacing: 6) {
+                    Image(systemName: "pin.fill")
+                        .font(.caption.weight(.semibold))
+                        .foregroundColor(Palette.toneA)
+                    VStack(alignment: .leading, spacing: 2) {
+                        HStack(spacing: 6) {
+                            Text("我的车")
+                                .font(.footnote.weight(.semibold))
+                                .foregroundColor(Palette.text)
+                            if model.rememberedVehicleSerial != nil {
+                                StatusBadge(text: "已记住", icon: "checkmark.circle.fill", color: Palette.toneA)
+                            } else {
+                                StatusBadge(text: "未记住", color: Palette.muted)
                             }
-                            Text(myCarSummary)
-                                .font(.caption2)
-                                .foregroundColor(Palette.textSecondary)
-                                .lineLimit(1)
-                                .minimumScaleFactor(0.8)
                         }
-                        Spacer(minLength: 4)
-                        Text(myCarExpanded ? "收起" : "展开")
-                            .font(.caption2.weight(.semibold))
-                            .foregroundColor(Palette.toneB)
-                        DisclosureChevron(expanded: myCarExpanded)
+                        Text(myCarSummary)
+                            .font(.caption2)
+                            .foregroundColor(Palette.textSecondary)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.8)
                     }
-                    .contentShape(Rectangle())
+                    Spacer(minLength: 4)
+                    Text(myCarExpanded ? "收起" : "展开")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundColor(Palette.toneB)
+                    DisclosureChevron(expanded: myCarExpanded)
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel(myCarExpanded ? "折叠我的车" : "展开我的车")
-                .accessibilityValue(myCarSummary)
-                .accessibilityHint("展开后可查看完整 SN、自动连接开关与忘记我的车")
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(myCarExpanded ? "折叠我的车" : "展开我的车")
+            .accessibilityValue(myCarSummary)
+            .accessibilityHint("展开后可查看完整 SN、自动连接开关与忘记我的车")
 
-                if myCarExpanded {
-                    VStack(alignment: .leading, spacing: 9) {
-                        Divider()
-                        if let serial = model.rememberedVehicleSerial {
-                            KeyValueRow(key: "车辆 SN", value: serial, copyable: true)
-                        } else {
-                            Text("连接并识别车辆后会自动记住车架号（仅保存 SN，不保存密钥）；再次扫描时置顶并显示「我的车」。")
-                                .font(.caption)
+            if myCarExpanded {
+                VStack(alignment: .leading, spacing: 9) {
+                    Divider()
+                    if let serial = model.rememberedVehicleSerial {
+                        KeyValueRow(key: "车辆 SN", value: serial, copyable: true)
+                    } else {
+                        Text("连接并识别车辆后会自动记住车架号（仅保存 SN，不保存密钥）；再次扫描时置顶并显示「我的车」。")
+                            .font(.caption)
+                            .foregroundColor(Palette.textSecondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    Toggle(isOn: Binding(get: { model.autoConnectRememberedVehicle },
+                                         set: { model.setAutoConnectRememberedVehicle($0) })) {
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text("自动连接我的车")
+                                .font(.footnote.weight(.medium))
+                                .foregroundColor(Palette.text)
+                            Text(model.rememberedVehicleSerial == nil
+                                 ? "记住车辆后可用：扫描到已记住的 SN 时自动连接、自动登录，随后自动读取 Wi-Fi 参数并连接热点；其他操作进行中时不会抢占。"
+                                 : "扫描到已记住的 SN 时自动连接、自动登录，随后自动读取 Wi-Fi 参数并连接热点；其他操作进行中时不会抢占。")
+                                .font(.caption2)
                                 .foregroundColor(Palette.textSecondary)
                                 .fixedSize(horizontal: false, vertical: true)
                         }
-                        Toggle(isOn: Binding(get: { model.autoConnectRememberedVehicle },
-                                             set: { model.setAutoConnectRememberedVehicle($0) })) {
-                            VStack(alignment: .leading, spacing: 1) {
-                                Text("自动连接我的车")
-                                    .font(.footnote.weight(.medium))
-                                    .foregroundColor(Palette.text)
-                                Text(model.rememberedVehicleSerial == nil
-                                     ? "记住车辆后可用：扫描到已记住的 SN 时自动连接、自动登录，随后自动读取 Wi-Fi 参数并连接热点；其他操作进行中时不会抢占。"
-                                     : "扫描到已记住的 SN 时自动连接、自动登录，随后自动读取 Wi-Fi 参数并连接热点；其他操作进行中时不会抢占。")
-                                    .font(.caption2)
-                                    .foregroundColor(Palette.textSecondary)
-                                    .fixedSize(horizontal: false, vertical: true)
-                            }
-                        }
-                        .tint(Palette.toneA)
-                        .disabled(model.rememberedVehicleSerial == nil)
-                        .accessibilityLabel("自动连接我的车")
-                        .accessibilityHint(model.rememberedVehicleSerial == nil ? "记住车辆后可用" : "")
+                    }
+                    .tint(Palette.toneA)
+                    .disabled(model.rememberedVehicleSerial == nil)
+                    .accessibilityLabel("自动连接我的车")
+                    .accessibilityHint(model.rememberedVehicleSerial == nil ? "记住车辆后可用" : "")
 
-                        if model.rememberedVehicleSerial != nil {
-                            AppButton(title: "忘记我的车", icon: "pin.slash", tone: .danger, compact: true, expand: false) {
-                                confirmForgetMyCar = true
-                            }
+                    if model.rememberedVehicleSerial != nil {
+                        AppButton(title: "忘记我的车", icon: "pin.slash", tone: .danger, compact: true, expand: false) {
+                            confirmForgetMyCar = true
                         }
                     }
-                    .operationExpand(active: myCarExpanded)
                 }
+                .operationExpand(active: myCarExpanded)
             }
         }
         .onAppear {
             guard !myCarExpansionInitialized else { return }
             myCarExpansionInitialized = true
-            // 默认：已记住车辆时折叠（摘要已含连接/SN 尾号/自动连接/TFT，设置类内容不占屏）；
+            // 默认：已记住车辆时折叠（摘要含 SN 尾号/自动连接/TFT，设置类内容不占屏）；
             // 未记住时展开引导说明。手动选过则按记住的选择，状态变化不自动展开打扰。
             myCarExpanded = myCarExpandedChoice >= 0
                 ? myCarExpandedChoice == 1
