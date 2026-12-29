@@ -74,6 +74,15 @@ public struct FlashPipelineTarget: Equatable, Sendable {
                                                  isForced: false)
         return FirmwareValidator.nonstandardWarning(info: info, fileName: firmwareLabel)
     }
+
+    /// 跨版本（升级/强制降级）强警告（build80）；同版本/强制包为 nil。
+    public var crossVersionWarning: String? {
+        guard !isForced,
+              let change = TftVersionChange.between(currentRaw: tftVersionRaw,
+                                                    targetFirmwareVersion: firmwareVersionRaw)
+        else { return nil }
+        return change.strongWarning(currentRaw: tftVersionRaw, targetFirmwareVersion: firmwareVersionRaw).map { $0 + TftPartitionPolicy.warningSuffix }
+    }
 }
 
 public struct FlashPipelineFailure: Equatable, Sendable {
@@ -116,13 +125,32 @@ public enum FlashPipelinePolicy {
         return nil
     }
 
-    /// TFT 2.5.15 hard gate shared with manual flashing.
-    public static func tftGateError(versionRaw: Int?) -> String? {
-        guard let raw = versionRaw else {
-            return "未读取到 TFT 版本寄存器，无法确认是否为 2.5.15，已拒绝刷机"
+    /// 早期阶段（目标包未校验）只拦未知当前版本；跨版本判定等目标包版本已知后在 tftGateError 做。
+    public static func tftKnownGateError(versionRaw: Int?) -> String? {
+        guard versionRaw != nil else {
+            return "未读取到 TFT 版本寄存器，无法确认当前版本，已拒绝刷机"
         }
-        guard raw == NinebotVersion.tft215Raw else {
-            return "检测到 TFT 版本 \(NinebotVersion.format(raw))，仅 2.5.15 (0x025F) 可刷机，已拒绝"
+        return nil
+    }
+
+    /// TFT 版本硬门槛（build80）：当前版本未知拒绝；强制包维持既有口径（仅 2.5.15）；
+    /// 目标包版本已知时，低版本升级与高版本强制降级均放行到强警告+二次确认（体检勾选/确认面板），不在此静默拦截。
+    public static func tftGateError(versionRaw: Int?,
+                                    targetFirmwareVersionRaw: Int32?,
+                                    isForced: Bool = false) -> String? {
+        guard let raw = versionRaw else {
+            return "未读取到 TFT 版本寄存器，无法确认当前版本，已拒绝刷机"
+        }
+        if isForced {
+            guard raw == NinebotVersion.tft215Raw else {
+                return "检测到 TFT 版本 \(NinebotVersion.format(raw))，强制刷入仅 2.5.15 (0x025F) 可继续，已拒绝"
+            }
+            return nil
+        }
+        guard let target = targetFirmwareVersionRaw,
+              TftVersionChange.between(currentRaw: raw, targetFirmwareVersion: target) != nil else {
+            if raw == NinebotVersion.tft215Raw { return nil }
+            return "未取得目标固件包版本，无法判断升级/降级（当前 TFT \(NinebotVersion.format(raw))），已拒绝刷机"
         }
         return nil
     }
@@ -145,7 +173,9 @@ public enum FlashPipelinePolicy {
         guard !target.firmwareVersion.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             return "缺少固件版本，无法确认刷机"
         }
-        if let gate = tftGateError(versionRaw: target.tftVersionRaw) {
+        if let gate = tftGateError(versionRaw: target.tftVersionRaw,
+                                   targetFirmwareVersionRaw: target.firmwareVersionRaw,
+                                   isForced: target.isForced) {
             return gate
         }
         return nil

@@ -102,7 +102,8 @@ final class FlashPipelineTests: XCTestCase {
         XCTAssertFalse(machine.awaitConfirmation(for: target(ip: "999.1.1.1")))
         XCTAssertFalse(machine.awaitConfirmation(for: target(port: 0)))
         XCTAssertFalse(machine.awaitConfirmation(for: target(firmwareVersion: "  ")))
-        XCTAssertFalse(machine.awaitConfirmation(for: target(tftVersionRaw: 0x025E)))
+        XCTAssertTrue(machine.awaitConfirmation(for: target(tftVersionRaw: 0x025C)), "2.5.12 upgrade to 2.5.15 allowed with strong warning")
+        XCTAssertNotNil(target(tftVersionRaw: 0x025C).crossVersionWarning)
         XCTAssertNil(machine.confirmation)
 
         XCTAssertTrue(machine.awaitConfirmation(for: target()))
@@ -122,16 +123,47 @@ final class FlashPipelineTests: XCTestCase {
         XCTAssertNotNil(FlashPipelinePolicy.confirmationProblem(target(port: 70000)))
         XCTAssertNotNil(FlashPipelinePolicy.confirmationProblem(target(firmwareLabel: "")))
         XCTAssertNotNil(FlashPipelinePolicy.confirmationProblem(target(firmwareVersion: "")))
-        XCTAssertNotNil(FlashPipelinePolicy.confirmationProblem(target(tftVersionRaw: 0x0260)))
+        XCTAssertNil(FlashPipelinePolicy.confirmationProblem(target(tftVersionRaw: 0x0260)), "2.6.0 forced downgrade allowed with strong warning")
+        XCTAssertNotNil(target(tftVersionRaw: 0x0260).crossVersionWarning)
     }
 
     // MARK: - Gates
 
     func testTFTVersionHardGate() {
-        XCTAssertNil(FlashPipelinePolicy.tftGateError(versionRaw: NinebotVersion.tft215Raw))
-        XCTAssertNotNil(FlashPipelinePolicy.tftGateError(versionRaw: nil))
-        XCTAssertTrue(FlashPipelinePolicy.tftGateError(versionRaw: 0x025E)?.contains("2.5.15") ?? false)
-        XCTAssertTrue(FlashPipelinePolicy.tftGateError(versionRaw: nil)?.contains("2.5.15") ?? false)
+        let target215 = FirmwareValidator.tft215FirmwareVersion
+        XCTAssertNil(FlashPipelinePolicy.tftGateError(versionRaw: NinebotVersion.tft215Raw, targetFirmwareVersionRaw: target215))
+        // 低版本升级 2.5.12 -> 2.5.15 放行（强警告在体检/确认面板）
+        XCTAssertNil(FlashPipelinePolicy.tftGateError(versionRaw: 0x025C, targetFirmwareVersionRaw: target215))
+        XCTAssertEqual(TftVersionChange.between(currentRaw: 0x025C, targetFirmwareVersion: target215), .upgrade)
+        // 高版本强制降级 2.7.0 -> 2.5.15 放行
+        XCTAssertNil(FlashPipelinePolicy.tftGateError(versionRaw: 0x0270, targetFirmwareVersionRaw: target215))
+        XCTAssertEqual(TftVersionChange.between(currentRaw: 0x0270, targetFirmwareVersion: target215), .downgrade)
+        // 自定义包目标 2.7.0：当前 2.5.15 升级放行
+        XCTAssertNil(FlashPipelinePolicy.tftGateError(versionRaw: NinebotVersion.tft215Raw, targetFirmwareVersionRaw: 0x00020700))
+        // 未知当前版本阻止；未知目标且当前非 2.5.15 阻止；强制包维持仅 2.5.15
+        XCTAssertNotNil(FlashPipelinePolicy.tftGateError(versionRaw: nil, targetFirmwareVersionRaw: target215))
+        XCTAssertNotNil(FlashPipelinePolicy.tftGateError(versionRaw: 0x025C, targetFirmwareVersionRaw: nil))
+        XCTAssertNotNil(FlashPipelinePolicy.tftGateError(versionRaw: 0x025C, targetFirmwareVersionRaw: -1, isForced: true))
+        XCTAssertNil(FlashPipelinePolicy.tftGateError(versionRaw: NinebotVersion.tft215Raw, targetFirmwareVersionRaw: -1, isForced: true))
+        // 强警告文案：升级与降级同级，含供电/不要断开/回滚/分区
+        for raw in [0x025C, 0x0270] {
+            let warning = target(tftVersionRaw: raw).crossVersionWarning ?? ""
+            XCTAssertTrue(warning.contains("强警告"), warning)
+            XCTAssertTrue(warning.contains("保持供电"), warning)
+            XCTAssertTrue(warning.contains("不要断开"), warning)
+            XCTAssertTrue(warning.contains("回滚"), warning)
+            XCTAssertTrue(warning.contains("A/B"), warning)
+        }
+        XCTAssertNil(target().crossVersionWarning)
+    }
+
+    func testPartitionPolicyBothActiveStates() {
+        XCTAssertEqual(TftPartitionPolicy.targetPartition(active: .a), .b)
+        XCTAssertEqual(TftPartitionPolicy.targetPartition(active: .b), .a)
+        XCTAssertNil(TftPartitionPolicy.targetPartition(active: nil))
+        XCTAssertTrue(TftPartitionPolicy.displayLine(active: .a).contains("目标 B"))
+        XCTAssertTrue(TftPartitionPolicy.displayLine(active: .b).contains("目标 A"))
+        XCTAssertTrue(TftPartitionPolicy.displayLine(active: nil).contains("A/B 分区均可刷"))
     }
 
     func testCanStartRespectsOperationMutexAndCooldown() {

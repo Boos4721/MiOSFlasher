@@ -79,6 +79,54 @@ public enum NinebotVersion {
     }
 
     public static let tft215Raw = 607 // 0x025F
+
+    /// 车机寄存器版本分量（nibble 打包）。
+    public static func components(raw: Int) -> (major: Int, minor: Int, patch: Int) {
+        ((raw >> 8) & 0xF, (raw >> 4) & 0xF, raw & 0xF)
+    }
+
+    /// D2X5 包头 fwVer 分量（三字节 major.minor.patch）；未知/强制包（-1）返回 nil。
+    public static func packageComponents(firmwareVersion: Int32) -> (major: Int, minor: Int, patch: Int)? {
+        guard firmwareVersion >= 0 else { return nil }
+        let value = UInt32(bitPattern: firmwareVersion)
+        guard value >> 24 == 0 else { return nil }
+        return (Int((value >> 16) & 0xFF), Int((value >> 8) & 0xFF), Int(value & 0xFF))
+    }
+
+    public static func formatPackage(firmwareVersion: Int32) -> String {
+        guard let c = packageComponents(firmwareVersion: firmwareVersion) else { return "未知" }
+        return "\(c.major).\(c.minor).\(c.patch)"
+    }
+}
+
+/// 当前 TFT 与目标固件包的版本关系（build80：低版本升级与高版本强制降级均强警告放行）。
+public enum TftVersionChange: Equatable, Sendable {
+    case equal
+    case upgrade
+    case downgrade
+
+    public static func between(currentRaw: Int, targetFirmwareVersion: Int32) -> TftVersionChange? {
+        guard let target = NinebotVersion.packageComponents(firmwareVersion: targetFirmwareVersion) else { return nil }
+        let current = NinebotVersion.components(raw: currentRaw)
+        let a = [current.major, current.minor, current.patch]
+        let b = [target.major, target.minor, target.patch]
+        if a == b { return .equal }
+        return a.lexicographicallyPrecedes(b) ? .upgrade : .downgrade
+    }
+
+    /// 跨版本强警告文案（升级与降级同级：强警告 + 二次确认，不轻放行）；同版本为 nil。
+    public func strongWarning(currentRaw: Int, targetFirmwareVersion: Int32) -> String? {
+        let current = NinebotVersion.format(currentRaw)
+        let target = NinebotVersion.formatPackage(firmwareVersion: targetFirmwareVersion)
+        switch self {
+        case .equal:
+            return nil
+        case .upgrade:
+            return "强警告：当前 TFT \(current)，目标固件 \(target)，将跨版本升级。跨版本刷写存在仪表无法启动、功能/主题不兼容的风险；刷写期间保持供电、不要断开热点/蓝牙、不要关机或远离车辆。失败时回滚路线：重新连接后刷「原厂 2.5.15 回滚包」或原版本固件；若仪表无法开机联网，本 App 无法回滚，需拆机/售后救援。勾选确认并再次点击继续，即二次确认承担该风险。"
+        case .downgrade:
+            return "强警告：当前 TFT \(current)，目标固件 \(target)，将强制降级。降级可能丢失新版本功能、主题/寄存器不兼容，甚至仪表无法启动；刷写期间保持供电、不要断开热点/蓝牙、不要关机或远离车辆。失败时回滚路线：重新连接后刷回原高版本固件或「原厂 2.5.15 回滚包」；若仪表无法开机联网，本 App 无法回滚，需拆机/售后救援。勾选确认并再次点击继续，即二次确认承担该风险。"
+        }
+    }
 }
 
 public struct VehicleIdentity: Equatable, Sendable {
@@ -201,4 +249,29 @@ public enum NinebotText {
         }
         return "\(b3).\(b2).\(b1).\(b0)"
     }
+}
+
+/// TFT A/B 分区刷写口径（build80）：Wi-Fi OTA BEGIN 只带整包大小+MD5，协议无分区选择字段，
+/// 也无当前激活分区可读寄存器；车机自动写入非激活分区（A 激活写 B、B 激活写 A）并在重启后切换，
+/// 因此两种激活状态都可刷，App 不按激活分区限制。
+public enum TftPartition: String, Equatable, Sendable {
+    case a = "A"
+    case b = "B"
+    public var other: TftPartition { self == .a ? .b : .a }
+}
+
+public enum TftPartitionPolicy {
+    /// 目标分区 = 非激活分区；激活分区未知时由车机自动选择。
+    public static func targetPartition(active: TftPartition?) -> TftPartition? {
+        active?.other
+    }
+
+    public static func displayLine(active: TftPartition?) -> String {
+        if let active, let target = targetPartition(active: active) {
+            return "当前激活 \(active.rawValue) 分区，目标 \(target.rawValue) 分区（车机自动写入非激活分区并切换）"
+        }
+        return "A/B 分区均可刷：当前激活分区协议不可读，车机自动写入非激活分区（A 激活写 B、B 激活写 A）并切换"
+    }
+
+    public static let warningSuffix = "分区：A/B 均可刷，车机自动写入非激活分区并在重启后切换，刷写中不要断电。"
 }

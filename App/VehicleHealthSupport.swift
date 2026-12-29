@@ -170,6 +170,9 @@ extension AppModel {
 
         let slot = await resolveActiveSlotForHealthCheck()
 
+        let targetInfo = purpose == .firmwareFlash
+            ? (pipelineValidatedFirmwareForHealth() ?? validatedFirmwareCacheForHealth())?.info
+            : nil
         return VehicleHealthInput(purpose: purpose,
                                   tftVersionRaw: tftVersion,
                                   rssi: rssi,
@@ -177,7 +180,9 @@ extension AppModel {
                                   targetSN: targetSN,
                                   activeSlot: slot.slot,
                                   activeSlotTitle: slot.title,
-                                  charging: charging)
+                                  charging: charging,
+                                  targetFirmwareVersionRaw: targetInfo?.firmwareVersion,
+                                  targetIsForced: targetInfo?.isForced ?? forceFlashActive)
     }
 
     /// F6 probe pipeline subset for charging state only.

@@ -1583,6 +1583,7 @@ final class AppModel: ObservableObject {
     // build49：供 VehicleHealthSupport 手动入口预校验/二次确认使用。
     func currentFirmwareCacheKeyForHealth() -> String { currentFirmwareCacheKey() }
     func validatedFirmwareCacheForHealth() -> ValidatedFirmware? { validatedFirmwareCache }
+    func pipelineValidatedFirmwareForHealth() -> ValidatedFirmware? { pipelineValidatedFirmware }
     func storeValidatedFirmwareForHealth(_ validated: ValidatedFirmware) { storeValidatedFirmware(validated) }
     func confirmedNonstandardCacheKeyForHealth() -> String? { confirmedNonstandardCacheKey }
     func confirmedNonstandardCacheKeyForHealthSet(_ key: String?) { confirmedNonstandardCacheKey = key }
@@ -1681,7 +1682,11 @@ final class AppModel: ObservableObject {
             log("[ERR] \(reason)")
             return
         }
-        if let gateMessage = FlashPipelinePolicy.tftGateError(versionRaw: tftVersionRaw) {
+        // 缓存未命中时只拦未知当前版本，目标包校验后在任务内做跨版本门槛。
+        if let gateMessage = validatedFirmwareCache.map({ FlashPipelinePolicy.tftGateError(versionRaw: tftVersionRaw,
+                                                              targetFirmwareVersionRaw: $0.info.firmwareVersion,
+                                                              isForced: $0.info.isForced) })
+            ?? FlashPipelinePolicy.tftKnownGateError(versionRaw: tftVersionRaw) {
             flashStage = "状态: \(gateMessage)"
             flashFailed = true
             flashProgress = 0
@@ -1746,6 +1751,13 @@ final class AppModel: ObservableObject {
             }
             if validated.info.isForced {
                 self.log("[WARN] 强制刷入已免责确认：\(validated.label)（\(validated.inspection.totalBytes) B），不检查包头/结构/分区，风险自担")
+            }
+            // build80：目标包版本已知后做跨版本门槛（升级/强制降级已在体检强警告二次确认）。
+            if let gateMessage = FlashPipelinePolicy.tftGateError(versionRaw: self.tftVersionRaw,
+                                                                  targetFirmwareVersionRaw: validated.info.firmwareVersion,
+                                                                  isForced: validated.info.isForced) {
+                self.finishFlashFailure(gateMessage)
+                return
             }
             // build49：非标准头未经二次确认一律拒绝（回滚包为标准头不受影响）。
             if !validated.info.isForced, !validated.info.isStandardFirmwareVersion,
@@ -1874,11 +1886,20 @@ final class AppModel: ObservableObject {
             return
         }
         pendingPostFlashVerify = false
-        if tft == NinebotVersion.tft215Raw {
-            postFlashVerifyResult = "刷后核对通过：TFT 版本仍为 \(NinebotVersion.format(tft)) (0x025F)"
+        // build80：按目标包版本核对（升级/降级后不应再报非 2.5.15）；目标未知时按 2.5.15。
+        let expectedRaw: Int = {
+            if let info = validatedFirmwareCache?.info, !info.isForced,
+               let c = NinebotVersion.packageComponents(firmwareVersion: info.firmwareVersion),
+               c.major < 16, c.minor < 16, c.patch < 16 {
+                return (c.major << 8) | (c.minor << 4) | c.patch
+            }
+            return NinebotVersion.tft215Raw
+        }()
+        if tft == expectedRaw {
+            postFlashVerifyResult = "刷后核对通过：TFT 版本为 \(NinebotVersion.format(tft)) (0x\(AppModel.hex4(tft)))，与目标固件一致"
             log("[核对] \(postFlashVerifyResult!)")
         } else {
-            postFlashVerifyResult = "警告：刷后 TFT 版本为 \(NinebotVersion.format(tft)) (0x\(AppModel.hex4(tft)))，不是预期的 2.5.15，请重新校验或回滚"
+            postFlashVerifyResult = "警告：刷后 TFT 版本为 \(NinebotVersion.format(tft)) (0x\(AppModel.hex4(tft)))，不是预期的 \(NinebotVersion.format(expectedRaw))，请重新校验或回滚"
             log("[ERR] \(postFlashVerifyResult!)")
         }
         pipelineHandlePostFlashResult(postFlashVerifyResult ?? "")
@@ -2095,7 +2116,9 @@ final class AppModel: ObservableObject {
             pipelineFail("刷前确认失败: \(reason)")
             return
         }
-        if let gateMessage = FlashPipelinePolicy.tftGateError(versionRaw: tftVersionRaw ?? pipelineTftVersionRaw) {
+        if let gateMessage = FlashPipelinePolicy.tftGateError(versionRaw: tftVersionRaw ?? pipelineTftVersionRaw,
+                                                              targetFirmwareVersionRaw: validated.info.firmwareVersion,
+                                                              isForced: validated.info.isForced) {
             pipelineFail(gateMessage)
             return
         }
@@ -2180,7 +2203,7 @@ final class AppModel: ObservableObject {
         if authenticated {
             pipelineSerial = identity?.serial ?? pipelineSerial
             pipelineTftVersionRaw = tftVersionRaw ?? pipelineTftVersionRaw
-            if let gateMessage = FlashPipelinePolicy.tftGateError(versionRaw: pipelineTftVersionRaw) {
+            if let gateMessage = FlashPipelinePolicy.tftKnownGateError(versionRaw: pipelineTftVersionRaw) {
                 pipelineFail(gateMessage)
                 return
             }
@@ -2349,7 +2372,9 @@ final class AppModel: ObservableObject {
                     ? "[WARN] 一键刷机: 强制模式包信息: \(info.label) | \(info.totalBytes) B，未检查包头"
                     : "一键刷机: 固件校验通过: \(info.label) | 版本 \(info.versionLabel) | \(info.totalBytes) B")
                 self.pipelineTftVersionRaw = self.tftVersionRaw ?? self.pipelineTftVersionRaw
-                if let gateMessage = FlashPipelinePolicy.tftGateError(versionRaw: self.pipelineTftVersionRaw) {
+                if let gateMessage = FlashPipelinePolicy.tftGateError(versionRaw: self.pipelineTftVersionRaw,
+                                                                      targetFirmwareVersionRaw: validated.info.firmwareVersion,
+                                                                      isForced: validated.info.isForced) {
                     self.pipelineFail(gateMessage)
                     return
                 }

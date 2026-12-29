@@ -27,7 +27,8 @@ final class VehicleHealthCheckTests: XCTestCase {
         XCTAssertEqual(report.verifiedCount, 5)
         XCTAssertFalse(report.hasUnverifiedItems)
         XCTAssertEqual(report.createdAt, Date(timeIntervalSince1970: 100))
-        XCTAssertEqual(item(report, .tftVersion).detail, "2.5.15 (0x025F)")
+        XCTAssertTrue(item(report, .tftVersion).detail.hasPrefix("2.5.15 (0x025F)"))
+        XCTAssertTrue(item(report, .tftVersion).detail.contains("A/B"))
         XCTAssertEqual(item(report, .activeSlot).detail, "槽位 #3 · EVA 战术蜂窝")
         XCTAssertEqual(item(report, .charging).detail, "充电中")
         XCTAssertEqual(report.summary, "正常 5 · 警告 0 · 未验证 0 · 异常 0")
@@ -38,18 +39,38 @@ final class VehicleHealthCheckTests: XCTestCase {
 
     // MARK: TFT version gate
 
-    func testWrongTFTVersionIsHardBlockForBothPurposes() {
-        for purpose in [VehicleHealthPurpose.firmwareFlash, .themeEnable] {
-            var input = greenInput(purpose: purpose)
-            input.tftVersionRaw = 0x0250
+    func testCrossVersionFlashStrongWarningAndThemeStillBlocks() {
+        // 固件刷写：2.5.12 升级与 2.7.0 降级到 2.5.15 均为强警告需二次确认，不硬阻止
+        for raw in [0x025C, 0x0270] {
+            var input = greenInput(purpose: .firmwareFlash)
+            input.tftVersionRaw = raw
+            input.targetFirmwareVersionRaw = FirmwareValidator.tft215FirmwareVersion
             let report = VehicleHealthEvaluator.evaluate(input)
             let tft = item(report, .tftVersion)
-            XCTAssertEqual(tft.status, .abnormal)
-            XCTAssertTrue(tft.hardBlock)
-            XCTAssertTrue(tft.detail.contains("2.5.0"))
-            XCTAssertTrue(report.isBlocked)
-            XCTAssertEqual(report.blockingReasons.count, 1)
-            XCTAssertTrue(report.blockingReasons[0].contains("2.5.15"))
+            XCTAssertEqual(tft.status, .warning)
+            XCTAssertFalse(tft.hardBlock)
+            XCTAssertTrue(tft.detail.contains("强警告"), tft.detail)
+            XCTAssertTrue(tft.detail.contains("保持供电"), tft.detail)
+            XCTAssertTrue(tft.detail.contains("A/B"), tft.detail)
+            XCTAssertFalse(report.isBlocked)
+            XCTAssertTrue(report.requiresExplicitConfirmation)
+        }
+        // 主题启用：非 2.5.15 仍硬阻止
+        var theme = greenInput(purpose: .themeEnable)
+        theme.tftVersionRaw = 0x025C
+        let themeReport = VehicleHealthEvaluator.evaluate(theme)
+        XCTAssertEqual(item(themeReport, .tftVersion).status, .abnormal)
+        XCTAssertTrue(themeReport.isBlocked)
+        // 未知目标包版本且当前非 2.5.15：硬阻止
+        var unknown = greenInput(purpose: .firmwareFlash)
+        unknown.tftVersionRaw = 0x025C
+        XCTAssertTrue(VehicleHealthEvaluator.evaluate(unknown).isBlocked)
+        // A/B 激活显示
+        for (active, target) in [(TftPartition.a, "目标 B"), (TftPartition.b, "目标 A")] {
+            var input = greenInput(purpose: .firmwareFlash)
+            input.activePartition = active
+            let detail = item(VehicleHealthEvaluator.evaluate(input), .tftVersion).detail
+            XCTAssertTrue(detail.contains(target), detail)
         }
     }
 

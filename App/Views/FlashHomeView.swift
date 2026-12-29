@@ -403,6 +403,16 @@ struct FlashPipelineCard: View {
                 KeyValueRow(key: "车机 IP", value: "\(target.ip):\(target.port)")
                 KeyValueRow(key: "固件", value: "\(target.firmwareLabel) · 版本 \(target.firmwareVersion)")
                 KeyValueRow(key: "TFT 版本", value: "\(NinebotVersion.format(target.tftVersionRaw)) (0x\(AppModel.hex4(target.tftVersionRaw)))")
+                KeyValueRow(key: "分区", value: TftPartitionPolicy.displayLine(active: nil))
+                if let warning = target.crossVersionWarning {
+                    Label("跨版本强警告", systemImage: "exclamationmark.octagon.fill")
+                        .font(.footnote.weight(.semibold))
+                        .foregroundColor(Palette.red)
+                    Text(warning)
+                        .font(.caption.weight(.semibold))
+                        .foregroundColor(Palette.red)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
                 if let warning = target.nonstandardFirmwareWarning {
                     Label("非标准固件头强警告", systemImage: "exclamationmark.octagon.fill")
                         .font(.footnote.weight(.semibold))
@@ -416,7 +426,7 @@ struct FlashPipelineCard: View {
                     .font(.caption)
                     .foregroundColor(Palette.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)
-                AppButton(title: target.nonstandardFirmwareWarning != nil ? "我了解风险，确认开始刷机" : "确认开始刷机",
+                AppButton(title: (target.nonstandardFirmwareWarning != nil || target.crossVersionWarning != nil) ? "我了解风险，确认开始刷机" : "确认开始刷机",
                           icon: "checkmark.shield.fill", tone: .warning, filled: true,
                           disabled: model.pipelineConfirmed || model.flashConflictReason != nil,
                           accessibilityLabel: "确认开始刷机") {
@@ -1584,7 +1594,7 @@ struct OtaCard: View {
                     Label("刷机须知", systemImage: "exclamationmark.triangle.fill")
                         .font(.footnote.weight(.semibold))
                         .foregroundColor(Palette.amber)
-                    warningRow("仅 TFT 版本 2.5.15 (0x025F) 可刷，版本不符请先用官方 App 升级")
+                    warningRow("低版本可升级、高版本可强制降级到目标固件版本，均需强警告二次确认；A/B 分区均可刷，车机自动写非激活分区")
                     warningRow("刷写中保持仪表供电，切勿断电或远离热点")
                     warningRow("完成后仪表自动重启并校验 A/B 分区（约 30–60 秒）")
                     warningRow("回滚请选择「原厂 2.5.15 回滚包」，流程完全一致")

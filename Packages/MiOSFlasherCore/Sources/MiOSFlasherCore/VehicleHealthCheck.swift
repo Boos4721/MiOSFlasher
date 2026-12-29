@@ -138,6 +138,11 @@ public struct VehicleHealthInput: Equatable, Sendable {
     public var activeSlot: Int?
     public var activeSlotTitle: String?
     public var charging: Bool?
+    /// 目标固件包 D2X5 fwVer（build80 跨版本判定）；主题启用为 nil。
+    public var targetFirmwareVersionRaw: Int32?
+    public var targetIsForced: Bool
+    /// 当前激活 TFT 分区（协议不可读时 nil，车机自动选非激活分区）。
+    public var activePartition: TftPartition?
 
     public init(purpose: VehicleHealthPurpose,
                 tftVersionRaw: Int? = nil,
@@ -146,7 +151,10 @@ public struct VehicleHealthInput: Equatable, Sendable {
                 targetSN: String? = nil,
                 activeSlot: Int? = nil,
                 activeSlotTitle: String? = nil,
-                charging: Bool? = nil) {
+                charging: Bool? = nil,
+                targetFirmwareVersionRaw: Int32? = nil,
+                targetIsForced: Bool = false,
+                activePartition: TftPartition? = nil) {
         self.purpose = purpose
         self.tftVersionRaw = tftVersionRaw
         self.rssi = rssi
@@ -155,6 +163,9 @@ public struct VehicleHealthInput: Equatable, Sendable {
         self.activeSlot = activeSlot
         self.activeSlotTitle = activeSlotTitle
         self.charging = charging
+        self.targetFirmwareVersionRaw = targetFirmwareVersionRaw
+        self.targetIsForced = targetIsForced
+        self.activePartition = activePartition
     }
 }
 
@@ -221,7 +232,7 @@ public enum VehicleHealthEvaluator {
     public static func evaluate(_ input: VehicleHealthInput,
                                 now: Date = Date()) -> VehicleHealthReport {
         let items: [VehicleHealthItem] = [
-            tftVersionItem(input.tftVersionRaw),
+            tftVersionItem(input.tftVersionRaw, purpose: input.purpose, targetFirmwareVersionRaw: input.targetFirmwareVersionRaw, targetIsForced: input.targetIsForced, activePartition: input.activePartition),
             linkQualityItem(input.rssi),
             serialMatchItem(connectedSN: input.connectedSN, targetSN: input.targetSN),
             activeSlotItem(slot: input.activeSlot, title: input.activeSlotTitle),
@@ -253,20 +264,60 @@ public enum VehicleHealthEvaluator {
 
     // MARK: - Rules
 
-    private static func tftVersionItem(_ raw: Int?) -> VehicleHealthItem {
+    private static func tftVersionItem(_ raw: Int?,
+                                       purpose: VehicleHealthPurpose,
+                                       targetFirmwareVersionRaw: Int32?,
+                                       targetIsForced: Bool,
+                                       activePartition: TftPartition?) -> VehicleHealthItem {
         guard let raw else {
             return VehicleHealthItem(kind: .tftVersion,
                                      status: .unverified,
                                      detail: "未验证：未读到 TFT 版本寄存器")
         }
         let formatted = "\(NinebotVersion.format(raw)) (0x\(hex4(raw)))"
-        if raw == NinebotVersion.tft215Raw {
-            return VehicleHealthItem(kind: .tftVersion, status: .ok, detail: formatted)
+        let partitionLine = TftPartitionPolicy.displayLine(active: activePartition)
+        // 主题启用不放行跨版本：主题依赖 2.5.15 寄存器，先刷固件到 2.5.15 再启用主题。
+        if purpose == .themeEnable {
+            if raw == NinebotVersion.tft215Raw {
+                return VehicleHealthItem(kind: .tftVersion, status: .ok, detail: formatted)
+            }
+            return VehicleHealthItem(kind: .tftVersion,
+                                     status: .abnormal,
+                                     detail: "检测到 \(formatted)，主题依赖 2.5.15 (0x025F) 寄存器，请先刷固件升级/降级到 2.5.15 再启用主题",
+                                     hardBlock: true)
         }
-        return VehicleHealthItem(kind: .tftVersion,
-                                 status: .abnormal,
-                                 detail: "检测到 \(formatted)，仅 2.5.15 (0x025F) 可继续",
-                                 hardBlock: true)
+        // 强制包维持既有口径：仅当前 2.5.15。
+        if targetIsForced {
+            if raw == NinebotVersion.tft215Raw {
+                return VehicleHealthItem(kind: .tftVersion, status: .ok,
+                                         detail: "\(formatted)；\(partitionLine)")
+            }
+            return VehicleHealthItem(kind: .tftVersion,
+                                     status: .abnormal,
+                                     detail: "检测到 \(formatted)，强制刷入仅 2.5.15 (0x025F) 可继续",
+                                     hardBlock: true)
+        }
+        guard let target = targetFirmwareVersionRaw,
+              let change = TftVersionChange.between(currentRaw: raw, targetFirmwareVersion: target) else {
+            if raw == NinebotVersion.tft215Raw {
+                return VehicleHealthItem(kind: .tftVersion, status: .ok,
+                                         detail: "\(formatted)；\(partitionLine)")
+            }
+            return VehicleHealthItem(kind: .tftVersion,
+                                     status: .abnormal,
+                                     detail: "检测到 \(formatted)，未取得目标固件包版本，无法判断升级/降级",
+                                     hardBlock: true)
+        }
+        switch change {
+        case .equal:
+            return VehicleHealthItem(kind: .tftVersion, status: .ok,
+                                     detail: "\(formatted)；\(partitionLine)")
+        case .upgrade, .downgrade:
+            let warning = change.strongWarning(currentRaw: raw, targetFirmwareVersion: target) ?? ""
+            return VehicleHealthItem(kind: .tftVersion,
+                                     status: .warning,
+                                     detail: "\(warning)\(TftPartitionPolicy.warningSuffix)")
+        }
     }
 
     private static func linkQualityItem(_ rssi: Int?) -> VehicleHealthItem {

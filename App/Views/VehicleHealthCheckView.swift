@@ -190,7 +190,7 @@ struct VehicleHealthCheckView: View {
         MessageBanner(tone: .error,
                       message: report.blockingReasons.joined(separator: "\n"),
                       title: "阻止原因（必须解决后才能继续）",
-                      guidance: "请先处理以上硬性异常（例如升级/回滚 TFT 至 2.5.15、重新连接目标车辆）后再试。")
+                      guidance: "请先处理以上硬性异常（例如重新连接目标车辆、确认目标固件包版本）后再试。低版本升级与高版本强制降级走强警告二次确认，不在此阻止。")
             .accessibilityIdentifier("vehicle-health-block-reasons")
     }
 
@@ -198,7 +198,7 @@ struct VehicleHealthCheckView: View {
         InsetPanel(tint: Palette.amber) {
             Toggle(isOn: $acknowledgedWarnings) {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("我已核对以上警告 / 未验证项，仍要继续")
+                    Text(isCrossVersion(report) ? "我已阅读跨版本强警告，仍要继续（二次确认）" : "我已核对以上警告 / 未验证项，仍要继续")
                         .font(.footnote.weight(.semibold))
                         .foregroundColor(Palette.text)
                     Text(report.hasUnverifiedItems
@@ -240,6 +240,10 @@ struct VehicleHealthCheckView: View {
             }
         }
         .accessibilityIdentifier("vehicle-health-actions")
+    }
+
+    private func isCrossVersion(_ report: VehicleHealthReport) -> Bool {
+        report.items.contains { $0.kind == .tftVersion && $0.status == .warning }
     }
 
     private func continueEnabled(_ report: VehicleHealthReport) -> Bool {
