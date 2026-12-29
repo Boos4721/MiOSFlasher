@@ -165,6 +165,17 @@ final class ThemeDataWipeTests: XCTestCase {
         XCTAssertTrue(outcome.summary.contains("中止刷机"), outcome.summary)
     }
 
+    func testTruncatedListingIsUnverifiedNotSuccess() {
+        // FS_LIST 上限 256 项：满额清单可能藏着看不见的 .ntm，不假报删净。
+        var files = ["/data/mios/a.ntm"]
+        files += (0..<260).map { "/data/mios/f\($0).json" }
+        let channel = FakeChannel(files: files)
+        let outcome = channel.run()
+        XCTAssertFalse(outcome.succeeded)
+        XCTAssertTrue(outcome.unverified)
+        XCTAssertTrue(outcome.summary.contains("中止刷机"), outcome.summary)
+    }
+
     func testNewNtmAppearingDuringWipeIsReportedRemaining() {
         let channel = FakeChannel(files: ["/data/mios/a.ntm"])
         let outcome = ThemeDataWipeRunner.run(

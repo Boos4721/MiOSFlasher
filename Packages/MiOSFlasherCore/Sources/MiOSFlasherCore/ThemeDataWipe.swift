@@ -89,7 +89,7 @@ public struct ThemeDataWipeOutcome: Equatable, Sendable {
         let reason = failureReason.map { "（\($0)）" } ?? ""
         if unverified {
             return names.isEmpty
-                ? "不保留主题数据未完成：无法读取 /data/mios 清单确认主题数据\(reason)，已中止刷机"
+                ? "不保留主题数据未完成：无法复查确认 /data/mios 主题数据是否删净\(reason)，已中止刷机"
                 : "不保留主题数据未完成：无法复查确认以下主题是否删掉：\(names)\(reason)，已中止刷机"
         }
         return "不保留主题数据未完成：以下 \(remaining.count) 个主题没删掉：\(names)\(reason)，已中止刷机"
@@ -181,6 +181,17 @@ public enum ThemeDataWipeRunner {
                                         remaining: unconfirmed.isEmpty ? targets : unconfirmed,
                                         unverified: true, reconnects: reconnects,
                                         failureReason: failureReason ?? "复查清单失败")
+        }
+        // FS_LIST 分页上限 64 页 x 4 = 256 项：清单满额可能被截断，
+        // 看不见的 .ntm 不能假报删净，按未确认中止。
+        if finalEntries.count >= 256 {
+            let remainingVisible = ThemeDataWipePolicy.targets(from: finalEntries)
+            log("[主题数据] /data/mios 清单达 256 项上限，可能截断，无法确认删净")
+            return ThemeDataWipeOutcome(targetCount: targets.count,
+                                        deleted: targets.filter { !remainingVisible.contains($0) },
+                                        remaining: remainingVisible,
+                                        unverified: true, reconnects: reconnects,
+                                        failureReason: "/data/mios 文件过多（清单达 256 项上限），无法确认全部主题已删，请先用文件管理器清理后重试")
         }
         let remaining = ThemeDataWipePolicy.targets(from: finalEntries)
         let deleted = targets.filter { !remaining.contains($0) }
