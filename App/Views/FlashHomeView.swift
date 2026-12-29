@@ -78,6 +78,39 @@ struct FlashHomeView: View {
     }
 }
 
+/// build81「不保留主题数据」勾选：一键刷机确认面板与手动刷机卡共用。
+/// 默认不勾（保留）；勾选即显示强警告，确认口径与跨版本强警告合并（体检页同一勾选确认）。
+struct DiscardThemeDataToggle: View {
+    @EnvironmentObject private var model: AppModel
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Toggle(isOn: Binding(get: { model.flashDiscardThemeData },
+                                 set: { model.flashDiscardThemeData = $0 })) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Label("不保留主题数据", systemImage: "trash.fill")
+                        .font(.footnote.weight(.semibold))
+                        .foregroundColor(model.flashDiscardThemeData ? Palette.red : Palette.text)
+                    Text("默认保留。勾选后刷写开始前删除车机 /data/mios 下全部 .ntm 主题文件（只删 .ntm，其他文件/目录不动），逐个复查；没删净会中止刷机并逐个报出。")
+                        .font(.caption2)
+                        .foregroundColor(Palette.textSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .tint(Palette.red)
+            .disabled(model.flashing || model.pipelineConfirmed)
+            .accessibilityLabel("不保留主题数据")
+            .accessibilityHint("默认保留；勾选后刷前删除全部主题文件且不可恢复")
+            if model.flashDiscardThemeData {
+                Text(ThemeDataWipePolicy.strongWarning)
+                    .font(.caption.weight(.semibold))
+                    .foregroundColor(Palette.red)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+}
+
 // MARK: - Card 0: one-tap flash pipeline (Item 3)
 
 struct FlashPipelineCard: View {
@@ -422,11 +455,12 @@ struct FlashPipelineCard: View {
                         .foregroundColor(Palette.red)
                         .fixedSize(horizontal: false, vertical: true)
                 }
+                DiscardThemeDataToggle()
                 Text("确认后将通过 Wi-Fi OTA 刷写 \(target.serial) 的 TFT 固件（\(target.firmwareVersion)）；刷写期间请保持供电。")
                     .font(.caption)
                     .foregroundColor(Palette.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)
-                AppButton(title: (target.nonstandardFirmwareWarning != nil || target.crossVersionWarning != nil) ? "我了解风险，确认开始刷机" : "确认开始刷机",
+                AppButton(title: (target.nonstandardFirmwareWarning != nil || target.crossVersionWarning != nil || model.flashDiscardThemeData) ? "我了解风险，确认开始刷机" : "确认开始刷机",
                           icon: "checkmark.shield.fill", tone: .warning, filled: true,
                           disabled: model.pipelineConfirmed || model.flashConflictReason != nil,
                           accessibilityLabel: "确认开始刷机") {
@@ -1573,6 +1607,10 @@ struct OtaCard: View {
                     }
                 }
                 .operationExpand(active: model.pendingPostFlashVerify || model.postFlashVerifyResult != nil)
+            }
+
+            InsetPanel(tint: model.flashDiscardThemeData ? Palette.red : nil) {
+                DiscardThemeDataToggle()
             }
 
             AdaptiveActionRow {

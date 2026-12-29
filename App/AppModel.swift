@@ -84,6 +84,9 @@ final class AppModel: ObservableObject {
     @Published var forceFlashWarning: String?
     /// build62 免责倒计时剩余秒数，>0 时确认按钮禁用。
     @Published var forceFlashCountdown = 0
+    /// build81「不保留主题数据」勾选：默认不勾（保留），不持久化；
+    /// 勾选后刷前删 /data/mios/*.ntm，删净后自动复位，删失败保留勾选供重试。
+    @Published var flashDiscardThemeData = false
     @Published var flashFailed = false
     @Published private(set) var cooldownRemaining = 0
     @Published var pendingPostFlashVerify = false
@@ -1709,6 +1712,7 @@ final class AppModel: ObservableObject {
         let cacheKey = currentFirmwareCacheKey()
         let cached = validatedFirmwareCache
         let force = forceFlashActive
+        let discardThemeData = flashDiscardThemeData
         if force, !forceFlashConfirmed {
             flashStage = "状态: 强制刷入未经免责倒计时确认，已拒绝刷机"
             flashFailed = true
@@ -1729,7 +1733,7 @@ final class AppModel: ObservableObject {
         firmwareValidationGeneration += 1
         let token = CancelToken()
         flashToken = token
-        log("开始刷机: \(choice.shortTitle) -> \(host):\(port)")
+        log("开始刷机: \(choice.shortTitle) -> \(host):\(port)\(discardThemeData ? "（不保留主题数据：刷前删 /data/mios/*.ntm）" : "（保留主题数据）")")
 
         Task {
             let resolution = await Task.detached(priority: .userInitiated) {
@@ -1771,6 +1775,25 @@ final class AppModel: ObservableObject {
             self.log(validated.info.isForced
                 ? "强制刷入准备完成: \(validated.label) | \(validated.inspection.totalBytes) B | MD5 \(Hex.encode(Array(validated.info.md5[0..<6])))"
                 : "固件校验通过: \(validated.label) | \(validated.inspection.versionLabel) | \(validated.inspection.totalBytes) B | MD5 \(Hex.encode(Array(validated.info.md5[0..<6])))")
+            // build81「不保留主题数据」：全部校验/门槛/确认通过后、OTA 传输前最后一步删除。
+            // 此时热点已加入、16869 可达，删除可逐个复查；任一没删掉就中止刷机，
+            // 不让用户以为已清干净。未勾选则完全不碰主题数据（默认保留）。
+            if discardThemeData {
+                self.flashStage = "状态: 不保留主题数据：正在删除 /data/mios 下 .ntm 并复查..."
+                let wipeOutcome = await Task.detached(priority: .userInitiated) {
+                    self.wipeThemeDataBeforeFlash(host: host)
+                }.value
+                guard wipeOutcome.succeeded else {
+                    self.finishFlashFailure(wipeOutcome.summary)
+                    return
+                }
+                // 已删净：勾选复位，避免下次刷机误重复删除；刷写随后失败主题也不恢复（强警告已明说）。
+                self.flashDiscardThemeData = false
+                if token.isCancelled {
+                    self.finishFlashFailure("已取消刷机；主题数据已按勾选删除且不可恢复，需重新上传")
+                    return
+                }
+            }
             // Write-ahead journal before the first dashboard command; it
             // never bypasses the guard/confirmations above.
             self.beginFirmwareJournal(validated: validated, choice: choice,
@@ -2107,9 +2130,25 @@ final class AppModel: ObservableObject {
             return
         }
         if currentTarget != pipelineMachine.confirmation {
+            // 只差「不保留主题数据」勾选时不打回重核对：体检页合并确认仍在后面把关。
+            let onlyDiscardChanged = pipelineMachine.confirmation.map { old in
+                FlashPipelineTarget(serial: currentTarget.serial, ip: currentTarget.ip,
+                                    port: currentTarget.port,
+                                    firmwareLabel: currentTarget.firmwareLabel,
+                                    firmwareVersion: currentTarget.firmwareVersion,
+                                    tftVersionRaw: currentTarget.tftVersionRaw,
+                                    firmwareVersionRaw: currentTarget.firmwareVersionRaw,
+                                    isForced: currentTarget.isForced,
+                                    discardThemeData: old.discardThemeData) == old
+            } ?? false
             guard pipelineAwaitConfirmation(currentTarget) else { return }
-            pipelineStatus = "一键刷机: ⑥ 刷前确认 — 目标信息已变更，请重新核对后点击「确认开始刷机」"
-            return
+            if !onlyDiscardChanged {
+                pipelineStatus = "一键刷机: ⑥ 刷前确认 — 目标信息已变更，请重新核对后点击「确认开始刷机」"
+                return
+            }
+        }
+        if currentTarget.discardThemeData {
+            log("[WARN] 一键刷机已勾选「不保留主题数据」并经合并确认，刷前将删除 /data/mios/*.ntm")
         }
         if let reason = FlashPipelinePolicy.canStart(operation: gate.current,
                                                      cooldownRemaining: gate.cooldownRemaining()) {
@@ -2403,7 +2442,8 @@ final class AppModel: ObservableObject {
                                    firmwareVersion: validated.inspection.versionLabel,
                                    tftVersionRaw: pipelineTftVersionRaw ?? tftVersionRaw ?? -1,
                                    firmwareVersionRaw: validated.info.firmwareVersion,
-                                   isForced: validated.info.isForced)
+                                   isForced: validated.info.isForced,
+                                   discardThemeData: flashDiscardThemeData)
     }
 
     private func pipelineRunReconnectVerify() {

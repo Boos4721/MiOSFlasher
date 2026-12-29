@@ -21,7 +21,7 @@ struct VehicleHealthCheckView: View {
                         if report.isBlocked {
                             blockReasonsCard(report)
                         }
-                        if report.requiresExplicitConfirmation {
+                        if acknowledgementRequired(report) {
                             confirmToggleCard(report)
                         }
                         actionButtons(report)
@@ -194,23 +194,63 @@ struct VehicleHealthCheckView: View {
             .accessibilityIdentifier("vehicle-health-block-reasons")
     }
 
+    /// build81：已勾选「不保留主题数据」且为刷机场景（手动/一键）。
+    private var discardThemeDataActive: Bool {
+        model.flashDiscardThemeData && isFirmwareFlashAction
+    }
+
+    /// 跨版本等体检警告与删主题强警告合并为同一个勾选确认，不重复弹窗。
+    private func acknowledgementRequired(_ report: VehicleHealthReport) -> Bool {
+        ThemeDataWipePolicy.acknowledgementRequired(
+            reportRequiresExplicitConfirmation: report.requiresExplicitConfirmation,
+            discardThemeData: model.flashDiscardThemeData,
+            isFirmwareFlash: isFirmwareFlashAction)
+    }
+
+    private var isFirmwareFlashAction: Bool {
+        switch request.action {
+        case .manualFlash, .pipelineFlash: return true
+        case .themeOneTapBuiltin, .themeOneTapFile: return false
+        }
+    }
+
     private func confirmToggleCard(_ report: VehicleHealthReport) -> some View {
-        InsetPanel(tint: Palette.amber) {
-            Toggle(isOn: $acknowledgedWarnings) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(isCrossVersion(report) ? "我已阅读跨版本强警告，仍要继续（二次确认）" : "我已核对以上警告 / 未验证项，仍要继续")
+        InsetPanel(tint: discardThemeDataActive ? Palette.red : Palette.amber) {
+            VStack(alignment: .leading, spacing: 8) {
+                if discardThemeDataActive {
+                    Label("不保留主题数据强警告", systemImage: "trash.fill")
                         .font(.footnote.weight(.semibold))
-                        .foregroundColor(Palette.text)
-                    Text(report.hasUnverifiedItems
-                         ? "未验证项不代表异常；体检不读取车辆电量，请自行确认电量充足、TFT 版本与连接状态后再继续。"
-                         : "请确认已了解以上警告内容后再继续。")
-                        .font(.caption2)
-                        .foregroundColor(Palette.textSecondary)
+                        .foregroundColor(Palette.red)
+                    Text(ThemeDataWipePolicy.strongWarning)
+                        .font(.caption.weight(.semibold))
+                        .foregroundColor(Palette.red)
                         .fixedSize(horizontal: false, vertical: true)
                 }
+                Toggle(isOn: $acknowledgedWarnings) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(acknowledgementTitle(report))
+                            .font(.footnote.weight(.semibold))
+                            .foregroundColor(Palette.text)
+                        Text(report.hasUnverifiedItems
+                             ? "未验证项不代表异常；体检不读取车辆电量，请自行确认电量充足、TFT 版本与连接状态后再继续。"
+                             : "请确认已了解以上警告内容后再继续。")
+                            .font(.caption2)
+                            .foregroundColor(Palette.textSecondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                .tint(Palette.amber)
+                .accessibilityIdentifier("vehicle-health-ack-toggle")
             }
-            .tint(Palette.amber)
-            .accessibilityIdentifier("vehicle-health-ack-toggle")
+        }
+    }
+
+    private func acknowledgementTitle(_ report: VehicleHealthReport) -> String {
+        switch (isCrossVersion(report), discardThemeDataActive) {
+        case (true, true): return "我已阅读跨版本与删主题强警告，仍要继续（二次确认）"
+        case (true, false): return "我已阅读跨版本强警告，仍要继续（二次确认）"
+        case (false, true): return "我已阅读删主题强警告，主题删除不可恢复，仍要继续（二次确认）"
+        case (false, false): return "我已核对以上警告 / 未验证项，仍要继续"
         }
     }
 
@@ -234,7 +274,7 @@ struct VehicleHealthCheckView: View {
                 }
             }
             if !enabled && !report.isBlocked {
-                Text("请先勾选上方「我已核对以上警告 / 未验证项」后再继续。")
+                Text("请先勾选上方确认项后再继续。")
                     .font(.caption2)
                     .foregroundColor(Palette.textSecondary)
             }
@@ -248,25 +288,25 @@ struct VehicleHealthCheckView: View {
 
     private func continueEnabled(_ report: VehicleHealthReport) -> Bool {
         if report.isBlocked { return false }
-        if report.requiresExplicitConfirmation { return acknowledgedWarnings }
+        if acknowledgementRequired(report) { return acknowledgedWarnings }
         return true
     }
 
     private func continueTitle(_ report: VehicleHealthReport) -> String {
         if report.isBlocked { return "已阻止" }
-        if report.requiresExplicitConfirmation { return "仍要继续" }
+        if acknowledgementRequired(report) { return "仍要继续" }
         return "确认继续"
     }
 
     private func continueIcon(_ report: VehicleHealthReport) -> String {
         if report.isBlocked { return "hand.raised.fill" }
-        if report.requiresExplicitConfirmation { return "exclamationmark.triangle.fill" }
+        if acknowledgementRequired(report) { return "exclamationmark.triangle.fill" }
         return "checkmark.shield.fill"
     }
 
     private func continueTone(_ report: VehicleHealthReport) -> AppButtonTone {
         if report.isBlocked { return .danger }
-        if report.requiresExplicitConfirmation { return .warning }
+        if acknowledgementRequired(report) { return .warning }
         return .accent
     }
 

@@ -43,6 +43,8 @@ public struct FlashPipelineTarget: Equatable, Sendable {
     public let firmwareVersionRaw: Int32
     /// build62 强制刷入（未检查包头）：确认面板显示免责强警告。
     public let isForced: Bool
+    /// build81「不保留主题数据」勾选：纳入确认目标，体检合并确认把关。
+    public let discardThemeData: Bool
 
     public init(serial: String,
                 ip: String,
@@ -51,7 +53,8 @@ public struct FlashPipelineTarget: Equatable, Sendable {
                 firmwareVersion: String,
                 tftVersionRaw: Int,
                 firmwareVersionRaw: Int32 = FirmwareValidator.tft215FirmwareVersion,
-                isForced: Bool = false) {
+                isForced: Bool = false,
+                discardThemeData: Bool = false) {
         self.serial = serial
         self.ip = ip
         self.port = port
@@ -60,6 +63,12 @@ public struct FlashPipelineTarget: Equatable, Sendable {
         self.tftVersionRaw = tftVersionRaw
         self.firmwareVersionRaw = firmwareVersionRaw
         self.isForced = isForced
+        self.discardThemeData = discardThemeData
+    }
+
+    /// 勾选「不保留主题数据」时的强警告；未勾选为 nil（默认保留）。
+    public var discardThemeDataWarning: String? {
+        discardThemeData ? ThemeDataWipePolicy.strongWarning : nil
     }
 
     /// 非标准固件头强警告（build49）；标准头为 nil。

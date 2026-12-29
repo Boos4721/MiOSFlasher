@@ -18,6 +18,22 @@ final class FlashPipelineTests: XCTestCase {
                             tftVersionRaw: tftVersionRaw)
     }
 
+    // MARK: - 不保留主题数据（build81）
+
+    func testDiscardThemeDataDefaultsToKeepAndWarnsWhenChecked() {
+        let keep = target()
+        XCTAssertFalse(keep.discardThemeData, "默认不勾，保留主题数据")
+        XCTAssertNil(keep.discardThemeDataWarning)
+        let discard = FlashPipelineTarget(serial: serial, ip: "192.168.1.1", port: 16868,
+                                          firmwareLabel: "米系 mios-tft v1.7.1",
+                                          firmwareVersion: "2.5.15",
+                                          tftVersionRaw: NinebotVersion.tft215Raw,
+                                          discardThemeData: true)
+        XCTAssertTrue(discard.discardThemeData)
+        XCTAssertEqual(discard.discardThemeDataWarning, ThemeDataWipePolicy.strongWarning)
+        XCTAssertNotEqual(keep, discard, "勾选变化必须体现在确认目标上")
+    }
+
     // MARK: - Happy path
 
     func testHappyPathRunsEveryStageInOrderAndFinishes() {
