@@ -441,8 +441,12 @@ extension AppModel {
 
     func clearSavedKeys() {
         keyStore.clearAll()
-        savedKeyCount = keyStore.count()
+        refreshLocalKeyState()
         log("已清除本机保存的配对密钥")
+        if identity != nil, !authenticated {
+            statusText = "已清除本机配对密钥，请点击「临时配对」并按车把键确认"
+            statusColor = Palette.amber
+        }
     }
 
 }

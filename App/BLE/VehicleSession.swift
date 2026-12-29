@@ -482,6 +482,23 @@ final class VehicleSession: NSObject, CBCentralManagerDelegate, CBPeripheralDele
         try await authenticate(identity: identity, isAutoLogin: true)
     }
 
+    /// 手动「使用本机密钥登录」：与自动登录同一条 0x5D 认证路径（不按车把键、不换密钥），
+    /// 区别仅在失败后隔 500ms 重试一次（超时/未知错误；密钥明确无效或蓝牙已断不重试，
+    /// 直接抛回上层导向临时配对）。自动登录仍只试一次，时序不变。
+    func loginWithSavedKey(identity: VehicleIdentity, key: [UInt8]) async throws {
+        do {
+            try await login(identity: identity, key: key)
+        } catch {
+            guard PairingMethodPolicy.shouldRetryManualSavedKeyLogin(after: error) else {
+                throw error
+            }
+            onLog?("[AUTH] 本机密钥登录首次未通过 (\(error.localizedDescription))，\(PairingMethodPolicy.manualRetryDelayMilliseconds)ms 后重试一次")
+            onStatus?("本机密钥登录未通过，正在重试一次...")
+            try await sleep(milliseconds: PairingMethodPolicy.manualRetryDelayMilliseconds)
+            try await login(identity: identity, key: key)
+        }
+    }
+
     func pair(identity: VehicleIdentity) async throws -> [UInt8] {
         var secret = NinebotEncryption2.randomBytes(32)
         let pairingKey = Array(secret[0..<16])

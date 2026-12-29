@@ -8,7 +8,7 @@
 [![Theme Market](https://img.shields.io/badge/theme%20market-online-orange)](https://market.kto.cc.cd/market/index.json)
 [![Web Editor](https://img.shields.io/badge/web%20editor-online-2ea44f)](https://ntm-theme-editor.boos6.workers.dev/)
 
-给九号 TFT 仪表车主用的 iOS 工具：一键刷固件、换 NTM 主题、逛社区主题市场、刷前模拟器预览、只读看车况。当前正式版 **1.7.1 build76**，内置上游 v1.7.1 固件与主题，最低 iOS 15。
+给九号 TFT 仪表车主用的 iOS 工具：一键刷固件、换 NTM 主题、逛社区主题市场、刷前模拟器预览、只读看车况。当前正式版 **1.7.1 build76**，内置上游 v1.7.1 固件与主题，最低 iOS 15。（build78 为预览包：新增「使用本机密钥登录」手动配对方式，未正式发布；build77 号保留给暂停中的 TFT 原生校验轨道，本预览不含该校验补丁。）
 
 **[⬇️ 下载最新 IPA](https://github.com/Boos4721/MiOSFlasher/releases/latest)** · [主题市场](https://market.kto.cc.cd/market/index.json) · [网页主题编辑器](https://ntm-theme-editor.boos6.workers.dev/)
 

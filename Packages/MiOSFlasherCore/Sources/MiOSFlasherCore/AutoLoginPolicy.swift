@@ -40,13 +40,13 @@ public enum AutoLoginPolicy {
     public static func retryStatusText(for error: Error) -> String {
         switch classify(error) {
         case .timeout:
-            return "自动认证超时，已保留本机密钥；请靠近仪表后重试连接"
+            return "自动认证超时，已保留本机密钥；请靠近仪表后点「使用本机密钥登录」重试，或点击「临时配对」"
         case .transport:
-            return "自动认证时蓝牙通信中断，已保留本机密钥；请重试连接"
+            return "自动认证时蓝牙通信中断，已保留本机密钥；请重连车辆后点「使用本机密钥登录」重试，或点击「临时配对」"
         case .keyInvalid:
             return "本机保存的密钥已失效，请点击「临时配对」并按车把键确认"
         case .other:
-            return "自动认证未完成，已保留本机密钥；请重试连接或点击「临时配对」"
+            return "自动认证未完成，已保留本机密钥；可点「使用本机密钥登录」重试，或点击「临时配对」"
         }
     }
 }

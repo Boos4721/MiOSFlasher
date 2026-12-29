@@ -18,3 +18,9 @@ This repository is maintained by Boos4721.
   from huajiaoshu520/NinebotDebug-iOS
   (https://github.com/huajiaoshu520/NinebotDebug-iOS), MIT licensed.
   No firmware from that project is bundled.
+- The two pairing methods (temporary pairing with handlebar-key
+  confirmation, and login with the locally saved key) follow the pairing
+  approach of huajiaoshu520/NinebotDebug-iOS (MIT licensed) as a protocol
+  reference; the implementation here is this project's own, built on its
+  existing Encryption2 session code. No code or firmware from that
+  project is bundled.

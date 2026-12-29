@@ -537,8 +537,9 @@ struct ConnectionCard: View {
                         KeyValueRow(key: "车辆 SN", value: identity.serial, copyable: true)
                         KeyValueRow(key: "车型", value: identity.modelName ?? "九号车型")
                         KeyValueRow(key: "车辆密钥",
-                                    value: identity.savedKeyOnVehicle ? "已保存 (可自动登录)" : "未保存 (需临时配对)",
-                                    valueColor: identity.savedKeyOnVehicle ? Palette.green : Palette.amber)
+                                    value: vehicleKeyValueText(identity),
+                                    valueColor: identity.savedKeyOnVehicle && model.hasLocalKeyForCurrentVehicle
+                                        ? Palette.green : Palette.amber)
                     }
                 }
                 .operationExpand(active: model.identity != nil)
@@ -550,17 +551,26 @@ struct ConnectionCard: View {
                             valueColor: model.savedKeyCount == 0 ? Palette.muted : Palette.green)
             }
 
+            pairingMethodPanel
+
             AdaptiveActionRow {
-                AppButton(title: model.busy && model.identity != nil ? "配对中..." : "临时配对",
+                AppButton(title: model.pairingActionInProgress == .savedKeyLogin ? "登录中..." : "使用本机密钥登录",
+                          icon: "key.fill",
+                          tone: .secondary, filled: true,
+                          disabled: !model.canLoginWithSavedKey || model.busy || model.operation != .idle) {
+                    model.loginWithSavedKey()
+                }
+                AppButton(title: model.pairingActionInProgress == .temporaryPairing ? "配对中..." : "临时配对",
                           icon: "hand.tap",
                           tone: .warning, filled: true,
-                          disabled: model.identity == nil || model.busy || model.operation != .idle) {
+                          disabled: model.identity == nil || model.authenticated || model.busy || model.operation != .idle) {
                     model.pair()
                 }
-                AppButton(title: "断开", icon: "xmark.circle", tone: .neutral,
-                          disabled: (model.identity == nil && !model.busy) || model.disconnectBlockReason != nil) {
-                    model.disconnect()
-                }
+            }
+
+            AppButton(title: "断开", icon: "xmark.circle", tone: .neutral,
+                      disabled: (model.identity == nil && !model.busy) || model.disconnectBlockReason != nil) {
+                model.disconnect()
             }
 
             if let reason = model.disconnectBlockReason {
@@ -574,8 +584,8 @@ struct ConnectionCard: View {
             }
 
             Text(model.identity == nil
-                 ? "「临时配对」需先扫描并连接车辆：握手读到车辆 SN 后才可用（配对要用到车辆返回的 authParameter）。"
-                 : "配对需在 60 秒内按一下车把按键确认；成功后密钥写入本机钥匙串，下次连接自动登录。")
+                 ? "两种配对方式都需先扫描并连接车辆：握手读到车辆 SN 后才可用（要用车辆返回的 authParameter）。"
+                 : "「使用本机密钥登录」不按车把键、不换密钥；「临时配对」需在 60 秒内按一下车把按键确认，成功后新密钥写入本机钥匙串，下次连接自动登录。")
                 .font(.caption)
                 .foregroundColor(Palette.textSecondary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -640,6 +650,62 @@ struct ConnectionCard: View {
             Button("忘记我的车", role: .destructive) { model.forgetRememberedVehicle() }
             Button("取消", role: .cancel) {}
         }
+    }
+
+    private func vehicleKeyValueText(_ identity: VehicleIdentity) -> String {
+        if !identity.savedKeyOnVehicle { return "未保存 (需临时配对)" }
+        return model.hasLocalKeyForCurrentVehicle
+            ? "已保存 (可用本机密钥登录)"
+            : "车辆已保存，本机无密钥 (需临时配对)"
+    }
+
+    /// 配对方式选择（build78）：分段选择偏好 + 不可用原因就地说明。
+    /// 偏好为本机密钥登录时连接后自动登录（既有行为）；选临时配对则等手动点。
+    private var pairingMethodPanel: some View {
+        InsetPanel {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 6) {
+                    Text("配对方式")
+                        .font(.footnote.weight(.semibold))
+                        .foregroundColor(Palette.text)
+                    Spacer(minLength: 4)
+                    if model.identity != nil, !model.authenticated {
+                        Text("推荐：\(recommendedPairingMethod.title)")
+                            .font(.caption2.weight(.semibold))
+                            .foregroundColor(Palette.toneB)
+                    }
+                }
+                Picker("配对方式", selection: $model.pairingMethodPreference) {
+                    ForEach(PairingMethod.allCases, id: \.self) { method in
+                        Text(method.shortTitle).tag(method)
+                    }
+                }
+                .pickerStyle(.segmented)
+                .accessibilityIdentifier("pairing-method-picker")
+                Text(model.pairingMethodPreference == .savedKeyLogin
+                     ? "连接识别后自动用本机钥匙串密钥登录，不按车把键、不换密钥；自动登录失败也可手动点「使用本机密钥登录」重试。"
+                     : "连接识别后不自动登录，等你手动点「临时配对」按车把键确认（换新密钥）；也可随时改选本机密钥登录。")
+                    .font(.caption)
+                    .foregroundColor(Palette.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                if model.identity != nil, !model.authenticated,
+                   let reason = model.savedKeyLoginUnavailableReason {
+                    Text(reason)
+                        .font(.caption)
+                        .foregroundColor(Palette.amber)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .operationExpand(active: model.savedKeyLoginUnavailableReason != nil)
+                }
+            }
+        }
+    }
+
+    private var recommendedPairingMethod: PairingMethod {
+        PairingMethodPolicy.recommendedMethod(
+            identityRecognized: model.identity != nil,
+            vehicleSavedKey: model.identity?.savedKeyOnVehicle ?? false,
+            hasLocalKey: model.hasLocalKeyForCurrentVehicle,
+            authenticated: model.authenticated)
     }
 
     /// 「我的车」折叠摘要：连接状态 + SN 尾号 + 自动连接 + TFT（已认证时），折叠也不藏关键状态。

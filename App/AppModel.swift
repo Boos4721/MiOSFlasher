@@ -21,6 +21,20 @@ final class AppModel: ObservableObject {
     @Published var authenticated = false
     @Published var busy = false
     @Published var savedKeyCount = 0
+    /// 配对方式偏好（build78）：默认「使用本机密钥登录」保持连接后自动登录；
+    /// 选「临时配对」则连接识别后不自动登录，等手动点。持久化到 UserDefaults。
+    @Published var pairingMethodPreference: PairingMethod =
+        PairingMethodPolicy.resolvePreference(
+            rawValue: UserDefaults.standard.string(forKey: PairingMethodPolicy.preferenceDefaultsKey)) {
+        didSet {
+            UserDefaults.standard.set(pairingMethodPreference.rawValue,
+                                      forKey: PairingMethodPolicy.preferenceDefaultsKey)
+        }
+    }
+    /// 本机钥匙串里是否有当前识别车辆的密钥（手动「使用本机密钥登录」可用性）。
+    @Published private(set) var hasLocalKeyForCurrentVehicle = false
+    /// 正在进行的配对动作（连接卡按钮文案区分「登录中...」/「配对中...」）。
+    @Published private(set) var pairingActionInProgress: PairingMethod?
     @Published var rememberedVehicleSerial: String?
     @Published var autoConnectRememberedVehicle = false
 
@@ -799,6 +813,8 @@ final class AppModel: ObservableObject {
     private func resetVehicleScopedState() {
         authenticated = false
         identity = nil
+        hasLocalKeyForCurrentVehicle = false
+        pairingActionInProgress = nil
         tftVersionRaw = nil
         disVersionRaw = nil
         vehicleStatusSnapshot = nil
@@ -858,15 +874,51 @@ final class AppModel: ObservableObject {
         statusColor = Palette.muted
     }
 
+    /// 「使用本机密钥登录」当前不可用原因；可用时 nil（连接卡就地小字说明用）。
+    var savedKeyLoginUnavailableReason: String? {
+        PairingMethodPolicy.savedKeyLoginUnavailableReason(
+            identityRecognized: identity != nil,
+            vehicleSavedKey: identity?.savedKeyOnVehicle ?? false,
+            hasLocalKey: hasLocalKeyForCurrentVehicle,
+            authenticated: authenticated)
+    }
+
+    var canLoginWithSavedKey: Bool { savedKeyLoginUnavailableReason == nil }
+
+    /// 同步「本机是否有当前车辆密钥」与钥匙串计数（清除/删除/保存密钥后调用）。
+    func refreshLocalKeyState() {
+        savedKeyCount = keyStore.count()
+        if let identity {
+            hasLocalKeyForCurrentVehicle = keyStore.load(identifier: identity.serial) != nil
+        } else {
+            hasLocalKeyForCurrentVehicle = false
+        }
+    }
+
     private func handleIdentity(_ identity: VehicleIdentity) {
         self.identity = identity
         busy = false
         reconcileOperationRecoveryIfNeeded()
         rememberVehicle(identity.serial)
-        if let saved = keyStore.load(identifier: identity.serial), identity.savedKeyOnVehicle {
-            log("检测到本机已保存密钥，尝试自动认证...")
-            pipelineHandleIdentity(identity, hasSavedKey: true)
-            attemptAutoLogin(identity: identity, key: saved)
+        let saved = keyStore.load(identifier: identity.serial)
+        hasLocalKeyForCurrentVehicle = saved != nil
+        if let saved, identity.savedKeyOnVehicle {
+            if PairingMethodPolicy.shouldAutoLoginOnIdentity(
+                preference: pairingMethodPreference,
+                identityRecognized: true,
+                vehicleSavedKey: identity.savedKeyOnVehicle,
+                hasLocalKey: true,
+                authenticated: authenticated) {
+                log("检测到本机已保存密钥，尝试自动认证...")
+                pipelineHandleIdentity(identity, hasSavedKey: true)
+                attemptAutoLogin(identity: identity, key: saved)
+            } else {
+                // 偏好为临时配对：连接后不自动登录，等用户手动选方式。
+                statusText = "已识别车辆，已按偏好等待手动配对：请点击「临时配对」并按车把键确认，或点「使用本机密钥登录」"
+                statusColor = Palette.amber
+                endOperation(.connecting)
+                pipelineHandleIdentity(identity, hasSavedKey: true, waitingForManualPairing: true)
+            }
         } else {
             statusText = "已识别车辆，请点击「临时配对」并按车把键确认"
             statusColor = Palette.amber
@@ -875,18 +927,78 @@ final class AppModel: ObservableObject {
         }
     }
 
+    /// 手动「使用本机密钥登录」（build78 新增入口）：车辆已保存密钥且本机有对应密钥时，
+    /// 用已存密钥走 0x5D 认证；不按车把键、不换密钥。失败重试一次（VehicleSession 内，
+    /// 500ms 间隔），最终失败导向临时配对；仅密钥明确无效才删本机密钥。
+    func loginWithSavedKey() {
+        guard let identity else {
+            statusText = "先扫描并连接车辆，识别到车辆 SN 后才能使用本机密钥登录"
+            statusColor = Palette.amber
+            return
+        }
+        if let reason = savedKeyLoginUnavailableReason {
+            statusText = reason
+            statusColor = Palette.amber
+            log("[ERR] 使用本机密钥登录不可用: \(reason)")
+            return
+        }
+        guard let key = keyStore.load(identifier: identity.serial) else {
+            hasLocalKeyForCurrentVehicle = false
+            statusText = "本机钥匙串没有这辆车的密钥，请用「临时配对」按车把键确认"
+            statusColor = Palette.amber
+            return
+        }
+        guard !busy, beginOperation(.connecting) else {
+            _ = rejectOperation(.connecting, action: "使用本机密钥登录")
+            return
+        }
+        busy = true
+        pairingActionInProgress = .savedKeyLogin
+        statusText = "正在使用本机密钥登录..."
+        statusColor = Palette.toneB
+        log("手动使用本机密钥登录 \(identity.serial)")
+        Task {
+            do {
+                try await session.loginWithSavedKey(identity: identity, key: key)
+                // 成功后走现有 handleAuthenticated（版本探测 + 自动读 Wi-Fi/连热点）。
+                self.log("本机密钥登录成功")
+            } catch {
+                let guidance = PairingMethodPolicy.failureGuidance(for: error)
+                self.log("[ERR] 本机密钥登录未通过: \(error.localizedDescription)")
+                let disconnected = self.identity == nil || self.identity?.serial != identity.serial
+                if guidance.shouldDeleteSavedKey {
+                    self.keyStore.remove(identifier: identity.serial)
+                }
+                self.refreshLocalKeyState()
+                self.busy = false
+                self.pairingActionInProgress = nil
+                self.endOperation(.connecting)
+                if !disconnected {
+                    self.statusText = guidance.statusText
+                    self.statusColor = Palette.amber
+                }
+                // 一键流水线等待手动配对时不判失败，导向临时配对继续等。
+                if self.pipelineMachine.isRunning, self.pipelineMachine.stage == .authenticate {
+                    self.pipelineStatus = "一键刷机: ② 本机密钥登录未通过，请点击「临时配对」并按车把键确认..."
+                }
+            }
+        }
+    }
+
     private func attemptAutoLogin(identity: VehicleIdentity, key: [UInt8]) {
+        pairingActionInProgress = .savedKeyLogin
         Task {
             do {
                 try await session.login(identity: identity, key: key)
             } catch {
+                self.pairingActionInProgress = nil
                 let kind = AutoLoginPolicy.classify(error)
                 self.log("[ERR] 自动认证未通过 (\(kind)): \(error.localizedDescription)")
                 // 若连接已断开（handleDisconnected 已清空 identity 并设置状态），不要覆盖断开状态。
                 let disconnected = self.identity == nil || self.identity?.serial != identity.serial
                 if AutoLoginPolicy.shouldDeleteSavedKey(for: error) {
                     self.keyStore.remove(identifier: identity.serial)
-                    self.savedKeyCount = self.keyStore.count()
+                    self.refreshLocalKeyState()
                     if !disconnected {
                         self.statusText = "已清除无效密钥，请直接点击「临时配对」并按车把键确认"
                         self.statusColor = Palette.amber
@@ -908,17 +1020,21 @@ final class AppModel: ObservableObject {
             return
         }
         busy = true
+        pairingActionInProgress = .temporaryPairing
         statusText = "正在临时配对，请准备按车把键..."
         statusColor = Palette.amber
         Task {
             do {
                 let key = try await session.pair(identity: identity)
                 self.keyStore.save(identifier: identity.serial, key: key)
-                self.savedKeyCount = self.keyStore.count()
+                self.refreshLocalKeyState()
+                // 新密钥已存本机，偏好切回本机密钥登录，下次连接自动登录。
+                self.pairingMethodPreference = PairingMethodPolicy.preferenceAfterTemporaryPairingSuccess
                 self.log("临时配对成功，密钥已保存到钥匙串")
                 self.scheduleAutoHotspotAfterPairing()
             } catch {
                 self.busy = false
+                self.pairingActionInProgress = nil
                 self.endOperation(.connecting)
                 self.statusText = FriendlyError.message(for: error, context: "临时配对") + " 请确认已按车把键确认后重试。"
                 self.statusColor = Palette.red
@@ -931,6 +1047,7 @@ final class AppModel: ObservableObject {
     private func handleAuthenticated() {
         authenticated = true
         busy = false
+        pairingActionInProgress = nil
         statusText = "已认证连接 (Encryption2 就绪)"
         statusColor = Palette.green
         log("Encryption2 认证成功！正在探测 DIS 0x01 与 TFT 0x23 版本...")
@@ -2077,6 +2194,11 @@ final class AppModel: ObservableObject {
         }
         pipelineSerial = identity.serial
         if let saved = keyStore.load(identifier: identity.serial), identity.savedKeyOnVehicle {
+            if pairingMethodPreference == .temporaryPairing {
+                // 偏好为临时配对：不自动登录，等手动配对后由 handleAuthenticated 继续流水线。
+                pipelineStatus = "一键刷机: ② 已按配对偏好等待手动配对，请点「临时配对」并按车把键确认..."
+                return
+            }
             if busy {
                 pipelineStatus = "一键刷机: ② 正在自动登录 \(identity.serial)..."
                 return
@@ -2311,14 +2433,19 @@ final class AppModel: ObservableObject {
         }
     }
 
-    private func pipelineHandleIdentity(_ identity: VehicleIdentity, hasSavedKey: Bool) {
+    private func pipelineHandleIdentity(_ identity: VehicleIdentity, hasSavedKey: Bool,
+                                        waitingForManualPairing: Bool = false) {
         guard pipelineMachine.isRunning else { return }
         if pipelineMachine.stage == .connect {
             guard pipelineAdvance(to: .authenticate) else { return }
         }
         guard pipelineMachine.stage == .authenticate else { return }
         pipelineSerial = identity.serial
-        if hasSavedKey {
+        if waitingForManualPairing {
+            // 偏好为临时配对：流水线不自动登录，等手动点「临时配对」/「使用本机密钥登录」。
+            pipelineStatus = "一键刷机: ② 已识别 \(identity.serial)，已按配对偏好等待手动配对，请点「临时配对」并按车把键确认..."
+            log("一键刷机: 已按配对偏好等待手动配对")
+        } else if hasSavedKey {
             pipelineStatus = "一键刷机: ② 已识别 \(identity.serial)，正在自动登录..."
         } else {
             pipelineStatus = "一键刷机: ② 请在 60 秒内按一下车把按键完成配对..."
