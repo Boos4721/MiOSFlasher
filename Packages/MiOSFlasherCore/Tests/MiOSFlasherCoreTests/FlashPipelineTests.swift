@@ -102,9 +102,9 @@ final class FlashPipelineTests: XCTestCase {
         XCTAssertFalse(machine.awaitConfirmation(for: target(ip: "999.1.1.1")))
         XCTAssertFalse(machine.awaitConfirmation(for: target(port: 0)))
         XCTAssertFalse(machine.awaitConfirmation(for: target(firmwareVersion: "  ")))
+        XCTAssertNil(machine.confirmation)
         XCTAssertTrue(machine.awaitConfirmation(for: target(tftVersionRaw: 0x025C)), "2.5.12 upgrade to 2.5.15 allowed with strong warning")
         XCTAssertNotNil(target(tftVersionRaw: 0x025C).crossVersionWarning)
-        XCTAssertNil(machine.confirmation)
 
         XCTAssertTrue(machine.awaitConfirmation(for: target()))
         let updated = target(ip: "192.168.1.2")
