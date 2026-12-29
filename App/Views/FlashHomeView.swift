@@ -7,27 +7,38 @@ import MiOSFlasherCore
 struct FlashHomeView: View {
     @EnvironmentObject private var model: AppModel
     @State private var showFirmwarePicker = false
+    // 折叠状态上提到页面层：LazyVStack 回收离屏卡片时展开状态不丢失（build82）。
+    @State private var progressExpanded = false
+    @State private var pairingHelpExpanded = false
+    @State private var myCarExpanded = false
+    @State private var myCarExpansionInitialized = false
+    @State private var wifiStepsExpanded = false
+    @State private var firmwareVersionsExpanded = UIDemo.firmwareVersionsDemoExpanded
 
     var body: some View {
         ZStack {
             Palette.bg.ignoresSafeArea()
             ScrollViewReader { proxy in
                 ScrollView {
-                    VStack(spacing: Layout.sectionSpacing) {
+                    // 懒加载：长展开后离屏大卡不参与合成，iOS 16 长滑动不叠残影（build82）。
+                    LazyVStack(spacing: Layout.sectionSpacing) {
                         FlashGuardBanner()
                             .id("flash-guard")
                             .operationExpand(active: model.flashGuardBannerText != nil
                                              || model.flashGuardResumeMessage != nil)
-                        FlashPipelineCard()
+                        FlashPipelineCard(progressExpanded: $progressExpanded)
                             .cardEntrance(index: 0)
                             .id("pipeline")
-                        ConnectionCard()
+                        ConnectionCard(pairingHelpExpanded: $pairingHelpExpanded,
+                                   myCarExpanded: $myCarExpanded,
+                                   myCarExpansionInitialized: $myCarExpansionInitialized)
                             .cardEntrance(index: 1)
                             .id("connection")
-                        WifiCard()
+                        WifiCard(stepsExpanded: $wifiStepsExpanded)
                             .cardEntrance(index: 2)
                             .id("wifi")
-                        OtaCard(showFirmwarePicker: $showFirmwarePicker)
+                        OtaCard(showFirmwarePicker: $showFirmwarePicker,
+                                firmwareVersionsExpanded: $firmwareVersionsExpanded)
                             .cardEntrance(index: 3)
                             .id("ota")
                         SmartRangeCard()
@@ -117,7 +128,7 @@ struct FlashPipelineCard: View {
     @EnvironmentObject private var model: AppModel
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// 实时进度卡折叠状态：待命默认折叠，流水线启动/失败/待确认时自动展开，用户可手动折叠/展开。
-    @State private var progressExpanded = false
+    @Binding var progressExpanded: Bool
     @State private var pipelineStartedAt: Date?
 
     private var primaryDisabled: Bool {
@@ -481,11 +492,11 @@ struct ConnectionCard: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var confirmClearKeys = false
     @State private var confirmForgetMyCar = false
-    @State private var pairingHelpExpanded = false
+    @Binding var pairingHelpExpanded: Bool
     /// 「我的车」折叠选择：-1 未选过（按状态给默认），0 折叠，1 展开；手动切换后记住。
     @AppStorage("mios.myCarPanelExpanded") private var myCarExpandedChoice = -1
-    @State private var myCarExpanded = false
-    @State private var myCarExpansionInitialized = false
+    @Binding var myCarExpanded: Bool
+    @Binding var myCarExpansionInitialized: Bool
 
     private var expandAnimation: Animation {
         reduceMotion ? Motion.fade
@@ -1175,7 +1186,7 @@ private struct HotspotStageProgressView: View {
 struct WifiCard: View {
     @EnvironmentObject private var model: AppModel
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var stepsExpanded = false
+    @Binding var stepsExpanded: Bool
 
     var body: some View {
         SectionCard(step: "2",
@@ -1436,7 +1447,7 @@ struct OtaCard: View {
     /// 待确认下载的固件版本（点下载先弹确认，防误触直接下 4 MB 并覆盖已载入包）。
     @State private var pendingFirmwareDownload: FirmwareCatalogEntry?
     /// 固件版本（降级回退）列表默认折叠，点标题行展开；下载进行中自动展开显示进度。
-    @State private var firmwareVersionsExpanded = UIDemo.firmwareVersionsDemoExpanded
+    @Binding var firmwareVersionsExpanded: Bool
 
     private var choiceTitle: String {
         switch model.firmwareChoice {

@@ -202,12 +202,25 @@ enum Layout {
 /// 全界面统一动画节奏：展开、常规切换、按压、淡入只用这几档，
 /// 新增动效从这里取，不要再写裸 spring 参数，保证各页手感一致。
 enum Motion {
+    /// iOS 17 以下长展开/长滑动时 spring 位移与大卡阴影合成会叠残影闪动
+    /// （build82，iOS 16 实测）：旧系统展开/常规/弹出统一降为淡入，
+    /// iOS 17+ 保持原 spring 手感。
+    static var isLegacyOS: Bool {
+        if #available(iOS 17.0, *) { return false }
+        return true
+    }
     /// 折叠/展开、长操作进度区展开。
-    static let expand = Animation.spring(response: 0.42, dampingFraction: 0.82)
+    static var expand: Animation {
+        isLegacyOS ? fade : .spring(response: 0.42, dampingFraction: 0.82)
+    }
     /// 列表重排、筛选切换、状态切换等常规过渡。
-    static let standard = Animation.spring(response: 0.40, dampingFraction: 0.84)
+    static var standard: Animation {
+        isLegacyOS ? fade : .spring(response: 0.40, dampingFraction: 0.84)
+    }
     /// 底部浮动条弹出。
-    static let pop = Animation.spring(response: 0.40, dampingFraction: 0.78)
+    static var pop: Animation {
+        isLegacyOS ? fade : .spring(response: 0.40, dampingFraction: 0.78)
+    }
     /// 按压反馈与勾选缩放。
     static let press = Animation.spring(response: 0.28, dampingFraction: 0.72)
     /// 减弱动态效果时的淡入淡出，以及文字/徽标变化。
@@ -398,7 +411,7 @@ private struct OperationExpandModifier: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .transition(reduceMotion
+            .transition(reduceMotion || Motion.isLegacyOS
                         ? .opacity
                         : .asymmetric(
                             insertion: .opacity.combined(with: .move(edge: .top)),
@@ -416,7 +429,7 @@ private struct OperationPopInModifier: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .transition(reduceMotion
+            .transition(reduceMotion || Motion.isLegacyOS
                         ? .opacity
                         : .asymmetric(
                             insertion: .scale(scale: 0.94, anchor: .bottom)
@@ -520,13 +533,17 @@ private struct CardEntranceModifier: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .opacity(appeared || reduceMotion ? 1 : 0)
-            .offset(y: appeared || reduceMotion ? 0 : 14)
+            .opacity(appeared || reduceMotion || Motion.isLegacyOS ? 1 : 0)
+            .offset(y: appeared || reduceMotion || Motion.isLegacyOS ? 0 : 14)
             .onAppear {
                 guard !appeared else { return }
-                withAnimation(Motion.expand
-                    .delay(Double(index) * 0.06)) {
+                if reduceMotion || Motion.isLegacyOS {
                     appeared = true
+                } else {
+                    withAnimation(Motion.expand
+                        .delay(Double(index) * 0.06)) {
+                        appeared = true
+                    }
                 }
             }
     }

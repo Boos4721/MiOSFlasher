@@ -43,9 +43,14 @@ struct ContentView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private func goToTab(_ tab: AppTab) {
-        withAnimation(reduceMotion ? Motion.quickFade
-                      : Motion.standard) {
+        // iOS 17 以下切页不带动画，避免长页面滑动切换时残影闪动（build82）。
+        if Motion.isLegacyOS {
             selectedTab = tab
+        } else {
+            withAnimation(reduceMotion ? Motion.quickFade
+                          : Motion.standard) {
+                selectedTab = tab
+            }
         }
     }
 
