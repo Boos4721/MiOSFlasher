@@ -233,9 +233,27 @@ enum Motion {
 
 extension View {
     /// 普通卡片统一阴影；浮动条/主入口用 elevated 档，不要各页自定半径。
+    /// iOS 17 以下拖滚动条快速长滑时，大卡 radius 10 阴影逐帧重绘会叠残影
+    /// （build82 iOS 16 复测仍闪）：旧系统阴影降到 radius 2/4 只留轮廓感，
+    /// 靠 1pt 描边分层；iOS 17+ 保持原阴影。
     func appCardShadow(elevated: Bool = false) -> some View {
-        shadow(color: Palette.cardShadow,
-               radius: elevated ? 14 : 10, x: 0, y: elevated ? 5 : 4)
+        if Motion.isLegacyOS {
+            return shadow(color: Palette.cardShadow,
+                          radius: elevated ? 4 : 2, x: 0, y: 1)
+        }
+        return shadow(color: Palette.cardShadow,
+                      radius: elevated ? 14 : 10, x: 0, y: elevated ? 5 : 4)
+    }
+
+    /// iOS 17 以下大卡合成隔离：整卡压成一层再滚动，避免子视图逐层重绘残影；
+    /// 只用在刷机页五张大卡（SectionCard），不全页 drawingGroup。
+    @ViewBuilder
+    func legacyCardCompositing() -> some View {
+        if Motion.isLegacyOS {
+            self.compositingGroup()
+        } else {
+            self
+        }
     }
 
     /// 百分比数字平滑滚动（iOS 16+ 数字过渡，旧系统等宽数字不跳宽）。
@@ -970,6 +988,7 @@ struct SectionCard<Content: View>: View {
             RoundedRectangle(cornerRadius: Layout.cardRadius, style: .continuous)
                 .stroke(Palette.border, lineWidth: 1)
         )
+        .legacyCardCompositing()
     }
 }
 

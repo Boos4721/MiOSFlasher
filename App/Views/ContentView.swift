@@ -325,8 +325,9 @@ struct StatusHeaderView: View {
         .background(
             RoundedRectangle(cornerRadius: Layout.cardRadius, style: .continuous)
                 .fill(Palette.surface)
-                .shadow(color: Palette.cardShadow, radius: expanded ? 12 : 7,
-                        x: 0, y: expanded ? 5 : 3)
+                .shadow(color: Palette.cardShadow,
+                        radius: Motion.isLegacyOS ? 2 : (expanded ? 12 : 7),
+                        x: 0, y: Motion.isLegacyOS ? 1 : (expanded ? 5 : 3))
         )
         .overlay(
             RoundedRectangle(cornerRadius: Layout.cardRadius, style: .continuous)

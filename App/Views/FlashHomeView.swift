@@ -7,7 +7,7 @@ import MiOSFlasherCore
 struct FlashHomeView: View {
     @EnvironmentObject private var model: AppModel
     @State private var showFirmwarePicker = false
-    // 折叠状态上提到页面层：LazyVStack 回收离屏卡片时展开状态不丢失（build82）。
+    // 折叠状态上提到页面层：卡片回收/重建时展开状态不丢失（build82/83）。
     @State private var progressExpanded = false
     @State private var pairingHelpExpanded = false
     @State private var myCarExpanded = false
@@ -20,33 +20,15 @@ struct FlashHomeView: View {
             Palette.bg.ignoresSafeArea()
             ScrollViewReader { proxy in
                 ScrollView {
-                    // 懒加载：长展开后离屏大卡不参与合成，iOS 16 长滑动不叠残影（build82）。
-                    LazyVStack(spacing: Layout.sectionSpacing) {
-                        FlashGuardBanner()
-                            .id("flash-guard")
-                            .operationExpand(active: model.flashGuardBannerText != nil
-                                             || model.flashGuardResumeMessage != nil)
-                        FlashPipelineCard(progressExpanded: $progressExpanded)
-                            .cardEntrance(index: 0)
-                            .id("pipeline")
-                        ConnectionCard(pairingHelpExpanded: $pairingHelpExpanded,
-                                   myCarExpanded: $myCarExpanded,
-                                   myCarExpansionInitialized: $myCarExpansionInitialized)
-                            .cardEntrance(index: 1)
-                            .id("connection")
-                        WifiCard(stepsExpanded: $wifiStepsExpanded)
-                            .cardEntrance(index: 2)
-                            .id("wifi")
-                        OtaCard(showFirmwarePicker: $showFirmwarePicker,
-                                firmwareVersionsExpanded: $firmwareVersionsExpanded)
-                            .cardEntrance(index: 3)
-                            .id("ota")
-                        SmartRangeCard()
-                            .cardEntrance(index: 4)
-                            .id("smart-range")
-                        Color.clear
-                            .frame(height: 1)
-                            .id("flash-end")
+                    // iOS 17 以下回 VStack：只有五张卡，LazyVStack 回收+变高估算在
+                    // 拖滚动条快速长滑时卡片错位残影（build82 复测）；VStack 无回收，
+                    // 配合旧系统阴影降档与 SectionCard 合成隔离。iOS 17+ 保持懒加载。
+                    Group {
+                        if Motion.isLegacyOS {
+                            VStack(spacing: Layout.sectionSpacing) { flashCards }
+                        } else {
+                            LazyVStack(spacing: Layout.sectionSpacing) { flashCards }
+                        }
                     }
                     .padding(.horizontal, Layout.screenPadding)
                     .padding(.top, 14)
@@ -87,6 +69,36 @@ struct FlashHomeView: View {
             )
         }
     }
+
+    @ViewBuilder
+    private var flashCards: some View {
+                    FlashGuardBanner()
+                        .id("flash-guard")
+                        .operationExpand(active: model.flashGuardBannerText != nil
+                                         || model.flashGuardResumeMessage != nil)
+                    FlashPipelineCard(progressExpanded: $progressExpanded)
+                        .cardEntrance(index: 0)
+                        .id("pipeline")
+                    ConnectionCard(pairingHelpExpanded: $pairingHelpExpanded,
+                               myCarExpanded: $myCarExpanded,
+                               myCarExpansionInitialized: $myCarExpansionInitialized)
+                        .cardEntrance(index: 1)
+                        .id("connection")
+                    WifiCard(stepsExpanded: $wifiStepsExpanded)
+                        .cardEntrance(index: 2)
+                        .id("wifi")
+                    OtaCard(showFirmwarePicker: $showFirmwarePicker,
+                            firmwareVersionsExpanded: $firmwareVersionsExpanded)
+                        .cardEntrance(index: 3)
+                        .id("ota")
+                    SmartRangeCard()
+                        .cardEntrance(index: 4)
+                        .id("smart-range")
+                    Color.clear
+                        .frame(height: 1)
+                        .id("flash-end")
+    }
+
 }
 
 /// build81「不保留主题数据」勾选：一键刷机确认面板与手动刷机卡共用。
