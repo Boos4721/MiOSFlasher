@@ -8,7 +8,7 @@
 [![Theme Market](https://img.shields.io/badge/theme%20market-online-orange)](https://market.kto.cc.cd/market/index.json)
 [![Web Editor](https://img.shields.io/badge/web%20editor-online-2ea44f)](https://ntm-theme-editor.boos6.workers.dev/)
 
-给九号 TFT 仪表车主用的 iOS 工具：一键刷固件、换 NTM 主题、逛社区主题市场、刷前模拟器预览、只读看车况。当前正式版 **1.7.1 build81**，内置上游 v1.7.1 固件与主题，最低 iOS 15。build81 含跨版本刷机（低版本升级 2.5.15 与高版本强制降级均强警告加二次确认，A/B 分区自动写非激活分区）与刷机勾选「不保留主题数据」（默认不勾，勾选后刷前删除 /data/mios 下全部 .ntm 并逐个复查、没删净中止刷机）；跨版本、A/B 分区与删主题真车路径仍待验证。（build82 为预览包（同号重发，含 sidebar 长滑动修复）：继续修复 iOS 17 以下拖滚动条长滑动残影闪动，旧系统刷机页回 VStack 无回收、卡阴影降档、SectionCard 合成隔离，iOS 17+ 视觉不变；未正式发布，待 iOS 16 真机复测。build77 号保留给暂停中的 TFT 原生校验轨道，本版不含该校验补丁。build83 为蓝牙刷 TFT 预览包：刷写传输可选 Wi-Fi（默认）或蓝牙，蓝牙经 BLE IAP（板 0x23）跳过热点、复用全部校验/跨版本强警告/断点续传，含 Encryption2 counter 预算防护；主题仍只能 Wi-Fi 上传、DIS 仍只能蓝牙刷、「不保留主题数据」勾选时蓝牙路径阻止并说明需 Wi-Fi。未正式发布、未打 tag，待真车验证。）
+给九号 TFT 仪表车主用的 iOS 工具：一键刷固件、换 NTM 主题、逛社区主题市场、刷前模拟器预览、只读看车况。当前正式版 **1.7.1**，内置上游 v1.7.1 固件与主题，最低 iOS 15。本版支持跨版本刷机（低版本升级 2.5.15 与高版本强制降级均强警告加二次确认，A/B 分区自动写非激活分区）、刷机勾选「不保留主题数据」（默认不勾，勾选后刷前删除 /data/mios 下全部 .ntm 并逐个复查、没删净中止刷机），刷写传输可选 Wi-Fi（默认）或蓝牙（跳过热点，复用全部校验与断点续传）；主题仍只能 Wi-Fi 上传。模拟器控制精简、预设默认折叠，日夜与灯光联动（自动未亮为白天、实际亮灯为夜间）；iOS 17 以下长滑动残影修复，iOS 17+ 视觉不变。跨版本、蓝牙刷写等真车路径仍待验证，刷前备好回滚包。
 
 **[⬇️ 下载最新 IPA](https://github.com/Boos4721/MiOSFlasher/releases/latest)** · [主题市场](https://market.kto.cc.cd/market/index.json) · [网页主题编辑器](https://ntm-theme-editor.boos6.workers.dev/)
 
@@ -23,7 +23,7 @@
 ## ✨ 功能
 
 **刷机**
-- 一键流水线：连接 → 登录 → 读车机 Wi-Fi → 加入热点 → 校验 → 只读体检 → 确认 → 刷写 → 重连验证。build83 预览新增蓝牙传输：跳过热点经 BLE IAP 刷 TFT（明显慢于 Wi-Fi），主题/DIS 传输边界不变。
+- 一键流水线：连接 → 登录 → 读车机 Wi-Fi → 加入热点 → 校验 → 只读体检 → 确认 → 刷写 → 重连验证。蓝牙传输：跳过热点经 BLE IAP 刷 TFT（明显慢于 Wi-Fi），主题/DIS 传输边界不变。
 - 固件深度校验（D2X5 + MD5 + 结构），版本不对拦下；1.7.0 刷写 `status=3/4` 有界回退重试。
 - 中断守卫：状态写前落盘，被杀后回来只读核对，**不自动继续危险写入**，恢复须重新确认手动开始。
 - 本地 `.bin` 管理与强制刷入（跳过包头校验，免责声明 + 10 秒倒计时；加密包只能强制刷，有变砖风险，备好回滚包）。
@@ -39,12 +39,12 @@
 
 **模拟器与演示视频**
 - 真字节码离线模拟器：刷前预览驾驶、Boost、换挡、倒车、充电、来电、导航、夜间等场景，可调车速/档位/电量/天气/昼夜，支持 A/B 双主题对比与主题体检；30fps 渲染优化发热。
-- 演示视频导出 854×480 H.264 MP4（30/60 fps、可烧字幕），分段检查点续导；build73 已修复 build72 原生导出丢色与动态文字翻转。
+- 演示视频导出 854×480 H.264 MP4（30/60 fps、可烧字幕），分段检查点续导。
 
 **车况与后台**
 - 只读车况：版本、电量/电压、速度/档位/里程、灯光与历史曲线；读不到不补假值，未连接显示上次缓存。
 - 后台保活与到期通知；iOS 后台宽限约 30 秒由系统决定，锁屏久了仍可能暂停。**刷机请保持前台、接电源、不锁屏、不远离热点**，切后台只是尽量续命。
-- 应用内更新检查（低于 1.6.3 build3 强制更新）；配对密钥存 Keychain，日志脱敏可导出。
+- 应用内更新检查（旧版本强制更新）；配对密钥存 Keychain，日志脱敏可导出。
 
 ## 🖥️ 网页主题编辑器
 
@@ -80,7 +80,7 @@ open MiOSFlasher.xcodeproj
 
 - scheme `MiOSFlasher` 免费 Team 可编译；`MiOSFlasher-Hotspot` 含 Hotspot entitlement，需付费账号，仓库不硬编码 Team ID。
 - 协议层测试：`cd Packages/MiOSFlasherCore && swift test`。
-- CI：GitHub Actions（Intel runner）构建双 IPA，release-tag 匹配时自动发布；CircleCI 同步构建验证。内置固件构建时从上游拉取校验打入，随包保留；build 号永不重置。
+- CI：GitHub Actions（Intel runner）构建双 IPA，release-tag 匹配时自动发布；CircleCI 同步构建验证。内置固件构建时从上游拉取校验打入，随包保留。
 
 ## 📜 免责声明
 
