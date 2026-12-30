@@ -523,6 +523,7 @@ public struct PreviewTour: Equatable, Sendable {
             state.speedKmh = 42
             // 白天 → 夜间 → 回到白天：展示 EXT281 昼夜配色切换。
             if t < 1.0 {
+                state.lightMode = .off
                 state.weatherFlag = 1
                 state.weatherType = 1
             } else if t < 2.0 {
@@ -530,6 +531,7 @@ public struct PreviewTour: Equatable, Sendable {
                 state.weatherType = 1
                 state.lightMode = .auto
             } else {
+                state.lightMode = .off
                 state.weatherFlag = 1
                 state.weatherType = 1
             }

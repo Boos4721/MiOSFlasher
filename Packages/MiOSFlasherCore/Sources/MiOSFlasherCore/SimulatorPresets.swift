@@ -638,6 +638,7 @@ public struct SimulatorPresetStore {
         night.speedKmh = 42
         night.batteryPercent = 64
         night.weatherType = 2 // 多云
+        night.lightMode = .lowBeam // 夜间：实际亮灯
         night.weatherFlag = 0 // 夜间（EXT281=0）
         night.charging = false
         night.powerState = .on

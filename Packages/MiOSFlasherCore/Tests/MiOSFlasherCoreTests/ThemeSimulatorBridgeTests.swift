@@ -199,6 +199,7 @@ final class ThemeSimulatorBridgeTests: XCTestCase {
         var state = ThemeSimulatorState(speedKmh: 42, gear: .d)
         state.weatherType = 12
         state.weatherFlag = 0
+        state.lightMode = .lowBeam // 夜间须实际亮灯，EXT281 随灯光联动
         state.volumePercent = 70
         state.volumeTrigger = 3
         state.volumeDirection = 1
@@ -635,6 +636,12 @@ extension ThemeSimulatorBridgeTests {
         let auto = telem(.auto)
         XCTAssertEqual(auto.beamOn, 1); XCTAssertEqual(auto.indBeamMode, 4)
         XCTAssertEqual(auto.indPosLight, 1); XCTAssertEqual(auto.indAutoLight, 1)
+        XCTAssertEqual(auto.weatherFlag, 0, "自动亮=夜间")
+        let autoUnlit = telem(.autoUnlit)
+        XCTAssertEqual(autoUnlit.beamOn, 0); XCTAssertEqual(autoUnlit.indBeamMode, 2)
+        XCTAssertEqual(autoUnlit.indPosLight, 0); XCTAssertEqual(autoUnlit.indAutoLight, 1)
+        XCTAssertEqual(autoUnlit.weatherFlag, 1, "自动未亮=白天")
+        XCTAssertEqual(off.weatherFlag, 1); XCTAssertEqual(low.weatherFlag, 0); XCTAssertEqual(high.weatherFlag, 0)
         let data = try! JSONEncoder().encode(auto)
         let json = try! JSONSerialization.jsonObject(with: data) as! [String: Any]
         XCTAssertEqual(json["ind_beam_mode"] as? Int, 4)

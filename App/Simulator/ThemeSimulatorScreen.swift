@@ -1431,19 +1431,22 @@ struct ThemeSimulatorScreen: View {
                     .foregroundColor(Palette.text)
                 AdaptiveActionRow {
                     SimulatorChip(title: "关", icon: "headlight.low.beam", isOn: state.lightMode == .off, color: Palette.toneB) {
-                        state.lightMode = .off
+                        setLightMode(.off)
                     }
                     SimulatorChip(title: "近光", icon: "headlight.low.beam.fill", isOn: state.lightMode == .lowBeam, color: Palette.toneB) {
-                        state.lightMode = .lowBeam
+                        setLightMode(.lowBeam)
                     }
                     SimulatorChip(title: "远光", icon: "headlight.high.beam.fill", isOn: state.lightMode == .highBeam, color: Palette.toneB) {
-                        state.lightMode = .highBeam
+                        setLightMode(.highBeam)
                     }
-                    SimulatorChip(title: "自动", icon: "a.circle.fill", isOn: state.lightMode == .auto, color: Palette.toneB) {
-                        state.lightMode = .auto
+                    SimulatorChip(title: "自动未亮", icon: "a.circle", isOn: state.lightMode == .autoUnlit, color: Palette.toneB) {
+                        setLightMode(.autoUnlit)
+                    }
+                    SimulatorChip(title: "自动亮", icon: "a.circle.fill", isOn: state.lightMode == .auto, color: Palette.toneB) {
+                        setLightMode(.auto)
                     }
                 }
-                Text("近光 EXT180=1、远光 EXT180=3、自动 EXT180=4 且 EXT194=1；大灯点亮时 EXT181（示廓灯）同步为 1。")
+                Text("近光 EXT180=1、远光 EXT180=3、自动未亮 EXT180=2 且 NR_BEAM_ON=0（白天）、自动亮 EXT180=4 且 NR_BEAM_ON=1（夜间）；实际亮灯时 EXT181 同步为 1，日夜开关与灯光联动。")
                     .font(.caption2)
                     .foregroundColor(Palette.muted)
                     .fixedSize(horizontal: false, vertical: true)
@@ -2402,14 +2405,27 @@ struct ThemeSimulatorScreen: View {
         }
         let session = UIDemo.simulatorDayNightSession
         dayNight = session
-        if state.weatherFlag != session.flag {
-            state.weatherFlag = session.flag
-        }
+        applyDayNightFlag(session.flag)
     }
 
     private func setUserDayNight(isDay: Bool) {
         dayNight.setUserFlag(isDay ? 1 : 0)
-        state.weatherFlag = isDay ? 1 : 0
+        applyDayNightFlag(isDay ? 1 : 0)
+    }
+
+    /// EXT281 开关与灯光联动（Duke v147 不读 EXT281，只认 EXT180+NR_BEAM_ON）：
+    /// 夜间=近光实际亮灯，白天=关灯，保证开关标签与主题实际配色一致。
+    private func applyDayNightFlag(_ flag: Int) {
+        state.weatherFlag = flag
+        state.lightMode = flag == 0 ? .lowBeam : .off
+    }
+
+    /// 灯光卡选择同步日夜标签：实际亮灯=夜间，关/自动未亮=白天。
+    private func setLightMode(_ mode: ThemeSimulatorLightMode) {
+        state.lightMode = mode
+        let flag = mode.isNightPalette ? 0 : 1
+        state.weatherFlag = flag
+        dayNight.setUserFlag(flag)
     }
 
     /// 未手动切换且不在演示场景中时，随时间窗口刷新默认值。
@@ -2421,7 +2437,7 @@ struct ThemeSimulatorScreen: View {
             dayNight = next
         }
         if state.weatherFlag != next.flag {
-            state.weatherFlag = next.flag
+            applyDayNightFlag(next.flag)
         }
     }
 

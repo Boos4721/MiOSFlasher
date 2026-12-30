@@ -56,6 +56,8 @@ public enum ThemeSimulatorLightMode: String, CaseIterable, Identifiable, Codable
     case lowBeam
     case highBeam
     case auto
+    /// 自动大灯未实际亮灯（EXT180=2，NR_BEAM_ON=0）：白天配色。
+    case autoUnlit
 
     public var id: String { rawValue }
     public var title: String {
@@ -63,11 +65,14 @@ public enum ThemeSimulatorLightMode: String, CaseIterable, Identifiable, Codable
         case .off: return "关"
         case .lowBeam: return "近光"
         case .highBeam: return "远光"
-        case .auto: return "自动"
+        case .auto: return "自动亮"
+        case .autoUnlit: return "自动未亮"
         }
     }
-    /// NR_BEAM_ON：大灯点亮（近/远/自动）为 1。
-    public var beamOn: Bool { self != .off }
+    /// NR_BEAM_ON：实际亮灯为 1；自动未亮为 0。
+    public var beamOn: Bool { self != .off && self != .autoUnlit }
+    /// v147 日夜口径：手动近/远、自动实际亮灯 = 夜间；关/自动未亮 = 白天。
+    public var isNightPalette: Bool { beamOn }
     /// EXT_IND_BEAM_MODE (180)。
     public var indBeamMode: Int {
         switch self {
@@ -75,12 +80,13 @@ public enum ThemeSimulatorLightMode: String, CaseIterable, Identifiable, Codable
         case .lowBeam: return 1
         case .highBeam: return 3
         case .auto: return 4
+        case .autoUnlit: return 2
         }
     }
     /// EXT_IND_POS_LIGHT (181)：大灯点亮时示廓/位置灯同步点亮。
-    public var indPosLight: Int { self == .off ? 0 : 1 }
+    public var indPosLight: Int { beamOn ? 1 : 0 }
     /// EXT_IND_AUTO_LIGHT (194)：自动大灯标志。
-    public var indAutoLight: Int { self == .auto ? 1 : 0 }
+    public var indAutoLight: Int { (self == .auto || self == .autoUnlit) ? 1 : 0 }
 }
 
 public enum ThemeSimulatorPowerState: String, CaseIterable, Codable, Sendable {
@@ -871,7 +877,8 @@ public enum ThemeSimulatorBridge {
         let turnR = (!hazard && state.turnRight) ? 1 : 0
         let volume = Int(Swift.min(100, Swift.max(0, state.volumePercent)).rounded())
         let weather = Swift.min(17, Swift.max(0, state.weatherType))
-        let weatherFlag = state.weatherFlag == 0 ? 0 : 1
+        // EXT281 与灯光联动：实际亮灯=夜间(0)，关/自动未亮=白天(1)，与 Duke v147 一致。
+        let weatherFlag = state.lightMode.isNightPalette ? 0 : 1
         let page = state.effectiveDockPage
         let callPopupPage = page.usesCallPopup || (state.activeDockEntry?.kind == .phone)
         let callPopupActive = state.incomingCall || callPopupPage
