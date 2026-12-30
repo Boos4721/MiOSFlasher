@@ -333,7 +333,7 @@ final class SimulatorPresetTests: XCTestCase {
         XCTAssertEqual(nightTelemetry.popupActive, 0)
         XCTAssertEqual(nightTelemetry.hazard, 0)
         XCTAssertEqual(nightTelemetry.turnL, 0)
-        XCTAssertEqual(nightTelemetry.beamOn, 0)
+        XCTAssertEqual(nightTelemetry.beamOn, 1, "夜间预设实际亮灯")
         XCTAssertEqual(night.powerState, .on)
         XCTAssertEqual(night.settings.values, [:])
         XCTAssertEqual(night.dockPage, .home)
