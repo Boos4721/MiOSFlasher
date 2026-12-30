@@ -87,6 +87,18 @@ final class AppModel: ObservableObject {
     /// build81「不保留主题数据」勾选：默认不勾（保留），不持久化；
     /// 勾选后刷前删 /data/mios/*.ntm，删净后自动复位，删失败保留勾选供重试。
     @Published var flashDiscardThemeData = false
+    /// build83 TFT 刷写传输选择：默认 Wi-Fi；蓝牙跳过热点（预览）。
+    /// 不持久化，每次启动回到 Wi-Fi 默认。流水线启动时快照本轮传输。
+    @Published var flashTransport: TftFlashTransport = .wifi {
+        didSet {
+            guard oldValue != flashTransport else { return }
+            log("刷写传输切换为\(flashTransport.title)：\(flashTransport.detail)")
+        }
+    }
+    /// 本轮实际传输：流水线进行中以启动快照为准，手动刷机用当前选择。
+    var effectiveFlashTransport: TftFlashTransport {
+        pipelineMachine.isActive ? pipelineMachine.transport : flashTransport
+    }
     @Published var flashFailed = false
     @Published private(set) var cooldownRemaining = 0
     @Published var pendingPostFlashVerify = false
@@ -156,6 +168,8 @@ final class AppModel: ObservableObject {
     @Published private(set) var pipelineConfirmed = false
     @Published private(set) var pipelineFinished = false
     @Published private(set) var pipelineStatus = "一键刷机: 待命"
+    /// 本轮流水线传输快照（界面节点/确认面板按此渲染）。
+    @Published private(set) var pipelineTransport: TftFlashTransport = .wifi
 
     // MARK: Log
     @Published var logs: [LogEntry] = []
@@ -1076,6 +1090,8 @@ final class AppModel: ObservableObject {
 
     /// build3：扫描到车机自动连接、自动认证后，自动读 Wi-Fi 参数并连热点，不用手动点。
     private func maybeAutoReadWifiAfterAuth() {
+        // 蓝牙刷写跳过热点：选了蓝牙就不自动读 Wi-Fi/连热点。
+        guard effectiveFlashTransport == .wifi else { return }
         guard ScanAutoHotspotPolicy.shouldAutoReadWifiAfterAuth(
             autoJoinEnabled: autoJoinHotspotAfterRead,
             pipelineRunning: pipelineMachine.isRunning,
@@ -1090,6 +1106,7 @@ final class AppModel: ObservableObject {
 
     /// 配对成功后自动读 Wi-Fi 参数并加入热点，不用手动点「通过蓝牙读取车机 Wi-Fi 参数」。
     private func scheduleAutoHotspotAfterPairing() {
+        guard effectiveFlashTransport == .wifi else { return }
         autoHotspotChainAttempted = false
         Task {
             for _ in 0..<40 {
@@ -1697,8 +1714,28 @@ final class AppModel: ObservableObject {
             log("[ERR] \(gateMessage)")
             return
         }
+        let transport = effectiveFlashTransport
+        // 蓝牙路径删主题数据不成立：勾选即阻止并说明需 Wi-Fi，不静默跳过。
+        if let block = FlashTransportPolicy.discardThemeDataBlockReason(
+            transport: transport, discardThemeData: flashDiscardThemeData) {
+            flashStage = "状态: \(block)"
+            flashFailed = true
+            flashProgress = 0
+            flashStats = "进度: 失败 | 速率: - | 剩余: -"
+            log("[ERR] \(block)")
+            return
+        }
+        if transport == .bluetooth, !authenticated {
+            let reason = "蓝牙刷写需要先连接并认证车辆（跳过热点，但蓝牙通道必须就绪）"
+            flashStage = "状态: \(reason)"
+            flashFailed = true
+            flashProgress = 0
+            flashStats = "进度: 失败 | 速率: - | 剩余: -"
+            log("[ERR] \(reason)")
+            return
+        }
         let host = tftIP.trimmingCharacters(in: .whitespaces)
-        guard !host.isEmpty else {
+        guard transport == .bluetooth || !host.isEmpty else {
             flashStage = "状态: 请先读取车机 Wi-Fi 参数并填入 IP"
             flashFailed = true
             flashProgress = 0
@@ -1733,7 +1770,9 @@ final class AppModel: ObservableObject {
         firmwareValidationGeneration += 1
         let token = CancelToken()
         flashToken = token
-        log("开始刷机: \(choice.shortTitle) -> \(host):\(port)\(discardThemeData ? "（不保留主题数据：刷前删 /data/mios/*.ntm）" : "（保留主题数据）")")
+        log(transport == .bluetooth
+            ? "开始蓝牙刷机: \(choice.shortTitle) -> TFT 板 0x23（跳过热点，保留主题数据）"
+            : "开始刷机: \(choice.shortTitle) -> \(host):\(port)\(discardThemeData ? "（不保留主题数据：刷前删 /data/mios/*.ntm）" : "（保留主题数据）")")
 
         Task {
             let resolution = await Task.detached(priority: .userInitiated) {
@@ -1775,6 +1814,18 @@ final class AppModel: ObservableObject {
             self.log(validated.info.isForced
                 ? "强制刷入准备完成: \(validated.label) | \(validated.inspection.totalBytes) B | MD5 \(Hex.encode(Array(validated.info.md5[0..<6])))"
                 : "固件校验通过: \(validated.label) | \(validated.inspection.versionLabel) | \(validated.inspection.totalBytes) B | MD5 \(Hex.encode(Array(validated.info.md5[0..<6])))")
+            // 蓝牙 counter 预检（BEGIN 前最坏情况）：余量不够走完就停，
+            // 要求断开重连复位 counter 后再刷，不中途耗尽假报。
+            if transport == .bluetooth {
+                let budget = BleCounterBudget.preflightWorstCase(
+                    firmwareBytes: validated.data.count,
+                    headroom: self.session.encryptionCounterHeadroomSync())
+                self.log("[BLE-TFT] counter 预检: 余量约 \(budget.headroom)，最坏预计需约 \(budget.requiredHeadroom)（\(budget.remainingPackets) 包逐包应答估算）")
+                guard budget.isSufficient else {
+                    self.finishFlashFailure(budget.insufficientMessage)
+                    return
+                }
+            }
             // build81「不保留主题数据」：全部校验/门槛/确认通过后、OTA 传输前最后一步删除。
             // 此时热点已加入、16869 可达，删除可逐个复查；任一没删掉就中止刷机，
             // 不让用户以为已清干净。未勾选则完全不碰主题数据（默认保留）。
@@ -1797,14 +1848,33 @@ final class AppModel: ObservableObject {
             // Write-ahead journal before the first dashboard command; it
             // never bypasses the guard/confirmations above.
             self.beginFirmwareJournal(validated: validated, choice: choice,
-                                      host: host, port: port)
-            self.flashStage = "状态: 正在连接车机 \(host):\(port) ..."
+                                      host: transport == .bluetooth ? "" : host,
+                                      port: port, transport: transport)
+            self.flashStage = transport == .bluetooth
+                ? "状态: 正在经蓝牙连接 TFT 板 0x23（跳过热点）..."
+                : "状态: 正在连接车机 \(host):\(port) ..."
 
+            let bleSession = self.session
             let outcome = await Task.detached(priority: .userInitiated) { () -> FlashOutcome in
-                let link = TcpOtaLink(host: host, port: port)
+                let link: OtaLink = transport == .bluetooth
+                    ? BleTftOtaLink(session: bleSession, isCancelled: { token.isCancelled })
+                    : TcpOtaLink(host: host, port: port)
                 do {
-                    try link.open(timeout: 4.5)
-                    let session = TftOtaSession(link: link, firmware: validated.data, packageInfo: validated.info)
+                    if let tcp = link as? TcpOtaLink {
+                        try tcp.open(timeout: 4.5)
+                    } else if let ble = link as? BleTftOtaLink {
+                        try ble.open()
+                    }
+                    // 蓝牙明显慢于 Wi-Fi：总时长上限放宽到 1 小时，
+                    // 其余重传上限与校验口径与 Wi-Fi 完全一致。
+                    let limits = transport == .bluetooth
+                        ? TftOtaSession.Limits(maxTotalDuration: 3600)
+                        : TftOtaSession.Limits.default
+                    let session = TftOtaSession(
+                        link: link, firmware: validated.data, packageInfo: validated.info,
+                        limits: limits, transport: transport,
+                        counterHeadroom: transport == .bluetooth
+                            ? { bleSession.encryptionCounterHeadroomSync() } : nil)
                     try session.run(stage: { message in
                         Task { @MainActor [weak self] in
                             self?.flashStage = "状态: \(message)"
@@ -1955,6 +2025,7 @@ final class AppModel: ObservableObject {
     // MARK: - One-tap flash pipeline (Item 3)
 
     private func syncPipeline() {
+        pipelineTransport = pipelineMachine.transport
         pipelineActive = pipelineMachine.isActive
         pipelineStage = pipelineMachine.stage
         pipelineCompleted = pipelineMachine.completed
@@ -2023,7 +2094,7 @@ final class AppModel: ObservableObject {
             log("[ERR] \(reason)")
             return
         }
-        guard pipelineMachine.start() else { return }
+        guard pipelineMachine.start(transport: flashTransport) else { return }
         pipelineValidatedFirmware = nil
         pipelineSerial = identity?.serial
         pipelineTftVersionRaw = tftVersionRaw
@@ -2032,7 +2103,7 @@ final class AppModel: ObservableObject {
         pipelineClearTransientHandlers()
         pipelineStatus = "一键刷机: ① 连接车辆..."
         syncPipeline()
-        log("一键刷机流水线启动")
+        log("一键刷机流水线启动（传输：\(pipelineMachine.transport.title)\(pipelineMachine.transport == .bluetooth ? "，跳过热点" : "")）")
         pipelineRunCurrentStage()
     }
 
@@ -2073,6 +2144,8 @@ final class AppModel: ObservableObject {
         case .authenticate, .readWifi:
             if !authenticated {
                 override = identity == nil ? .connect : .authenticate
+            } else if pipelineMachine.transport == .bluetooth, failure.stage == .readWifi {
+                override = .authenticate
             }
         case .joinHotspot:
             if wifiInfo == nil {
@@ -2110,7 +2183,9 @@ final class AppModel: ObservableObject {
               pipelineMachine.isAwaitingConfirmation,
               let target = pipelineConfirmationTarget else { return }
         requestVehicleHealthCheck(purpose: .firmwareFlash,
-                                  subject: "一键刷机 → \(target.serial) · \(target.ip):\(target.port)",
+                                  subject: target.transport == .bluetooth
+                                      ? "一键蓝牙刷机 → \(target.serial) · TFT 板 0x23（跳过热点）"
+                                      : "一键刷机 → \(target.serial) · \(target.ip):\(target.port)",
                                   action: .pipelineFlash)
     }
 
@@ -2139,7 +2214,8 @@ final class AppModel: ObservableObject {
                                     tftVersionRaw: currentTarget.tftVersionRaw,
                                     firmwareVersionRaw: currentTarget.firmwareVersionRaw,
                                     isForced: currentTarget.isForced,
-                                    discardThemeData: old.discardThemeData) == old
+                                    discardThemeData: old.discardThemeData,
+                                    transport: currentTarget.transport) == old
             } ?? false
             guard pipelineAwaitConfirmation(currentTarget) else { return }
             if !onlyDiscardChanged {
@@ -2173,7 +2249,9 @@ final class AppModel: ObservableObject {
         }
         guard pipelineConfirmFlash() else { return }
         pipelineStatus = "一键刷机: ⑦ 正在刷写固件..."
-        log("一键刷机: 刷前确认通过 -> SN \(currentTarget.serial) | \(currentTarget.ip):\(currentTarget.port) | 固件 \(currentTarget.firmwareLabel) \(currentTarget.firmwareVersion)")
+        log(currentTarget.transport == .bluetooth
+            ? "一键刷机: 刷前确认通过 -> SN \(currentTarget.serial) | 蓝牙 TFT 板 0x23 | 固件 \(currentTarget.firmwareLabel) \(currentTarget.firmwareVersion)"
+            : "一键刷机: 刷前确认通过 -> SN \(currentTarget.serial) | \(currentTarget.ip):\(currentTarget.port) | 固件 \(currentTarget.firmwareLabel) \(currentTarget.firmwareVersion)")
         startFlash()
         if !flashing {
             let reason = flashStage.replacingOccurrences(of: "状态: ", with: "")
@@ -2246,6 +2324,14 @@ final class AppModel: ObservableObject {
                 pipelineFail(gateMessage)
                 return
             }
+            if pipelineMachine.transport == .bluetooth {
+                // 蓝牙跳过读 Wi-Fi 参数与加入热点，认证后直达校验固件。
+                guard pipelineAdvance(to: .validateFirmware) else { return }
+                pipelineStatus = "一键刷机: ③ 蓝牙传输跳过热点，校验固件..."
+                log("一键刷机: 蓝牙传输跳过热点阶段")
+                pipelineRunCurrentStage()
+                return
+            }
             guard pipelineAdvance(to: .readWifi) else { return }
             pipelineRunCurrentStage()
             return
@@ -2288,6 +2374,13 @@ final class AppModel: ObservableObject {
     }
 
     private func pipelineRunReadWifi() {
+        guard pipelineMachine.transport == .wifi else {
+            // 蓝牙流水线不应进入热点阶段；防御性直达校验，绝不连热点。
+            if pipelineMachine.stage == .readWifi || pipelineMachine.stage == .joinHotspot {
+                pipelineFail("蓝牙流水线状态异常：不应进入热点阶段，请取消后重试")
+            }
+            return
+        }
         guard pipelineMachine.stage == .readWifi else { return }
         guard authenticated else {
             pipelineFail("蓝牙尚未认证，无法读取 Wi-Fi 参数")
@@ -2443,7 +2536,8 @@ final class AppModel: ObservableObject {
                                    tftVersionRaw: pipelineTftVersionRaw ?? tftVersionRaw ?? -1,
                                    firmwareVersionRaw: validated.info.firmwareVersion,
                                    isForced: validated.info.isForced,
-                                   discardThemeData: flashDiscardThemeData)
+                                   discardThemeData: flashDiscardThemeData,
+                                   transport: pipelineMachine.transport)
     }
 
     private func pipelineRunReconnectVerify() {

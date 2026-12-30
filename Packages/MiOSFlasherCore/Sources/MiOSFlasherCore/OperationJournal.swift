@@ -70,6 +70,9 @@ public struct OperationJournal: Codable, Equatable, Sendable {
     public var tftVersionRawAtStart: Int?
     public var host: String
     public var port: Int
+    /// build83 刷写传输；旧 journal 无此字段解码为 nil（按 Wi-Fi 处理）。
+    /// 蓝牙刷写时 host/port 不适用，恢复时不把占位值写回 IP 输入框。
+    public var flashTransport: TftFlashTransport?
     /// Package identity.
     public var packageLabel: String
     /// builtin:<id> / documents:<relative path> / staged:<file name>
@@ -101,6 +104,7 @@ public struct OperationJournal: Codable, Equatable, Sendable {
                 tftVersionRawAtStart: Int? = nil,
                 host: String,
                 port: Int,
+                flashTransport: TftFlashTransport? = nil,
                 packageLabel: String,
                 packageSource: String,
                 slug: String? = nil,
@@ -125,6 +129,7 @@ public struct OperationJournal: Codable, Equatable, Sendable {
         self.tftVersionRawAtStart = tftVersionRawAtStart
         self.host = host
         self.port = port
+        self.flashTransport = flashTransport
         self.packageLabel = packageLabel
         self.packageSource = packageSource
         self.slug = slug

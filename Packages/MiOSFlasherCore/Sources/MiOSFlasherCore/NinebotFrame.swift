@@ -73,6 +73,32 @@ public enum NinebotFrame {
         return nil
     }
 
+    /// Scans a decrypted BLE plain-frame buffer for one complete frame
+    /// (`5A A5 len src dst cmd index payload`, total = len + 7, no checksum
+    /// trailer; the Encryption2 MAC already covered integrity).
+    /// Used by the BLE TFT IAP path (board 0x23, ack cmd 11).
+    public static func popPlainFrame(_ buffer: [UInt8]) -> (frame: IapFrame, consumed: Int)? {
+        var position = 0
+        let count = buffer.count
+        while position + 2 < count {
+            if buffer[position] == 0x5A && buffer[position + 1] == 0xA5 {
+                let payloadLength = Int(buffer[position + 2])
+                let total = payloadLength + 7
+                if position + total <= count {
+                    let frame = IapFrame(src: buffer[position + 3],
+                                         dst: buffer[position + 4],
+                                         cmd: buffer[position + 5],
+                                         index: buffer[position + 6],
+                                         payload: buffer.slice((position + 7)..<(position + 7 + payloadLength)))
+                    return (frame, position + total)
+                }
+                return nil
+            }
+            position += 1
+        }
+        return nil
+    }
+
     /// Scans a raw BLE notification buffer for one complete wire frame (`5A A5 len ...`, total length = len + 13).
     public static func popWireFrame(_ buffer: [UInt8]) -> (frame: [UInt8], consumed: Int)? {
         var position = 0

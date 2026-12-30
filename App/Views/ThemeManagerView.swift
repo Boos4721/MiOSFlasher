@@ -439,6 +439,10 @@ struct ThemeManagerView: View {
                 pageHeader
                     .cardStackRow(top: 8, bottom: 4)
 
+                MessageBanner(tone: .info,
+                              message: FlashTransportPolicy.themeBluetoothUnsupportedMessage)
+                    .cardStackRow(top: 2, bottom: 5)
+
                 ThemeOverviewCard(showThemePicker: $showThemePicker)
                     .cardStackRow(top: 6, bottom: 5)
 

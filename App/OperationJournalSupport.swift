@@ -178,7 +178,8 @@ extension AppModel {
     func beginFirmwareJournal(validated: ValidatedFirmware,
                               choice: FirmwareChoice,
                               host: String,
-                              port: UInt16) -> Bool {
+                              port: UInt16,
+                              transport: TftFlashTransport = .wifi) -> Bool {
         let identityFields = journalIdentityFields
         let source: String
         switch choice {
@@ -194,6 +195,7 @@ extension AppModel {
             serialFingerprint: identityFields.fingerprint,
             tftVersionRawAtStart: tftVersionRaw,
             host: host, port: Int(port),
+            flashTransport: transport,
             packageLabel: validated.label,
             packageSource: source,
             totalBytes: validated.data.count,
@@ -532,8 +534,14 @@ extension AppModel {
             notice = "找不到上次固件包或校验不一致，请重新选择同一文件并核对后再继续。"
             return
         }
-        tftIP = journal.host
-        tftPort = String(journal.port)
+        if journal.flashTransport == .bluetooth {
+            // 蓝牙中断恢复：切回蓝牙传输，不把占位 host 写进 IP 输入框；
+            // 用户也可改选 Wi-Fi 后手动开始，同样以 BEGIN 断点续传。
+            flashTransport = .bluetooth
+        } else {
+            tftIP = journal.host
+            tftPort = String(journal.port)
+        }
         switch journal.packageSource {
         case "builtin:mios":
             firmwareChoice = .mios
@@ -552,7 +560,9 @@ extension AppModel {
         forceFlashEnabled = journal.isForced && canForceFlash
         flashFailed = false
         flashStage = "状态: 已恢复同一固件包，未自动刷写；请核对车辆后重新确认并手动开始"
-        notice = "已恢复同一固件包（\(journal.packageLabel)）和车机地址，未自动刷写。请确认同一辆车、保持通电不锁屏，重新完成免责/非标准确认后，再点开始刷机；车机会报 BEGIN 断点索引续传。"
+        notice = journal.flashTransport == .bluetooth
+            ? "已恢复同一固件包（\(journal.packageLabel)）并切回蓝牙传输，未自动刷写。请确认同一辆车、保持通电不锁屏、重新连接认证后完成免责/非标准确认，再点开始刷机；车机会报 BEGIN 断点索引续传。也可以改选 Wi-Fi 刷写。"
+            : "已恢复同一固件包（\(journal.packageLabel)）和车机地址，未自动刷写。请确认同一辆车、保持通电不锁屏，重新完成免责/非标准确认后，再点开始刷机；车机会报 BEGIN 断点索引续传。"
         log("[恢复] 用户恢复同一固件包，等待重新确认后手动刷机")
     }
 }

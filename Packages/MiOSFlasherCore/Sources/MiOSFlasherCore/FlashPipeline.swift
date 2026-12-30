@@ -45,6 +45,8 @@ public struct FlashPipelineTarget: Equatable, Sendable {
     public let isForced: Bool
     /// build81「不保留主题数据」勾选：纳入确认目标，体检合并确认把关。
     public let discardThemeData: Bool
+    /// build83 刷写传输：Wi-Fi（默认）或蓝牙（跳过热点，ip/port 不适用）。
+    public let transport: TftFlashTransport
 
     public init(serial: String,
                 ip: String,
@@ -54,7 +56,8 @@ public struct FlashPipelineTarget: Equatable, Sendable {
                 tftVersionRaw: Int,
                 firmwareVersionRaw: Int32 = FirmwareValidator.tft215FirmwareVersion,
                 isForced: Bool = false,
-                discardThemeData: Bool = false) {
+                discardThemeData: Bool = false,
+                transport: TftFlashTransport = .wifi) {
         self.serial = serial
         self.ip = ip
         self.port = port
@@ -64,6 +67,7 @@ public struct FlashPipelineTarget: Equatable, Sendable {
         self.firmwareVersionRaw = firmwareVersionRaw
         self.isForced = isForced
         self.discardThemeData = discardThemeData
+        self.transport = transport
     }
 
     /// 勾选「不保留主题数据」时的强警告；未勾选为 nil（默认保留）。
@@ -159,12 +163,19 @@ public enum FlashPipelinePolicy {
         guard VehicleModelCatalog.isSerial(target.serial) else {
             return "目标车辆 SN 无效，无法确认刷机"
         }
-        let host = target.ip.trimmingCharacters(in: .whitespaces)
-        guard HotspotAutoJoinPolicy.isValidIPv4(host) else {
-            return "目标车机 IP 无效，无法确认刷机"
+        if target.transport == .wifi {
+            let host = target.ip.trimmingCharacters(in: .whitespaces)
+            guard HotspotAutoJoinPolicy.isValidIPv4(host) else {
+                return "目标车机 IP 无效，无法确认刷机"
+            }
+            guard (1...65535).contains(target.port) else {
+                return "目标车机端口无效，无法确认刷机"
+            }
         }
-        guard (1...65535).contains(target.port) else {
-            return "目标车机端口无效，无法确认刷机"
+        // 蓝牙路径删主题数据不成立（需 Wi-Fi 16869）：勾选即阻止确认。
+        if let block = FlashTransportPolicy.discardThemeDataBlockReason(
+            transport: target.transport, discardThemeData: target.discardThemeData) {
+            return block
         }
         guard !target.firmwareLabel.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             return "缺少固件名称，无法确认刷机"
@@ -195,6 +206,8 @@ public enum FlashPipelinePolicy {
 
 /// Pure stage machine for the one-tap flash pipeline (Item 3).Network / BLE / UI side effects stay in the app lay…
 public struct FlashPipelineMachine: Equatable, Sendable {
+    /// 本轮流水线传输（启动时快照，中途切换选择不影响本轮）。
+    public private(set) var transport: TftFlashTransport = .wifi
     public private(set) var stage: FlashPipelineStage?
     public private(set) var completed: Set<FlashPipelineStage> = []
     public private(set) var failure: FlashPipelineFailure?
@@ -210,8 +223,9 @@ public struct FlashPipelineMachine: Equatable, Sendable {
     public var isConfirmed: Bool { confirmed }
 
     @discardableResult
-    public mutating func start() -> Bool {
+    public mutating func start(transport: TftFlashTransport = .wifi) -> Bool {
         guard !isActive else { return false }
+        self.transport = transport
         stage = .connect
         completed = []
         failure = nil
@@ -225,13 +239,21 @@ public struct FlashPipelineMachine: Equatable, Sendable {
     @discardableResult
     public mutating func advance(to next: FlashPipelineStage) -> Bool {
         guard isRunning, let current = stage else { return false }
-        guard next == FlashPipelinePolicy.nextStage(after: current) else { return false }
+        // 蓝牙传输跳过读 Wi-Fi 参数与加入热点两段：认证后直达校验固件。
+        // 其余跳段一律不允许，.flash 仍只能经 confirmFlash 进入。
+        let bluetoothSkip = transport == .bluetooth
+            && current == .authenticate && next == .validateFirmware
+        guard bluetoothSkip || next == FlashPipelinePolicy.nextStage(after: current) else { return false }
         guard next != .flash else { return false }
         if next == .confirm {
             confirmation = nil
             confirmed = false
         }
         for item in FlashPipelineStage.allCases where item.orderIndex < next.orderIndex {
+            // 跳过的热点两段不记为已完成，避免界面假报已连热点。
+            if transport == .bluetooth, item == .readWifi || item == .joinHotspot {
+                continue
+            }
             completed.insert(item)
         }
         stage = next

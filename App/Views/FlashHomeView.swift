@@ -130,6 +130,14 @@ struct DiscardThemeDataToggle: View {
                     .foregroundColor(Palette.red)
                     .fixedSize(horizontal: false, vertical: true)
             }
+            if model.effectiveFlashTransport == .bluetooth {
+                Text(model.flashDiscardThemeData
+                     ? "当前为蓝牙刷写：已勾选删主题数据会被阻止，删除需要 Wi-Fi。请切回 Wi-Fi，或取消勾选后蓝牙刷（保留主题数据）。"
+                     : "当前为蓝牙刷写：蓝牙无法删除主题数据；如需不保留主题数据，请切回 Wi-Fi 再勾选。")
+                    .font(.caption.weight(.semibold))
+                    .foregroundColor(Palette.red)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
         }
     }
 }
@@ -165,12 +173,43 @@ struct FlashPipelineCard: View {
         return "一键刷机"
     }
 
+    /// build83 传输选择：Wi-Fi 默认；蓝牙跳过热点（预览）。
+    /// 流水线/刷写进行中锁定，避免中途切换口径。
+    private var transportPicker: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Picker("刷写传输", selection: Binding(
+                get: { model.flashTransport },
+                set: { model.flashTransport = $0 })) {
+                ForEach(TftFlashTransport.allCases, id: \.self) { transport in
+                    Text(transport == .wifi ? "Wi-Fi（默认）" : "蓝牙（预览）")
+                        .tag(transport)
+                }
+            }
+            .pickerStyle(.segmented)
+            .disabled(model.pipelineActive || model.flashing)
+            .accessibilityLabel("刷写传输方式")
+            Text(model.flashTransport.detail)
+                .font(.caption2)
+                .foregroundColor(Palette.textSecondary)
+                .fixedSize(horizontal: false, vertical: true)
+            if model.flashTransport == .bluetooth, model.flashDiscardThemeData {
+                Text("已勾选「不保留主题数据」：蓝牙路径会被阻止，删除主题数据需要 Wi-Fi。")
+                    .font(.caption.weight(.semibold))
+                    .foregroundColor(Palette.red)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
     var body: some View {
         SectionCard(step: "一键",
                     icon: "bolt.horizontal.fill",
                     title: "一键刷机流水线",
-                    subtitle: "连接 → 配对 → 热点 → 校验 → 刷写 → 重启",
+                    subtitle: model.flashTransport == .bluetooth
+                        ? "连接 → 配对 → 校验 → 蓝牙刷写 → 重启（跳过热点）"
+                        : "连接 → 配对 → 热点 → 校验 → 刷写 → 重启",
                     tint: Palette.toneA) {
+            transportPicker
             AdaptiveActionRow {
                 AppButton(title: primaryTitle,
                           icon: "play.fill", tone: .accent, filled: true,
@@ -249,15 +288,20 @@ struct FlashPipelineCard: View {
     private var progressNodes: [(title: String, stages: [FlashPipelineStage])] {
         [("连接", [.connect]),
          ("配对", [.authenticate]),
-         ("热点", [.readWifi, .joinHotspot]),
+         (model.pipelineTransport == .bluetooth && model.pipelineActive ? "热点·跳过" : "热点",
+          [.readWifi, .joinHotspot]),
          ("校验", [.validateFirmware, .confirm]),
          ("刷写", [.flash]),
          ("重启", [.cooldown, .reconnectVerify])]
     }
 
-    private enum NodeState { case done, current, failed, pending }
+    private enum NodeState { case done, current, failed, pending, skipped }
 
     private func nodeState(_ stages: [FlashPipelineStage]) -> NodeState {
+        if model.pipelineTransport == .bluetooth, model.pipelineActive,
+           stages.contains(.readWifi) {
+            return .skipped
+        }
         if let failure = model.pipelineFailure, stages.contains(failure.stage) { return .failed }
         if model.pipelineFinished || stages.allSatisfy({ model.pipelineCompleted.contains($0) }) { return .done }
         if model.pipelineActive, let stage = model.pipelineStage, stages.contains(stage) { return .current }
@@ -268,7 +312,8 @@ struct FlashPipelineCard: View {
     /// 总进度：已完成阶段占比，刷写阶段内叠加实时刷写进度。
     private var overallProgress: Double {
         if model.pipelineFinished { return 1 }
-        let total = Double(FlashPipelineStage.allCases.count)
+        let total = Double(FlashPipelineStage.allCases.count
+                           - (model.pipelineTransport == .bluetooth ? 2 : 0))
         var done = Double(model.pipelineCompleted.count)
         if model.pipelineStage == .flash, model.pipelineConfirmed {
             done += max(0, min(1, model.flashProgress))
@@ -386,7 +431,7 @@ struct FlashPipelineCard: View {
         switch state {
         case .done, .current: return Palette.toneA
         case .failed: return Palette.red
-        case .pending: return Palette.surfaceInset
+        case .pending, .skipped: return Palette.surfaceInset
         }
     }
 
@@ -397,6 +442,8 @@ struct FlashPipelineCard: View {
             Image(systemName: "checkmark").font(.caption.weight(.bold)).foregroundColor(.white)
         case .failed:
             Image(systemName: "exclamationmark").font(.caption.weight(.bold)).foregroundColor(.white)
+        case .skipped:
+            Image(systemName: "minus").font(.caption.weight(.bold)).foregroundColor(Palette.muted)
         case .current, .pending:
             Text("\(index + 1)")
                 .font(.caption.weight(.bold))
@@ -456,7 +503,12 @@ struct FlashPipelineCard: View {
                     .font(.footnote.weight(.semibold))
                     .foregroundColor(Palette.amber)
                 KeyValueRow(key: "目标 SN", value: target.serial, copyable: true)
-                KeyValueRow(key: "车机 IP", value: "\(target.ip):\(target.port)")
+                KeyValueRow(key: "传输", value: target.transport == .bluetooth
+                            ? "蓝牙 IAP · TFT 板 0x23（跳过热点，预览）"
+                            : "Wi-Fi OTA")
+                if target.transport == .wifi {
+                    KeyValueRow(key: "车机 IP", value: "\(target.ip):\(target.port)")
+                }
                 KeyValueRow(key: "固件", value: "\(target.firmwareLabel) · 版本 \(target.firmwareVersion)")
                 KeyValueRow(key: "TFT 版本", value: "\(NinebotVersion.format(target.tftVersionRaw)) (0x\(AppModel.hex4(target.tftVersionRaw)))")
                 KeyValueRow(key: "分区", value: TftPartitionPolicy.displayLine(active: nil))
@@ -479,7 +531,9 @@ struct FlashPipelineCard: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 DiscardThemeDataToggle()
-                Text("确认后将通过 Wi-Fi OTA 刷写 \(target.serial) 的 TFT 固件（\(target.firmwareVersion)）；刷写期间请保持供电。")
+                Text(target.transport == .bluetooth
+                     ? "确认后将通过蓝牙刷写 \(target.serial) 的 TFT 固件（\(target.firmwareVersion)），跳过热点；蓝牙明显慢于 Wi-Fi，刷写期间请保持供电、靠近车辆、不锁屏。断连不会假报成功，重新连接后以断点续传。"
+                     : "确认后将通过 Wi-Fi OTA 刷写 \(target.serial) 的 TFT 固件（\(target.firmwareVersion)）；刷写期间请保持供电。")
                     .font(.caption)
                     .foregroundColor(Palette.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -1204,8 +1258,14 @@ struct WifiCard: View {
         SectionCard(step: "2",
                     icon: "wifi",
                     title: "车机 Wi-Fi 通道",
-                    subtitle: "TCP 16868 / 16869 · 读取参数、加入热点、测试连通",
+                    subtitle: model.flashTransport == .bluetooth
+                        ? "蓝牙刷写跳过热点；主题/删主题数据仍需 Wi-Fi"
+                        : "TCP 16868 / 16869 · 读取参数、加入热点、测试连通",
                     tint: Palette.toneA) {
+            if model.flashTransport == .bluetooth {
+                MessageBanner(tone: .info,
+                              message: "当前选择蓝牙刷 TFT：跳过热点，不需要加入车机 Wi-Fi。主题上传与「不保留主题数据」仍只能走 Wi-Fi。")
+            }
             AppButton(title: model.wifiBusy ? (model.hotspotManualPollingActive ? "等待手动连接..." : "读取中...") : "通过蓝牙读取车机 Wi-Fi 参数",
                       icon: "wifi", tone: .accent, filled: true,
                       disabled: !model.authenticated || model.wifiBusy || model.wifiConflictReason != nil) {
@@ -1473,7 +1533,9 @@ struct OtaCard: View {
         SectionCard(step: "3",
                     icon: "arrow.down.circle.fill",
                     title: "刷写 TFT 固件",
-                    subtitle: "Wi-Fi OTA · D2X5 包校验 + IAP BEGIN/WRITE/CRC/RESET · 128 B 分块 · 支持断点续传",
+                    subtitle: model.flashTransport == .bluetooth
+                        ? "蓝牙 IAP（板 0x23，预览）· D2X5 包校验 + BEGIN/WRITE/CRC/RESET · 128 B 分块 · 断点续传"
+                        : "Wi-Fi OTA · D2X5 包校验 + IAP BEGIN/WRITE/CRC/RESET · 128 B 分块 · 支持断点续传",
                     tint: Palette.toneA) {
             VStack(spacing: 8) {
                 ForEach(model.availableFirmwareChoices) { choice in
@@ -1640,7 +1702,9 @@ struct OtaCard: View {
                 AppButton(title: model.flashing ? "刷机中..." : (model.forceFlashActive ? "强制刷机（免责确认）" : "开始刷机"),
                           icon: "arrow.down.circle",
                           tone: .accent, filled: true,
-                          disabled: model.flashing || model.tftIP.isEmpty || model.busy || model.flashConflictReason != nil) {
+                          disabled: model.flashing || model.busy || model.flashConflictReason != nil
+                              || (model.flashTransport == .wifi && model.tftIP.isEmpty)
+                              || (model.flashTransport == .bluetooth && !model.authenticated)) {
                     model.requestPreFlashHealthCheck()
                 }
                 AppButton(title: "取消", icon: "stop.circle",
@@ -1656,7 +1720,9 @@ struct OtaCard: View {
                         .font(.footnote.weight(.semibold))
                         .foregroundColor(Palette.amber)
                     warningRow("低版本可升级、高版本可强制降级到目标固件版本，均需强警告二次确认；A/B 分区均可刷，车机自动写非激活分区")
-                    warningRow("刷写中保持仪表供电，切勿断电或远离热点")
+                    warningRow(model.flashTransport == .bluetooth
+                               ? "蓝牙刷写中保持仪表供电、靠近车辆、不锁屏；明显慢于 Wi-Fi，断连后重新连接以断点续传，不会假报成功"
+                               : "刷写中保持仪表供电，切勿断电或远离热点")
                     warningRow("完成后仪表自动重启并校验 A/B 分区（约 30–60 秒）")
                     warningRow("回滚请选择「原厂 2.5.15 回滚包」，流程完全一致")
                     warningRow("本版支持 mios-tft \(AppModel.firmwareReleaseLabel)：蓝牙音量守卫与 NTM1 音量接口 (EXT 136..139)、独立倒车寄存器 (EXT 198)、原始档位寄存器 (EXT 199，E/C/F/D/S 全档位)、天气预报寄存器 (EXT 280..284)、通话状态寄存器 (EXT 285..286)、动力电池电压/电流寄存器 (EXT 190/191/287..289)，向后兼容旧主题；大主题防碎片原子提交与 /data 残留自动回收，主题页可看 /data 容量并一键清理残留")

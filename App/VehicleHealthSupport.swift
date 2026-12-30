@@ -81,11 +81,26 @@ extension AppModel {
     }
 
     private func proceedPreFlashHealthCheck() {
+        let serial = identity?.serial ?? "未连接车辆"
+        if effectiveFlashTransport == .bluetooth {
+            // 蓝牙手动刷机：勾选删主题数据先阻止并说明需 Wi-Fi，
+            // 不进体检、不假装能删。
+            if let block = FlashTransportPolicy.discardThemeDataBlockReason(
+                transport: .bluetooth, discardThemeData: flashDiscardThemeData) {
+                flashFailed = true
+                flashStage = "状态: \(block)"
+                log("[ERR] \(block)")
+                return
+            }
+            requestVehicleHealthCheck(purpose: .firmwareFlash,
+                                      subject: "手动蓝牙刷机 → \(serial) · TFT 板 0x23（跳过热点）",
+                                      action: .manualFlash)
+            return
+        }
         let host = tftIP.trimmingCharacters(in: .whitespaces)
         let portText = tftPort.trimmingCharacters(in: .whitespaces)
         let port = portText.isEmpty ? "16868" : portText
         let target = host.isEmpty ? "未设置车机 IP" : "\(host):\(port)"
-        let serial = identity?.serial ?? "未连接车辆"
         requestVehicleHealthCheck(purpose: .firmwareFlash,
                                   subject: "手动刷机 → \(serial) · \(target)",
                                   action: .manualFlash)

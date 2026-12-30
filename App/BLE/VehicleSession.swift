@@ -75,6 +75,16 @@ final class VehicleSession: NSObject, CBCentralManagerDelegate, CBPeripheralDele
     }
 
     private var pending: PendingRequest?
+    /// build83 蓝牙刷 TFT 流模式：批量 WRITE 期间 ack 不是一问一答，
+    /// 解密后的 plain 帧直接投递给流处理器；与 pending 请求互斥。
+    private var streamToken: UUID?
+    private var streamHandler: (@Sendable ([UInt8]) -> Void)?
+    private var streamFailureHandler: (@Sendable (String) -> Void)?
+    private struct WriteDrainWaiter {
+        let id: UUID
+        let semaphore: DispatchSemaphore
+    }
+    private var writeDrainWaiters: [WriteDrainWaiter] = []
     private var writeCompletion: ((Error?) -> Void)?
     private var writeQueue: [GattWriteJob] = []
     private var activeWrite: GattWriteJob?
@@ -193,6 +203,10 @@ final class VehicleSession: NSObject, CBCentralManagerDelegate, CBPeripheralDele
         counter = 2
         highestReceived = -1
         writeCompletion = nil
+        streamToken = nil
+        streamHandler = nil
+        streamFailureHandler = nil
+        signalWriteDrainWaiters()
         writeQueue.removeAll()
         activeWrite = nil
         writeAwaitingReady = false
@@ -240,6 +254,98 @@ final class VehicleSession: NSObject, CBCentralManagerDelegate, CBPeripheralDele
     /// Remaining Encryption2 frame counters before the 16-bit counter space is exhausted (read-only).
     func encryptionCounterHeadroom() async -> Int {
         (try? await onQueue { 65536 - self.counter }) ?? 0
+    }
+
+    /// 同步版 headroom（蓝牙刷 TFT 的同步会话线程调用）。
+    func encryptionCounterHeadroomSync() -> Int {
+        queue.sync { 65536 - counter }
+    }
+
+    // MARK: - BLE TFT IAP stream (build83 preview)
+
+    /// 进入流模式：此后解密的 plain 帧投递给 handler，断连/写失败走
+    /// failure。流模式与一问一答 pending 请求互斥，认证后才能进入。
+    func beginTftBleStream(handler: @escaping @Sendable ([UInt8]) -> Void,
+                           failure: @escaping @Sendable (String) -> Void) throws -> UUID {
+        var result: Result<UUID, Error>!
+        queue.sync {
+            if streamToken != nil || pending != nil {
+                result = .failure(NinebotError.transport("蓝牙通道正忙，无法开始蓝牙刷写"))
+            } else if !isAuthenticated {
+                result = .failure(NinebotError.transport("请先完成蓝牙连接与认证，再用蓝牙刷 TFT"))
+            } else {
+                let token = UUID()
+                streamToken = token
+                streamHandler = handler
+                streamFailureHandler = failure
+                onLog?("[BLE-TFT] 进入蓝牙 IAP 流模式 (counter headroom=\(65536 - counter))")
+                result = .success(token)
+            }
+        }
+        return try result.get()
+    }
+
+    func endTftBleStream(token: UUID) {
+        queue.sync {
+            guard streamToken == token else { return }
+            streamToken = nil
+            streamHandler = nil
+            streamFailureHandler = nil
+            onLog?("[BLE-TFT] 退出蓝牙 IAP 流模式")
+        }
+    }
+
+    /// 流模式发送一帧 plain 帧（同步入队加密；GATT 写队列串行排空）。
+    /// WRITE 包不逐包打日志，避免 3 万余行日志淹没日志页与主线程。
+    func sendStreamFrame(_ plain: [UInt8]) throws {
+        var result: Result<Void, Error>!
+        queue.sync {
+            guard streamToken != nil else {
+                result = .failure(NinebotError.transport("蓝牙通道已断开，刷写中断"))
+                return
+            }
+            guard isAuthenticated else {
+                result = .failure(NinebotError.transport("车辆蓝牙认证已失效，刷写中断"))
+                return
+            }
+            do {
+                try sendEncryptedRequest(plain, logPayload: false)
+                result = .success(())
+            } catch {
+                result = .failure(error)
+            }
+        }
+        try result.get()
+    }
+
+    /// 等待 GATT 写队列排空（flush 语义）；超时返回 false 供调用方
+    /// 分片等待并检查取消/断连。
+    func waitForWritesDrained(timeout: TimeInterval) -> Bool {
+        let waiter = WriteDrainWaiter(id: UUID(), semaphore: DispatchSemaphore(value: 0))
+        queue.sync {
+            if activeWrite == nil && writeQueue.isEmpty {
+                waiter.semaphore.signal()
+            } else {
+                writeDrainWaiters.append(waiter)
+            }
+        }
+        if waiter.semaphore.wait(timeout: .now() + timeout) == .success {
+            return true
+        }
+        queue.sync { writeDrainWaiters.removeAll { $0.id == waiter.id } }
+        return false
+    }
+
+    private func signalWriteDrainWaiters() {
+        guard !writeDrainWaiters.isEmpty else { return }
+        let waiters = writeDrainWaiters
+        writeDrainWaiters = []
+        for waiter in waiters { waiter.semaphore.signal() }
+    }
+
+    private func signalWriteDrainWaitersIfDrained() {
+        guard activeWrite == nil, writeQueue.isEmpty else { return }
+        signalWriteDrainWaiters()
     }
 
     // MARK: - Connect
@@ -711,7 +817,7 @@ final class VehicleSession: NSObject, CBCentralManagerDelegate, CBPeripheralDele
                          send: @escaping @Sendable () throws -> Void) async throws -> [UInt8] {
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<[UInt8], Error>) in
             queue.async {
-                guard self.pending == nil else {
+                guard self.pending == nil, self.streamToken == nil else {
                     continuation.resume(throwing: NinebotError.transport("上一条 BLE 请求尚未结束"))
                     return
                 }
@@ -753,6 +859,12 @@ final class VehicleSession: NSObject, CBCentralManagerDelegate, CBPeripheralDele
     }
 
     private func failPending(_ error: Error) {
+        if let failure = streamFailureHandler {
+            streamToken = nil
+            streamHandler = nil
+            streamFailureHandler = nil
+            failure(error.localizedDescription)
+        }
         guard let request = pending else { return }
         pending = nil
         request.timeoutItem?.cancel()
@@ -772,10 +884,14 @@ final class VehicleSession: NSObject, CBCentralManagerDelegate, CBPeripheralDele
         try sendWire(try encryption.encryptInitial(plain))
     }
 
-    private func sendEncryptedRequest(_ plain: [UInt8]) throws {
+    private func sendEncryptedRequest(_ plain: [UInt8], logPayload: Bool = true) throws {
         guard let encryption = encryption else { throw NinebotError.transport("还没和车辆建立安全连接：请先在刷机页连接车辆并完成配对，再重试") }
         let counterValue = try nextCounter()
-        onLog?("[TX] counter=\(counterValue) plain=\(Hex.encode(plain))")
+        if logPayload {
+            onLog?("[TX] counter=\(counterValue) plain=\(Hex.encode(plain))")
+        } else if plain.count >= 7, plain[5] != NinebotFrame.IapCmd.write.rawValue {
+            onLog?("[TX-BLE-TFT] cmd=\(plain[5]) index=\(plain[6]) counter=\(counterValue)")
+        }
         try sendWire(try encryption.encryptFrame(counter: counterValue, plainFrame: plain))
     }
 
@@ -817,7 +933,10 @@ final class VehicleSession: NSObject, CBCentralManagerDelegate, CBPeripheralDele
     private func pumpWrites() {
         if writeAwaitingReady || writeAwaitingCompletion || writeStepScheduled { return }
         if activeWrite == nil {
-            guard !writeQueue.isEmpty else { return }
+            guard !writeQueue.isEmpty else {
+                signalWriteDrainWaitersIfDrained()
+                return
+            }
             activeWrite = writeQueue.removeFirst()
         }
         guard let job = activeWrite else { return }
@@ -877,6 +996,7 @@ final class VehicleSession: NSObject, CBCentralManagerDelegate, CBPeripheralDele
     }
 
     private func failWriteJob(_ error: Error) {
+        signalWriteDrainWaiters()
         writeQueue.removeAll()
         activeWrite = nil
         writeAwaitingReady = false
@@ -896,20 +1016,25 @@ final class VehicleSession: NSObject, CBCentralManagerDelegate, CBPeripheralDele
     }
 
     private func dispatch(_ wire: [UInt8]) {
-        guard let request = pending, let encryption = encryption else {
+        guard let encryption = encryption else {
+            onLog?("[WARN] 收到 BLE 通知但安全连接未建立，已丢弃 (len=\(wire.count))")
+            return
+        }
+        let request = pending
+        if request == nil && streamHandler == nil {
             onLog?("[WARN] 收到 BLE 通知但当前没有等待中的请求，已丢弃 (len=\(wire.count))")
             return
         }
         var plain: [UInt8]
         var frameCounter = -1
         do {
-            if request.initial {
+            if request?.initial == true {
                 plain = try encryption.decryptInitial(wire)
             } else {
                 let decoded = try encryption.decryptFrame(wire)
                 frameCounter = decoded.counter
                 if !decoded.valid {
-                    if request.failSafeAuth {
+                    if request?.failSafeAuth == true {
                         onLog?("[ERR] 帧 MAC 校验失败，按密钥过期处理 (len=\(wire.count))")
                         failPending(NinebotError.crypto("本机已存密钥已过期（MAC 不匹配）"))
                         return
@@ -933,6 +1058,12 @@ final class VehicleSession: NSObject, CBCentralManagerDelegate, CBPeripheralDele
             onLog?("[WARN] 忽略长度不一致的 BLE 通知帧 (len=\(plain.count))")
             return
         }
+        if let streamHandler {
+            // 流模式：不逐帧打日志，plain 帧交给蓝牙 IAP 会话按 ack 过滤。
+            streamHandler(plain)
+            return
+        }
+        guard let request else { return }
         if request.predicate(plain) {
             onLog?("[DBG] 命中应答 len=\(plain.count) src=\(plain[3]) cmd=\(plain[5]) status=\(plain[6]) counter=\(frameCounter)")
             completePending(plain)
