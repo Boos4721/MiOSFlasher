@@ -68,7 +68,7 @@ struct SimulatorPresetsPanel: View {
     var body: some View {
         SimulatorControlCard(title: "场景预设", icon: "bookmark.fill", tint: Palette.toneA) {
             VStack(alignment: .leading, spacing: 8) {
-                Text("点击预设立即应用当前场景（档位/车速/电量/天气/日夜/设置/音量等）；长按可用此预设播放演示、导出 JSON 或复制为自定义预设，自定义预设还可编辑全部字段、重命名/删除。内置预设不可编辑、重命名或删除。")
+                Text("点按应用，长按更多操作")
                     .font(.caption2)
                     .foregroundColor(Palette.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -92,7 +92,7 @@ struct SimulatorPresetsPanel: View {
                     }
                     .accessibilityIdentifier("simulator-preset-new-custom-full")
                 }
-                Text("两个入口：上面「＋ 新建自定义预设」把当前模拟器场景一键存成预设；「完整编辑新建」打开完整表单（车速/档位/电量/电压/时钟/READY/电源/灯光/天气/来电/页面/音乐音量/胎压/动画）逐项填写。自定义预设行点铅笔可随时编辑。")
+                Text("保存当前场景，或完整编辑新建")
                     .font(.caption2)
                     .foregroundColor(Palette.muted)
                     .fixedSize(horizontal: false, vertical: true)
@@ -163,7 +163,7 @@ struct SimulatorPresetsPanel: View {
             Text("还没有自定义预设")
                 .font(.caption.weight(.semibold))
                 .foregroundColor(Palette.text)
-            Text("点上面「＋ 新建自定义预设」把当前模拟器场景保存成自己的预设，或用「完整编辑新建」逐项填写全部字段。")
+            Text("暂无自定义预设")
                 .font(.caption2)
                 .foregroundColor(Palette.textSecondary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -406,7 +406,7 @@ struct SimulatorPresetNameDialog: View {
                         .foregroundColor(Palette.red)
                         .fixedSize(horizontal: false, vertical: true)
                 } else {
-                    Text("最多 \(SimulatorPreset.maxNameLength) 个字符；保存后可随时在预设列表中长按重命名或删除。")
+                    Text("最多 \(SimulatorPreset.maxNameLength) 个字符")
                         .font(.caption)
                         .foregroundColor(Palette.muted)
                         .fixedSize(horizontal: false, vertical: true)

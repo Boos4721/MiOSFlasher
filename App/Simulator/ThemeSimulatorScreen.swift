@@ -280,7 +280,7 @@ struct ThemeSimulatorScreen: View {
                 Image(systemName: "hand.draw.fill")
                     .font(.caption2.weight(.semibold))
                     .foregroundColor(Palette.toneB)
-                Text("画布手势：上下拖动 = 加速/刹车 · 左右滑动 = 移动底栏光标（松手打开）· 长按 = 双闪")
+                Text("上下拖动加速/刹车 · 左右滑动切页 · 长按双闪")
                     .font(.caption2.weight(.semibold))
                     .foregroundColor(Palette.textSecondary)
                     .lineLimit(2)
@@ -645,14 +645,14 @@ struct ThemeSimulatorScreen: View {
             .foregroundColor(selected ? Palette.onFill : Palette.textSecondary)
             .frame(maxWidth: .infinity, minHeight: 42)
             .background(
-                RoundedRectangle(cornerRadius: Layout.innerRadius, style: .continuous)
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
                     .fill(selected ? Palette.toneA : Palette.surfaceInset)
             )
             .overlay(
-                RoundedRectangle(cornerRadius: Layout.innerRadius, style: .continuous)
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
                     .stroke(selected ? Palette.toneA : Palette.border, lineWidth: 1)
             )
-            .contentShape(RoundedRectangle(cornerRadius: Layout.innerRadius, style: .continuous))
+            .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
         }
         .buttonStyle(PressableButtonStyle())
         .accessibilityLabel(entry.isHome ? "仪表/主页" : entry.title)
@@ -791,7 +791,7 @@ struct ThemeSimulatorScreen: View {
     private var controlsPane: some View {
         ScrollViewReader { proxy in
             ScrollView {
-                VStack(alignment: .leading, spacing: 10) {
+                VStack(alignment: .leading, spacing: 12) {
                     compareEntryCard
                     presetsPanel
                     powerCard.id("power")
@@ -804,7 +804,6 @@ struct ThemeSimulatorScreen: View {
                     tpmsCard.id("tpms")
                     notificationCard.id("notifications")
                     popupCard
-                    footerHint
                 }
                 .padding(.horizontal, Layout.screenPadding)
                 .padding(.top, 10)
@@ -884,11 +883,11 @@ struct ThemeSimulatorScreen: View {
     private var powerStatusText: String {
         switch state.powerState {
         case .on:
-            return "开机：点击「开机」重播 PROG_BOOT 开机动画（真实 2.80s 后自动交接驾驶舱）。"
+            return "已开机"
         case .off:
-            return "关机：黑屏待机，主题停止渲染；点击「开机」重新启动。"
+            return "已关机"
         case .standbyCharge:
-            return "待机充电：渲染 PROG_CHARGE 待机充电画面（主题不支持时显示占位提示）。"
+            return "待机充电中"
         }
     }
 
@@ -967,23 +966,23 @@ struct ThemeSimulatorScreen: View {
         case .navigation:
             navigationPageCard
         case .messages:
-            genericPageCard(title: "消息页", icon: "message.fill", detail: "消息页由主题的 PROG_MODAL_MSG 程序绘制（列表内容来自 EXT_MSG_COUNT/SEL 与 DYN_MSG_*）。")
+            genericPageCard(title: "消息页", icon: "message.fill", detail: "")
         case .trip:
-            genericPageCard(title: "行程页", icon: "map.fill", detail: "行程页由主题的 PROG_MODAL_TRIP 程序绘制。")
+            genericPageCard(title: "行程页", icon: "map.fill", detail: "")
         case .custom:
             let entry = state.activeDockEntry
             genericPageCard(title: entry?.title ?? "主题页面",
                             icon: entry?.systemImage ?? "square.grid.2x2.fill",
-                            detail: "该页面由主题程序 \(entry?.program.map(String.init) ?? "?") 绘制。")
+                            detail: "")
         }
     }
 
     private func genericPageCard(title: String, icon: String, detail: String) -> some View {
         SimulatorControlCard(title: title, icon: icon, tint: Palette.toneB) {
-            Text(detail)
+            if !detail.isEmpty { Text(detail)
                 .font(.caption2)
                 .foregroundColor(Palette.textSecondary)
-                .fixedSize(horizontal: false, vertical: true)
+                .fixedSize(horizontal: false, vertical: true) }
         }
     }
 
@@ -1006,7 +1005,7 @@ struct ThemeSimulatorScreen: View {
                 }
 
                 if !state.settings.hasRow {
-                    Text("该分类无设置项（设备信息由主题直接渲染）。")
+                    Text("该分类无设置项")
                         .font(.caption2)
                         .foregroundColor(Palette.muted)
                         .fixedSize(horizontal: false, vertical: true)
@@ -1068,11 +1067,11 @@ struct ThemeSimulatorScreen: View {
                         .padding(10)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .background(
-                            RoundedRectangle(cornerRadius: Layout.innerRadius, style: .continuous)
+                            RoundedRectangle(cornerRadius: 12, style: .continuous)
                                 .fill(Palette.surfaceInset)
                         )
                         .overlay(
-                            RoundedRectangle(cornerRadius: Layout.innerRadius, style: .continuous)
+                            RoundedRectangle(cornerRadius: 12, style: .continuous)
                                 .stroke(Palette.border, lineWidth: 1)
                         )
                     }
@@ -1172,10 +1171,6 @@ struct ThemeSimulatorScreen: View {
                        step: 1)
                     .tint(Palette.toneB)
                     .accessibilityLabel("音乐播放进度")
-                Text("播放时进度按真实时间推进；当前 ABI 无频谱/电平寄存器，不接入麦克风或本地音频电平。")
-                    .font(.caption2)
-                    .foregroundColor(Palette.muted)
-                    .fixedSize(horizontal: false, vertical: true)
             }
         }
     }
@@ -1202,7 +1197,7 @@ struct ThemeSimulatorScreen: View {
                     toggleCharging()
                 }
                 if state.charging {
-                    Text("剩余充电时间约 \(Int(ThemeSimulatorBridge.telemetry(for: state).chargeRemMin.rounded())) 分钟（EXT 估算模型）。")
+                    Text("剩余约 \(Int(ThemeSimulatorBridge.telemetry(for: state).chargeRemMin.rounded())) 分钟")
                         .font(.caption2)
                         .foregroundColor(Palette.muted)
                 }
@@ -1213,7 +1208,7 @@ struct ThemeSimulatorScreen: View {
     private var phonePageCard: some View {
         SimulatorControlCard(title: "电话页", icon: "phone.fill", tint: Palette.green) {
             VStack(alignment: .leading, spacing: 10) {
-                Text("通话状态（EXT285）")
+                Text("通话状态")
                     .font(.footnote.weight(.semibold))
                     .foregroundColor(Palette.text)
                 AdaptiveActionRow {
@@ -1238,7 +1233,7 @@ struct ThemeSimulatorScreen: View {
                 }
                 if state.callState == 2 {
                     HStack {
-                        Text("通话计时（EXT286）")
+                        Text("通话计时")
                             .font(.footnote.weight(.semibold))
                             .foregroundColor(Palette.text)
                         Spacer()
@@ -1250,26 +1245,15 @@ struct ThemeSimulatorScreen: View {
                         .tint(Palette.green)
                         .accessibilityLabel("电话页通话计时秒数")
                 }
-                Text("电话页由主题来电弹窗渲染（PROG_POPUP · SRC=6 · EXT285/286）。")
-                    .font(.caption2)
-                    .foregroundColor(Palette.muted)
-                    .fixedSize(horizontal: false, vertical: true)
             }
         }
     }
 
     private var navigationPageCard: some View {
         SimulatorControlCard(title: "导航页", icon: "location.north.fill", tint: Palette.toneA) {
-            VStack(alignment: .leading, spacing: 6) {
-                Text("导航投屏页由主题的 PROG_MODAL_NAVI 程序绘制。")
-                    .font(.caption2)
-                    .foregroundColor(Palette.textSecondary)
-                    .fixedSize(horizontal: false, vertical: true)
-                Text("模拟器保持零投屏覆盖占位（CAST 状态为空），不注入模拟地图图层。")
-                    .font(.caption2)
-                    .foregroundColor(Palette.muted)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
+            Text("导航页预览中")
+                .font(.caption2)
+                .foregroundColor(Palette.textSecondary)
         }
     }
 
@@ -1288,44 +1272,6 @@ struct ThemeSimulatorScreen: View {
                 Slider(value: bind(\.speedKmh), in: 0...120, step: 1)
                     .tint(Palette.toneA)
                     .accessibilityLabel("车速")
-                if state.gear == .p || state.gear == .h {
-                    Text("P 档 / H 档（坡道驻车）下车速固定为 0。")
-                        .font(.caption2)
-                        .foregroundColor(Palette.muted)
-                } else if state.gear == .r {
-                    Text("倒车状态（EXT198）下车速限制在 0–8 km/h。")
-                        .font(.caption2)
-                        .foregroundColor(Palette.muted)
-                } else if state.gear == .a {
-                    Text("A 档（NR_GEAR_ID=1）：助力推行，低速辅助功率。")
-                        .font(.caption2)
-                        .foregroundColor(Palette.muted)
-                } else if state.gear == .e {
-                    Text("E 档（NR_GEAR_ID=2）：Eco 经济，低功率输出。")
-                        .font(.caption2)
-                        .foregroundColor(Palette.muted)
-                } else if state.gear == .c {
-                    Text("C 档（滑行，NR_GEAR_ID=3、EXT_GEAR_RAW=1）：松电门无明显动能回收。新版主题靠 EXT199 显示 C，旧主题回退 D。")
-                        .font(.caption2)
-                        .foregroundColor(Palette.muted)
-                } else if state.gear == .d {
-                    Text("D 档（NR_GEAR_ID=3）：通勤，标准功率输出。")
-                        .font(.caption2)
-                        .foregroundColor(Palette.muted)
-                } else if state.gear == .f {
-                    Text("F 档（激烈，NR_GEAR_ID=4、EXT_GEAR_RAW=2）：高功率输出，带动能回收。新版主题靠 EXT199 显示 F，旧主题回退 S。")
-                        .font(.caption2)
-                        .foregroundColor(Palette.muted)
-                } else if state.gear == .s {
-                    Text("S 档（NR_GEAR_ID=4）：运动，高功率输出。")
-                        .font(.caption2)
-                        .foregroundColor(Palette.muted)
-                } else if state.gear == .x1 || state.gear == .x2 {
-                    Text("X1 / X2 为氮气档：X1 就绪，X2 触发 nitro_act。")
-                        .font(.caption2)
-                        .foregroundColor(Palette.muted)
-                }
-
                 Text("档位")
                     .font(.footnote.weight(.semibold))
                     .foregroundColor(Palette.text)
@@ -1340,10 +1286,6 @@ struct ThemeSimulatorScreen: View {
                         }
                     }
                 }
-                Text("C/F 为 MMAX2 等车型的滑行/激烈档，GEAR_ID 与 D/S 同值（3/4）；新版固件起靠 EXT_GEAR_RAW (199) 区分：E=0、C=1、F=2、D=3、S=4。E 与 S 是两个独立档位，没有 ES 档。")
-                    .font(.caption2)
-                    .foregroundColor(Palette.textSecondary)
-                    .fixedSize(horizontal: false, vertical: true)
 
                 HStack(spacing: 8) {
                     SimulatorChip(title: state.effectiveReady ? "READY：开" : "READY：关",
@@ -1352,7 +1294,7 @@ struct ThemeSimulatorScreen: View {
                                   color: Palette.green) {
                         state.readyOverride = !state.effectiveReady
                     }
-                    Text("READY（NR_READY）默认随档位：P/H 关、骑行档开；手动切换后保持到下次换档。未 READY 时车速与功率归零。")
+                    Text("未 READY 时车速与功率归零")
                         .font(.caption2)
                         .foregroundColor(Palette.textSecondary)
                         .fixedSize(horizontal: false, vertical: true)
@@ -1366,9 +1308,9 @@ struct ThemeSimulatorScreen: View {
                         toggleRegen()
                     }
                     Text(state.effectiveRegen
-                         ? String(format: "回收功率 %.2f kW（负功率，EXT287 负电流）",
+                         ? String(format: "回收 %.2f kW",
                                   ThemeSimulatorBridge.telemetry(for: state).powerW / 1000)
-                         : "开启后功率为负、EXT287 电流为负；C 档弱回收，F/S 强回收，低速自动衰减。")
+                         : "C 档弱回收，F/S 强回收")
                         .font(.caption2)
                         .foregroundColor(Palette.textSecondary)
                         .fixedSize(horizontal: false, vertical: true)
@@ -1439,21 +1381,12 @@ struct ThemeSimulatorScreen: View {
                     SimulatorChip(title: "远光", icon: "headlight.high.beam.fill", isOn: state.lightMode == .highBeam, color: Palette.toneB) {
                         setLightMode(.highBeam)
                     }
-                    SimulatorChip(title: "自动未亮", icon: "a.circle", isOn: state.lightMode == .autoUnlit, color: Palette.toneB) {
+                    SimulatorChip(title: "自动", icon: "a.circle", isOn: state.lightMode == .autoUnlit, color: Palette.toneB) {
                         setLightMode(.autoUnlit)
                     }
-                    SimulatorChip(title: "自动亮", icon: "a.circle.fill", isOn: state.lightMode == .auto, color: Palette.toneB) {
+                    SimulatorChip(title: "自动亮灯", icon: "a.circle.fill", isOn: state.lightMode == .auto, color: Palette.toneB) {
                         setLightMode(.auto)
                     }
-                }
-                Text("近光 EXT180=1、远光 EXT180=3、自动未亮 EXT180=2 且 NR_BEAM_ON=0（白天）、自动亮 EXT180=4 且 NR_BEAM_ON=1（夜间）；实际亮灯时 EXT181 同步为 1，日夜开关与灯光联动。")
-                    .font(.caption2)
-                    .foregroundColor(Palette.muted)
-                    .fixedSize(horizontal: false, vertical: true)
-                if state.hazard {
-                    Text("双闪优先于单侧转向灯（EXT136–138 音量 HUD 不受影响）。")
-                        .font(.caption2)
-                        .foregroundColor(Palette.muted)
                 }
             }
         }
@@ -1480,10 +1413,6 @@ struct ThemeSimulatorScreen: View {
                         Text(state.musicPlaying ? "正在播放" : "已暂停")
                             .font(.footnote.weight(.semibold))
                             .foregroundColor(Palette.text)
-                        Text("封面占位 · 曲目信息由主题内置文案渲染")
-                            .font(.caption2)
-                            .foregroundColor(Palette.textSecondary)
-                            .fixedSize(horizontal: false, vertical: true)
                     }
                     Spacer(minLength: 0)
                 }
@@ -1522,17 +1451,13 @@ struct ThemeSimulatorScreen: View {
                     .tint(Palette.toneB)
                     .accessibilityLabel("音量")
                 AdaptiveActionRow {
-                    AppButton(title: "音量 + HUD", icon: "speaker.wave.3.fill", tone: .secondary, compact: true, expand: true) {
+                    AppButton(title: "音量 +", icon: "speaker.wave.3.fill", tone: .secondary, compact: true, expand: true) {
                         triggerVolume(direction: 1)
                     }
-                    AppButton(title: "音量 - HUD", icon: "speaker.wave.1.fill", tone: .secondary, compact: true, expand: true) {
+                    AppButton(title: "音量 -", icon: "speaker.wave.1.fill", tone: .secondary, compact: true, expand: true) {
                         triggerVolume(direction: 0)
                     }
                 }
-                Text("触发 EXT137 计数递增，主题在仪表 / 音乐 / 设置页左上滑出音量 HUD。")
-                    .font(.caption2)
-                    .foregroundColor(Palette.muted)
-                    .fixedSize(horizontal: false, vertical: true)
             }
         }
     }
@@ -1541,7 +1466,7 @@ struct ThemeSimulatorScreen: View {
         SimulatorControlCard(title: "天气与日夜", icon: "cloud.sun.fill", tint: Palette.toneB) {
             VStack(alignment: .leading, spacing: 10) {
                 HStack {
-                    Text("天气类型（EXT280）")
+                    Text("天气")
                         .font(.footnote.weight(.semibold))
                         .foregroundColor(Palette.text)
                     Spacer()
@@ -1551,15 +1476,15 @@ struct ThemeSimulatorScreen: View {
                                 setWeatherType(index)
                             } label: {
                                 if state.weatherType == index {
-                                    Label("\(index) · \(ThemeSimulatorScreen.weatherNames[index])", systemImage: "checkmark")
+                                    Label(ThemeSimulatorScreen.weatherNames[index], systemImage: "checkmark")
                                 } else {
-                                    Text("\(index) · \(ThemeSimulatorScreen.weatherNames[index])")
+                                    Text(ThemeSimulatorScreen.weatherNames[index])
                                 }
                             }
                         }
                     } label: {
                         HStack(spacing: 4) {
-                            Text("\(state.weatherType) · \(ThemeSimulatorScreen.weatherNames[min(max(state.weatherType, 0), ThemeSimulatorScreen.weatherNames.count - 1)])")
+                            Text(ThemeSimulatorScreen.weatherNames[min(max(state.weatherType, 0), ThemeSimulatorScreen.weatherNames.count - 1)])
                                 .font(.caption.weight(.semibold))
                             Image(systemName: "chevron.down")
                                 .font(.caption2.weight(.semibold))
@@ -1574,7 +1499,7 @@ struct ThemeSimulatorScreen: View {
                 }
                 Toggle(isOn: dayModeBinding) {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("白天模式（EXT281）")
+                        Text("白天模式")
                             .font(.footnote.weight(.semibold))
                             .foregroundColor(Palette.text)
                         HStack(spacing: 6) {
@@ -1588,7 +1513,7 @@ struct ThemeSimulatorScreen: View {
                     }
                 }
                 .tint(Palette.toneB)
-                .accessibilityLabel("白天模式 EXT281，\(DayNightMode.paletteLabel(flag: state.weatherFlag))")
+                .accessibilityLabel("白天模式，\(DayNightMode.paletteLabel(flag: state.weatherFlag))")
             }
         }
     }
@@ -1596,10 +1521,6 @@ struct ThemeSimulatorScreen: View {
     private var notificationCard: some View {
         SimulatorControlCard(title: "通知与报警", icon: "bell.badge.fill", tint: Palette.red) {
             VStack(alignment: .leading, spacing: 8) {
-                Text("逐项开关固件通知：胎压走 EXT186 + 胎压值，ABS 走 EXT189 红色故障，故障码走 EXT187；全部同步进消息槽（EXT100-119）与顶部弹窗（EXT130-135 的 level/src）。电池/电机高温、保养无专用 ABI 位，按固件方式以故障消息 + 弹窗呈现。来电弹窗优先于报警弹窗。")
-                    .font(.caption2)
-                    .foregroundColor(Palette.textSecondary)
-                    .fixedSize(horizontal: false, vertical: true)
                 AdaptiveActionRow {
                     notificationChip(.tirePressure, icon: "gauge.with.dots.needle.33percent")
                     notificationChip(.batteryOverheat, icon: "thermometer.high")
@@ -1625,13 +1546,13 @@ struct ThemeSimulatorScreen: View {
                     }
                 }
                 if !state.activeNotifications.isEmpty {
-                    Text("已激活 \(state.activeNotifications.count) 项 · 弹窗显示最高等级一项；消息页按等级与优先级列出。")
+                    Text("已激活 \(state.activeNotifications.count) 项")
                         .font(.caption2)
                         .foregroundColor(Palette.muted)
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 Divider()
-                Text("模拟发送通知（选类型与等级，发送后进消息槽与顶部弹窗）")
+                Text("发送通知")
                     .font(.footnote.weight(.semibold))
                     .foregroundColor(Palette.text)
                 AdaptiveActionRow {
@@ -1673,7 +1594,7 @@ struct ThemeSimulatorScreen: View {
                     }
                 }
                 if let simulated = state.simulatedNotification {
-                    Text("已发送：\(simulated.type.title) · \(["通知", "警告", "严重"][simulated.level])级（弹窗同级优先于报警，来电最高）")
+                    Text("已发送：\(simulated.type.title) · \(["通知", "警告", "严重"][simulated.level])级")
                         .font(.caption2)
                         .foregroundColor(Palette.muted)
                         .fixedSize(horizontal: false, vertical: true)
@@ -1697,10 +1618,6 @@ struct ThemeSimulatorScreen: View {
     private var tpmsCard: some View {
         SimulatorControlCard(title: "胎压监测", icon: "gauge.with.dots.needle.50percent", tint: Palette.amber) {
             VStack(alignment: .leading, spacing: 8) {
-                Text("前后轮气压/温度滑杆直达胎压寄存器；低于 2.1 bar 偏低、低于 1.8 bar 自动胎压报警（EXT186）。关掉数据开关模拟无 TPMS 车型（寄存器为 0，主题隐藏胎压格）。")
-                    .font(.caption2)
-                    .foregroundColor(Palette.textSecondary)
-                    .fixedSize(horizontal: false, vertical: true)
                 Toggle(isOn: bind(\.tpmsHasData)) {
                     Text(state.tpmsHasData ? "有胎压数据" : "无数据（无 TPMS）")
                         .font(.footnote.weight(.semibold))
@@ -1760,7 +1677,7 @@ struct ThemeSimulatorScreen: View {
 
     private var tpmsStatusText: String {
         let lowest = min(state.frontTirePressureBar, state.rearTirePressureBar)
-        if lowest < 1.8 { return "低压报警：最低 \(String(format: "%.1f", lowest)) bar（EXT186 已置位）" }
+        if lowest < 1.8 { return "低压报警：最低 \(String(format: "%.1f", lowest)) bar" }
         if lowest < 2.1 { return "气压偏低：最低 \(String(format: "%.1f", lowest)) bar" }
         return "气压正常"
     }
@@ -1794,17 +1711,14 @@ struct ThemeSimulatorScreen: View {
             VStack(alignment: .leading, spacing: 8) {
                 Toggle(isOn: naviPageBinding) {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("导航模式（PROG_MODAL_NAVI）")
+                        Text("导航模式")
                             .font(.footnote.weight(.semibold))
                             .foregroundColor(Palette.text)
-                        Text("叠加导航弹窗，检验遮罩与返回逻辑。")
-                            .font(.caption2)
-                            .foregroundColor(Palette.textSecondary)
                     }
                 }
                 .tint(Palette.toneA)
                 .accessibilityLabel("导航模式")
-                Text("通话状态（EXT285）")
+                Text("通话状态")
                     .font(.footnote.weight(.semibold))
                     .foregroundColor(Palette.text)
                 AdaptiveActionRow {
@@ -1829,7 +1743,7 @@ struct ThemeSimulatorScreen: View {
                 }
                 if state.callState == 2 {
                     HStack {
-                        Text("通话计时（EXT286）")
+                        Text("通话计时")
                             .font(.footnote.weight(.semibold))
                             .foregroundColor(Palette.text)
                         Spacer()
@@ -1847,32 +1761,16 @@ struct ThemeSimulatorScreen: View {
                               color: Palette.green) {
                     toggleIncomingCall()
                 }
-                Text("来电弹窗仅在主题声明 FLAG_HAS_POPUP 且包含 POPUP 程序时显示。")
-                    .font(.caption2)
-                    .foregroundColor(Palette.muted)
-                    .fixedSize(horizontal: false, vertical: true)
             }
         }
     }
 
-    private var footerHint: some View {
-        Text("854 × 480 画布按比例缩放 · 离线 WKWebView 运行 NTM 字节码 VM · 不会连接车辆或网络")
-            .font(.caption2)
-            .foregroundColor(Palette.muted)
-            .multilineTextAlignment(.center)
-            .frame(maxWidth: .infinity)
-            .fixedSize(horizontal: false, vertical: true)
-    }
 
     // MARK: Input injection (W4)
 
     private var inputInjectionCard: some View {
-        SimulatorControlCard(title: "输入注入（车把按键）", icon: "button.programmable", tint: Palette.toneB) {
+        SimulatorControlCard(title: "车把按键", icon: "button.programmable", tint: Palette.toneB) {
             VStack(alignment: .leading, spacing: 8) {
-                Text("向主题 VM 注入真实按键事件：滚轮上/下、确认、返回。主题载入后滚轮上下移动底栏光标（循环），确认打开所选页面，返回回到仪表；画布左右滑动复用同一路径（滑动移动光标、松手确认）。设置页滚轮移行/确认编辑，响铃时滚轮下接听/上拒接，通话中确认挂断。")
-                    .font(.caption2)
-                    .foregroundColor(Palette.textSecondary)
-                    .fixedSize(horizontal: false, vertical: true)
                 AdaptiveActionRow {
                     inputButton(.wheelUp)
                     inputButton(.wheelDown)
@@ -2613,7 +2511,7 @@ struct ThemeSimulatorScreen: View {
                             }
                         }
                     } else {
-                        Text("选择主题 B，与当前主题 \(request.themeName) 左右分屏对比；两侧共享同一模拟状态。")
+                        Text("与 \(request.themeName) 分屏对比")
                             .font(.caption2)
                             .foregroundColor(Palette.textSecondary)
                             .fixedSize(horizontal: false, vertical: true)
@@ -2836,16 +2734,18 @@ struct SimulatorControlCard<Content: View>: View {
             }
             content()
         }
-        .padding(12)
+        .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(
-            RoundedRectangle(cornerRadius: Layout.innerRadius + 2, style: .continuous)
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
                 .fill(Palette.surface)
         )
         .overlay(
-            RoundedRectangle(cornerRadius: Layout.innerRadius + 2, style: .continuous)
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
                 .stroke(Palette.border, lineWidth: 1)
         )
+        .shadow(color: Palette.cardShadow, radius: 6, x: 0, y: 2)
+        .animation(.easeInOut(duration: 0.25), value: title)
     }
 }
 
@@ -2873,16 +2773,17 @@ struct SimulatorChip: View {
             .padding(.vertical, 8)
             .frame(maxWidth: .infinity, minHeight: 36)
             .background(
-                RoundedRectangle(cornerRadius: Layout.innerRadius, style: .continuous)
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
                     .fill(isOn ? color : Palette.surfaceInset)
             )
             .overlay(
-                RoundedRectangle(cornerRadius: Layout.innerRadius, style: .continuous)
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
                     .stroke(isOn ? color : Palette.border, lineWidth: 1)
             )
-            .contentShape(RoundedRectangle(cornerRadius: Layout.innerRadius, style: .continuous))
+            .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
         }
         .buttonStyle(PressableButtonStyle())
+        .animation(.easeInOut(duration: 0.2), value: isOn)
         .accessibilityLabel(title)
         .accessibilityAddTraits(isOn ? .isSelected : [])
     }

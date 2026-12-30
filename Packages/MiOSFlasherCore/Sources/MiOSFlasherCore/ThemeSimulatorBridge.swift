@@ -65,8 +65,8 @@ public enum ThemeSimulatorLightMode: String, CaseIterable, Identifiable, Codable
         case .off: return "关"
         case .lowBeam: return "近光"
         case .highBeam: return "远光"
-        case .auto: return "自动亮"
-        case .autoUnlit: return "自动未亮"
+        case .auto: return "自动亮灯"
+        case .autoUnlit: return "自动"
         }
     }
     /// NR_BEAM_ON：实际亮灯为 1；自动未亮为 0。
