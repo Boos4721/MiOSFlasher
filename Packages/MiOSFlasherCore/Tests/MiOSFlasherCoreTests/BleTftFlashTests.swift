@@ -266,11 +266,11 @@ final class BleTftFlashTests: XCTestCase {
     }
 
     func testCounterBudgetMath() {
-        // 内置固件量级 4,165,157 B -> 32,540 包；逐包应答最坏约 65,336。
+        // 内置固件量级 4,165,157 B -> 32,541 包；逐包应答最坏约 65,338。
         let worst = BleCounterBudget.preflightWorstCase(
             firmwareBytes: 4_165_157, headroom: 65_500)
-        XCTAssertEqual(worst.remainingPackets, 32_540)
-        XCTAssertEqual(worst.expectedAcks, 32_540)
+        XCTAssertEqual(worst.remainingPackets, 32_541)
+        XCTAssertEqual(worst.expectedAcks, 32_541)
         XCTAssertTrue(worst.isSufficient)
         XCTAssertFalse(BleCounterBudget.preflightWorstCase(
             firmwareBytes: 4_165_157, headroom: 60_000).isSufficient,
@@ -284,7 +284,7 @@ final class BleTftFlashTests: XCTestCase {
         let resumed = BleCounterBudget.estimate(
             firmwareBytes: 4_165_157, resumeIndex: 32_000,
             responsePackCount: 1, headroom: 2_000)
-        XCTAssertEqual(resumed.remainingPackets, 539)
+        XCTAssertEqual(resumed.remainingPackets, 540)
         XCTAssertTrue(resumed.isSufficient)
     }
 
