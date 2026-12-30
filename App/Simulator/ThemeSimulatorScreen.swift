@@ -2744,7 +2744,7 @@ struct SimulatorControlCard<Content: View>: View {
             RoundedRectangle(cornerRadius: 16, style: .continuous)
                 .stroke(Palette.border, lineWidth: 1)
         )
-        .shadow(color: Palette.cardShadow, radius: 6, x: 0, y: 2)
+        .shadow(color: Palette.cardShadow, radius: Motion.isLegacyOS ? 2 : 6, x: 0, y: Motion.isLegacyOS ? 1 : 2)
         .animation(.easeInOut(duration: 0.25), value: title)
     }
 }

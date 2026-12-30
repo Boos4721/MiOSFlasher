@@ -65,8 +65,44 @@ struct SimulatorPresetsPanel: View {
     /// build66：复制为自定义预设（内置/自定义都可复制）。
     var onDuplicate: ((SimulatorPreset) -> Void)? = nil
 
+    /// 预设区默认折叠，点标题行展开；iOS 17 以下展开只淡入（Motion.expand），
+    /// 避免长列表高度变化叠阴影残影，iOS 17+ 保持 spring。
+    @State private var isExpanded = false
+
     var body: some View {
-        SimulatorControlCard(title: "场景预设", icon: "bookmark.fill", tint: Palette.toneA) {
+        VStack(alignment: .leading, spacing: 10) {
+            Button {
+                withAnimation(Motion.expand) { isExpanded.toggle() }
+            } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: "bookmark.fill")
+                        .font(.caption.weight(.semibold))
+                        .foregroundColor(Palette.toneA)
+                    Text("场景预设")
+                        .font(.footnote.weight(.semibold))
+                        .foregroundColor(Palette.text)
+                    Text("\(presets.count)")
+                        .font(.system(size: 10, weight: .bold))
+                        .foregroundColor(Palette.textSecondary)
+                        .padding(.horizontal, 5)
+                        .padding(.vertical, 1)
+                        .background(Capsule().fill(Palette.surfaceInset))
+                    Spacer(minLength: 0)
+                    Text(isExpanded ? "收起" : "展开")
+                        .font(.caption2)
+                        .foregroundColor(Palette.textSecondary)
+                    Image(systemName: "chevron.down")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundColor(Palette.textSecondary)
+                        .rotationEffect(.degrees(isExpanded ? 180 : 0))
+                }
+                .frame(minHeight: 28)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(PressableButtonStyle())
+            .accessibilityLabel(isExpanded ? "收起场景预设" : "展开场景预设，共 \(presets.count) 个")
+            .accessibilityIdentifier("simulator-presets-toggle")
+            if isExpanded {
             VStack(alignment: .leading, spacing: 8) {
                 Text("点按应用，长按更多操作")
                     .font(.caption2)
@@ -127,7 +163,26 @@ struct SimulatorPresetsPanel: View {
                         .accessibilityIdentifier("simulator-preset-feedback")
                 }
             }
+            .transition(.opacity)
+            }
+            if !isExpanded, let feedback = feedback {
+                MessageBanner(tone: feedbackIsError ? .error : .success, message: feedback)
+                    .accessibilityIdentifier("simulator-preset-feedback")
+            }
         }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .fill(Palette.surface)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .stroke(Palette.border, lineWidth: 1)
+        )
+        // iOS 17 以下阴影降级防长滑残影，17+ 保持原样。
+        .shadow(color: Palette.cardShadow,
+                radius: Motion.isLegacyOS ? 2 : 6, x: 0, y: Motion.isLegacyOS ? 1 : 2)
         .accessibilityIdentifier("simulator-presets-card")
     }
 
@@ -430,7 +485,7 @@ struct SimulatorPresetNameDialog: View {
             .background(
                 RoundedRectangle(cornerRadius: Layout.cardRadius, style: .continuous)
                     .fill(Palette.surface)
-                    .shadow(color: Palette.cardShadow, radius: 24, x: 0, y: 10)
+                    .shadow(color: Palette.cardShadow, radius: Motion.isLegacyOS ? 4 : 24, x: 0, y: Motion.isLegacyOS ? 2 : 10)
             )
             .overlay(RoundedRectangle(cornerRadius: Layout.cardRadius, style: .continuous).stroke(Palette.border, lineWidth: 1))
             .padding(.horizontal, 24)
