@@ -350,6 +350,18 @@ struct StatusHeaderView: View {
         }
     }
 
+    private func registerVersionTap() {
+        let now = Date()
+        if now > versionTapDeadline { versionTapCount = 0 }
+        versionTapDeadline = now.addingTimeInterval(3)
+        versionTapCount += 1
+        if versionTapCount >= 7 {
+            versionTapCount = 0
+            Haptics.light()
+            model.showHiddenDisFlash = true
+        }
+    }
+
     private func toggleExpanded() {
         Haptics.selection()
         autoExpandGeneration += 1
@@ -425,6 +437,8 @@ struct StatusHeaderView: View {
                                 color: model.tftIP.isEmpty ? Palette.textSecondary : Palette.green)
                     StatusBadge(text: "v\(AppModel.appVersion) · \(model.buildLabel)",
                                 icon: "app.badge", color: Palette.textSecondary)
+                        .contentShape(Rectangle())
+                        .highPriorityGesture(TapGesture().onEnded { registerVersionTap() })
                     Text("MIOS Flasher · by Boos4721")
                         .font(.caption2)
                         .foregroundColor(Palette.muted)
@@ -563,18 +577,12 @@ struct StatusHeaderView: View {
                     .lineLimit(1)
                     .fixedSize(horizontal: true, vertical: false)
                     .layoutPriority(1)
+                    .padding(.vertical, 6)
+                    .padding(.horizontal, 4)
                     .contentShape(Rectangle())
-                    .onTapGesture {
-                        let now = Date()
-                        if now > versionTapDeadline { versionTapCount = 0 }
-                        versionTapDeadline = now.addingTimeInterval(3)
-                        versionTapCount += 1
-                        if versionTapCount >= 7 {
-                            versionTapCount = 0
-                            Haptics.light()
-                            model.showHiddenDisFlash = true
-                        }
-                    }
+                    // 版本号位于展开按钮内：必须用 highPriorityGesture，
+                    // 否则点按被外层 Button(toggleExpanded) 吃掉，隐藏入口失效。
+                    .highPriorityGesture(TapGesture().onEnded { registerVersionTap() })
             }
             .font(.caption2)
             .foregroundColor(Palette.muted)
