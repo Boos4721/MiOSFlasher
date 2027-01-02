@@ -1826,9 +1826,11 @@ final class AppModel: ObservableObject {
                     return
                 }
             }
-            // build81「不保留主题数据」：全部校验/门槛/确认通过后、OTA 传输前最后一步删除。
+            // build81「不保留主题数据」：全部校验/门槛/确认通过后、OTA 传输前删除。
             // 此时热点已加入、16869 可达，删除可逐个复查；任一没删掉就中止刷机，
             // 不让用户以为已清干净。未勾选则完全不碰主题数据（默认保留）。
+            // 顺序：先删主题、再做 /data 清理+空间复查（见下），避免删主题
+            // 本可腾够空间却被空间预检误拦。
             if discardThemeData {
                 self.flashStage = "状态: 不保留主题数据：正在删除 /data/mios 下 .ntm 并复查..."
                 let wipeOutcome = await Task.detached(priority: .userInitiated) {
@@ -1842,6 +1844,43 @@ final class AppModel: ObservableObject {
                 self.flashDiscardThemeData = false
                 if token.isCancelled {
                     self.finishFlashFailure("已取消刷机；主题数据已按勾选删除且不可恢复，需重新上传")
+                    return
+                }
+            }
+            // status=3 修复：Wi-Fi 刷写在全部校验/确认后、OTA BEGIN 前自动
+            // FS_STAT cleanOrphans 清理 /data 残留并核空间；清理后剩余小于
+            // 固件包就拦截不发 BEGIN。勾了「不保留主题数据」时上面已先删
+            // 主题，这里是删后复查。旧固件不支持 FS_STAT 时空间未知、警告
+            // 继续（缺数据不等于零）；清理通道失败拦截并引导，不假报。
+            // 蓝牙走不了 16869：明确说明跳过预检，不假装查过。
+            if transport == .bluetooth {
+                self.log("[WARN] [空间预检] \(FlashDataPreflight.bluetoothSkipSummary)")
+                self.flashStage = "状态: \(FlashDataPreflight.bluetoothSkipSummary)"
+            } else {
+                self.flashStage = "状态: 刷写前清理 /data 残留并核剩余空间..."
+                let preflight = await Task.detached(priority: .userInitiated) {
+                    self.preflightDataSpaceBeforeFlash(
+                        host: host, firmwareBytes: validated.data.count,
+                        discardThemeDataApplied: discardThemeData)
+                }.value
+                if let stat = preflight.stat {
+                    self.dataStat = stat
+                    self.dataStatUnsupported = false
+                }
+                switch preflight.outcome {
+                case .blocked(let message):
+                    self.finishFlashFailure(message)
+                    return
+                case .proceed(let summary):
+                    self.flashStage = "状态: \(summary)"
+                case .proceedUnknown(let summary):
+                    self.dataStatUnsupported = true
+                    self.flashStage = "状态: \(summary)"
+                }
+                if token.isCancelled {
+                    self.finishFlashFailure(discardThemeData
+                        ? "已取消刷机，未发送 BEGIN；主题数据已按勾选删除且不可恢复，需重新上传"
+                        : "已取消刷机，未发送 BEGIN，车机未被改动")
                     return
                 }
             }
@@ -1920,7 +1959,10 @@ final class AppModel: ObservableObject {
         }
     }
 
-    private func finishFlashFailure(_ message: String) {
+    private func finishFlashFailure(_ rawMessage: String) {
+        // status=3/4/5 类失败统一补具体下一步（保持通电、清 /data 残留、
+        // 删旧主题后重刷支持断点续传、勿反复断电轮刷），不只报错误码。
+        let message = FlashFailureGuidance.augment(rawMessage)
         flashing = false
         flashToken = nil
         endOperation(.flashing)

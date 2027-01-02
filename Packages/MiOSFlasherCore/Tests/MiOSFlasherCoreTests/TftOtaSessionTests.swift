@@ -21,6 +21,7 @@ final class FakeTftLink: OtaLink {
     private var didScheduledRollback = false
     var alternateRetransmit = false
     var alwaysRetransmit = false
+    var retransmitStatus: UInt8 = 5
     var writeDelay: TimeInterval = 0
     var withholdReplies = false
     var rejectStatusOnce: UInt8?
@@ -72,11 +73,11 @@ final class FakeTftLink: OtaLink {
                 return
             }
             if alwaysRetransmit {
-                reply(cmd: NinebotFrame.IapCmd.ack.rawValue, index: 5, payload: LE.u32(max(-1, acked - 1)))
+                reply(cmd: NinebotFrame.IapCmd.ack.rawValue, index: retransmitStatus, payload: LE.u32(max(-1, acked - 1)))
                 return
             }
             if alternateRetransmit && writeAttempts % 2 == 1 {
-                reply(cmd: NinebotFrame.IapCmd.ack.rawValue, index: 5, payload: LE.u32(max(-1, acked - 1)))
+                reply(cmd: NinebotFrame.IapCmd.ack.rawValue, index: retransmitStatus, payload: LE.u32(max(-1, acked - 1)))
                 return
             }
             if let status = rejectStatusOnce, acked >= 3 {
@@ -247,6 +248,73 @@ final class TftOtaSessionTests: XCTestCase {
         try session.run(stage: { stages.append($0) }, progress: { _ in })
         XCTAssertTrue(link.resetSeen)
         XCTAssertTrue(stages.contains { $0.contains("status=3") }, stages.joined(separator: " | "))
+    }
+
+    /// status=3/4/5 都走回退重传（acked 包号回退后重发），最终刷完，
+    /// 不整包中止、不误发 CRC/RESET 提前结束。
+    func testWriteStatus345AllRecoverByRollbackRetry() throws {
+        for status: UInt8 in [3, 4, 5] {
+            let link = FakeTftLink()
+            link.rejectStatusOnce = status
+            let firmware = smallFirmware(2_000)
+            let session = TftOtaSession(link: link, firmware: firmware, packageInfo: makeInfo(firmware))
+            var stages = [String]()
+            try session.run(stage: { stages.append($0) }, progress: { _ in })
+            XCTAssertTrue(link.resetSeen, "status=\(status) 回退重传后应刷完")
+            XCTAssertTrue(stages.contains { $0.contains("status=\(status)") },
+                          "status=\(status): " + stages.joined(separator: " | "))
+            let totalPackets = (firmware.count + 127) / 128
+            XCTAssertEqual(link.writePackets.count, totalPackets, "status=\(status) 每包最终都应确认")
+        }
+    }
+
+    /// 连续上限（status=3 一直拒绝）：失败文案含包号/百分比/下一步。
+    func testConsecutiveStatus3CapMessageHasPacketPercentAndNextSteps() throws {
+        let link = FakeTftLink()
+        link.alwaysRetransmit = true
+        link.retransmitStatus = 3
+        let firmware = smallFirmware(4_000)
+        let limits = TftOtaSession.Limits(maxConsecutiveRetransmits: 3,
+                                          maxTotalRetransmits: 50,
+                                          maxTotalDuration: 60)
+        let session = TftOtaSession(link: link, firmware: firmware,
+                                    packageInfo: makeInfo(firmware), limits: limits)
+        XCTAssertThrowsError(try session.run(stage: { _ in }, progress: { _ in })) { error in
+            let message = error.localizedDescription
+            XCTAssertTrue(message.contains("连续请求重传超过上限"), message)
+            XCTAssertTrue(message.contains("status=3"), message)
+            XCTAssertTrue(message.contains("packet="), message)
+            XCTAssertTrue(message.contains("%"), message)
+            XCTAssertTrue(message.contains("保持车辆通电"), message)
+            XCTAssertTrue(message.contains("清理 /data 残留"), message)
+            XCTAssertTrue(message.contains("断点续传"), message)
+            XCTAssertTrue(message.contains("不要反复断电重刷"), message)
+        }
+        XCTAssertFalse(link.resetSeen)
+    }
+
+    /// 累计上限（status=4 间歇拒绝、成功包清零连续计数）：同样含
+    /// 包号/百分比/下一步，且不发 RESET。
+    func testTotalStatus4CapMessageHasPacketPercentAndNextSteps() throws {
+        let link = FakeTftLink()
+        link.alternateRetransmit = true
+        link.retransmitStatus = 4
+        let firmware = smallFirmware(4_000)
+        let limits = TftOtaSession.Limits(maxConsecutiveRetransmits: 10,
+                                          maxTotalRetransmits: 4,
+                                          maxTotalDuration: 60)
+        let session = TftOtaSession(link: link, firmware: firmware,
+                                    packageInfo: makeInfo(firmware), limits: limits)
+        XCTAssertThrowsError(try session.run(stage: { _ in }, progress: { _ in })) { error in
+            let message = error.localizedDescription
+            XCTAssertTrue(message.contains("重传次数超过上限"), message)
+            XCTAssertTrue(message.contains("status=4"), message)
+            XCTAssertTrue(message.contains("packet="), message)
+            XCTAssertTrue(message.contains("%"), message)
+            XCTAssertTrue(message.contains("下一步"), message)
+            XCTAssertTrue(message.contains("断点续传"), message)
+        }
+        XCTAssertFalse(link.resetSeen)
     }
 
     /// 非 ack 帧（write 回声，index=包序）不得被误认成状态拒绝。

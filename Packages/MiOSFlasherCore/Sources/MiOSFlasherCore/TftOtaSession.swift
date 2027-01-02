@@ -181,11 +181,12 @@ public final class TftOtaSession {
                 }
                 if ack.index == 5 || ack.index == 3 || ack.index == 4 {
                     totalRetransmits += 1
+                    let failPercent = packetIndex * 100 / Swift.max(1, totalPackets)
                     if totalRetransmits > limits.maxTotalRetransmits {
-                        throw NinebotError.rejected("车机请求重传次数超过上限（\(limits.maxTotalRetransmits) 次），已中止刷机；请保持供电，稍后重新开始（支持断点续传）")
+                        throw NinebotError.rejected("车机请求重传次数超过上限（累计 \(limits.maxTotalRetransmits) 次，status=\(ack.index)，packet=\(packetIndex)/\(totalPackets)，约 \(failPercent)%），已中止刷机，未发送 CRC/RESET。" + FlashFailureGuidance.status3NextSteps)
                     }
                     if retryCount >= limits.maxConsecutiveRetransmits {
-                        throw NinebotError.rejected("车机连续请求重传超过上限（\(limits.maxConsecutiveRetransmits) 次），已中止刷机；请检查\(transportLabel)与仪表状态后重试")
+                        throw NinebotError.rejected("车机连续请求重传超过上限（连续 \(limits.maxConsecutiveRetransmits) 次，status=\(ack.index)，packet=\(packetIndex)/\(totalPackets)，约 \(failPercent)%），已中止刷机，未发送 CRC/RESET。" + FlashFailureGuidance.status3NextSteps)
                     }
                     retryCount += 1
                     // status=5 包序不连续；3/4 为车机写入失败/未就绪（issue #5：新版固件在 packet=31615 被 status=3 拒绝后整包中止）。
@@ -212,7 +213,9 @@ public final class TftOtaSession {
                     continue
                 }
                 if ack.index != 0 {
-                    throw NinebotError.rejected("TFT \(transportLabel) WRITE 被拒绝, status=\(ack.index) (packet=\(packetIndex))" + NinebotFrame.statusHint(ack.index))
+                    let failPercent = packetIndex * 100 / Swift.max(1, totalPackets)
+                    throw NinebotError.rejected(FlashFailureGuidance.augment(
+                        "TFT \(transportLabel) WRITE 被拒绝, status=\(ack.index) (packet=\(packetIndex)/\(totalPackets)，约 \(failPercent)%)" + NinebotFrame.statusHint(ack.index)))
                 }
                 retryCount = 0
                 retransmitting = false
@@ -307,6 +310,7 @@ public final class TftOtaSession {
             // status=11：设备拒绝进入 OTA 模式，立即停，不继续发送任何数据。
             throw NinebotError.rejected("\(stage) 被车机拒绝, status=11" + NinebotFrame.statusHint(11) + "。已立即停止，未继续发送；保持静止通电、确认版本后重试")
         }
-        throw NinebotError.rejected("\(stage) 被车机拒绝, status=\(frame.index)" + NinebotFrame.statusHint(frame.index))
+        throw NinebotError.rejected(FlashFailureGuidance.augment(
+            "\(stage) 被车机拒绝, status=\(frame.index)" + NinebotFrame.statusHint(frame.index)))
     }
 }

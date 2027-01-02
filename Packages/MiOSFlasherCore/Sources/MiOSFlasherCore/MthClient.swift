@@ -77,6 +77,15 @@ public final class MthClient {
         public var usedFraction: Double {
             totalBytes > 0 ? min(1, max(0, Double(usedBytes) / Double(totalBytes))) : 0
         }
+        public init(totalBytes: Int, freeBytes: Int, usedBytes: Int, miosBytes: Int,
+                    orphanBytes: Int, blockSize: Int, miosFiles: Int, orphanFiles: Int,
+                    reclaimedBytes: Int, reclaimedFiles: Int) {
+            self.totalBytes = totalBytes; self.freeBytes = freeBytes
+            self.usedBytes = usedBytes; self.miosBytes = miosBytes
+            self.orphanBytes = orphanBytes; self.blockSize = blockSize
+            self.miosFiles = miosFiles; self.orphanFiles = orphanFiles
+            self.reclaimedBytes = reclaimedBytes; self.reclaimedFiles = reclaimedFiles
+        }
     }
 
     /// /data 目录项（FS_LIST）。tag 为车机标记字节，原样透传。
