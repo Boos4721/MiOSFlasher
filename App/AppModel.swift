@@ -1847,12 +1847,9 @@ final class AppModel: ObservableObject {
                     return
                 }
             }
-            // status=3 修复：Wi-Fi 刷写在全部校验/确认后、OTA BEGIN 前自动
-            // FS_STAT cleanOrphans 清理 /data 残留并核空间；清理后剩余小于
-            // 固件包就拦截不发 BEGIN。勾了「不保留主题数据」时上面已先删
-            // 主题，这里是删后复查。旧固件不支持 FS_STAT 时空间未知、警告
-            // 继续（缺数据不等于零）；清理通道失败拦截并引导，不假报。
-            // 蓝牙走不了 16869：明确说明跳过预检，不假装查过。
+            // status=3 修复：BEGIN 前清理 /data 残留并核空间（判定口径见
+            // Core FlashDataPreflight）；勾了不保留主题时上面已先删主题，
+            // 这里是删后复查，避免误拦。蓝牙走不了 16869，明确跳过预检。
             if transport == .bluetooth {
                 self.log("[WARN] [空间预检] \(FlashDataPreflight.bluetoothSkipSummary)")
                 self.flashStage = "状态: \(FlashDataPreflight.bluetoothSkipSummary)"
@@ -1960,8 +1957,7 @@ final class AppModel: ObservableObject {
     }
 
     private func finishFlashFailure(_ rawMessage: String) {
-        // status=3/4/5 类失败统一补具体下一步（保持通电、清 /data 残留、
-        // 删旧主题后重刷支持断点续传、勿反复断电轮刷），不只报错误码。
+        // status=3/4/5 类失败统一补具体下一步，不只报错误码。
         let message = FlashFailureGuidance.augment(rawMessage)
         flashing = false
         flashToken = nil

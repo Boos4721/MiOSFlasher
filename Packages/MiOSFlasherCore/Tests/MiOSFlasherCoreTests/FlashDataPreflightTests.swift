@@ -19,8 +19,8 @@ final class FlashDataPreflightTests: XCTestCase {
             return XCTFail("空间足够应放行: \(outcome)")
         }
         XCTAssertTrue(summary.contains("4 个文件"), summary)
-        XCTAssertTrue(summary.contains("2.00 MB"), summary)   // 释放量
-        XCTAssertTrue(summary.contains("5.72 MB"), summary)   // 清理后剩余
+        XCTAssertTrue(summary.contains("2.00 MB"), summary)
+        XCTAssertTrue(summary.contains("5.72 MB"), summary)
         XCTAssertTrue(summary.contains("空间足够"), summary)
     }
 
